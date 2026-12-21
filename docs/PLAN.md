@@ -10,5 +10,5 @@ The engine plan (steps 1 to 8) is in mksheet/docs/PLAN.md. This is the window.
 3. Find and replace, sort (done: Data menu, Sort... with three keys, A to Z and Z to A), filter (done: Data menu, Filter... with conditions, Show All Rows; AutoFilter: Data > AutoFilter puts a button on each title cell, choose a value or sort; hide rows and columns, Unhide), fill series, paste special (done: Edit menu, Ctrl+Shift+V), column and row sizing by double click, hide and show.
 4. Names of ranges and the formula editor's reference picking (click a cell while typing a formula), function wizard.
 5. Printing and PDF (the page layout of ODS), document tabs for several workbooks (needs the engine to name sheets per workbook).
-6. Charts, conditional formats (done: Format > Conditional Formatting), validation, notes.
+6. Charts, conditional formats (done: Format > Conditional Formatting), validation (done: Data > Validation), notes (done: Insert > Note, Shift+F2).
 7. The helper interface in the window, data connections (PostgreSQL, MySQL) as sheets.

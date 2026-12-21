@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFilter;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFilter, uValidate, uSheetModel;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -23,6 +23,12 @@ begin
 end;
 
 type
+  TValStub = class
+    Msg: string;
+    Allow: Boolean;
+    function Refuse(const Rule: TValRule; const M: string): Boolean;
+  end;
+
   TAboutShot = class
     FileName: string;
     procedure Take(Data: PtrInt);
@@ -32,7 +38,9 @@ var
   MainForm: TMainForm;
   Fails, Total: Integer;
   Shot, Shot2, Dir: string;
+  vm: TSheetModel;
   AboutShot: TAboutShot;
+  ValStub: TValStub;
 
 procedure Check(c: Boolean; const w: string);
 begin
@@ -73,6 +81,12 @@ begin
   finally
     b.Free;
   end;
+end;
+
+function TValStub.Refuse(const Rule: TValRule; const M: string): Boolean;
+begin
+  Msg := M;
+  Result := Allow;
 end;
 
 procedure TAboutShot.Take(Data: PtrInt);
@@ -401,6 +415,47 @@ begin
   MainForm.Run(cmAutoFilter);
   Check(not MainForm.Workbook[MainForm.CurrentSheet].Layout.RowHidden(3), 'switching it off shows the rows again');
   MainForm.WriteFile(Dir + 'af.ods');
+
+  { validation and notes }
+  ValStub := TValStub.Create;
+  MainForm.WriteFile(Dir + 'vn.ods');
+  MainForm.Run(cmNew);
+  with MainForm.Workbook[MainForm.CurrentSheet].Layout do
+  begin
+    AddVal(NewValRule(NormRange(1, 1, 5, 1), 0, 0, '1', '10'));
+    AddVal(NewValRule(NormRange(1, 2, 5, 2), 2, 0, 'red,green', ''));
+    SetNote(2, 3, 'check this');
+  end;
+  vm := MainForm.Grid.Model as TSheetModel;
+  vm.OnValidate := @ValStub.Refuse;
+  vm.Changed;
+  Check(vm.SetCellText(0, 0, '5') and (vm.CellText(0, 0) = '5'), 'an entry that fits the rule is taken');
+  ValStub.Msg := '';
+  Check(not vm.SetCellText(1, 0, '50') and (ValStub.Msg <> ''), 'one that does not is refused with a message: ' + ValStub.Msg);
+  Check(vm.CellText(1, 0) = '', 'and not put into the cell');
+  ValStub.Allow := True;
+  Check(vm.SetCellText(1, 0, '60') and (vm.CellText(1, 0) = '60'), 'a warning the user goes on from lets it in');
+  vm.ActiveR := 0; vm.ActiveC := 1;
+  Check(vm.CellButton(0, 1) = 1, 'the cell of a list rule has its button when the cursor is on it');
+  vm.ActiveR := 0; vm.ActiveC := 0;
+  Check(vm.CellButton(0, 1) = 0, 'and not otherwise');
+  Check((vm.CellNote(1, 2) = 'check this') and (vm.CellNote(0, 0) = ''), 'a note is known to the grid');
+  MainForm.WriteFile(Dir + 'vn.ods');
+  MainForm.OpenUser(Dir + 'vn.ods');
+  Check((MainForm.Workbook[MainForm.CurrentSheet].Layout.ValCount = 2) and (MainForm.Workbook[MainForm.CurrentSheet].Layout.NoteAt(2, 3) = 'check this'), 'rules and notes stay after saving and opening');
+  if Shot2 <> '' then
+  begin
+    AboutShot.FileName := Shot2 + '.valid.png';
+    Application.QueueAsyncCall(@AboutShot.Take, 0);
+    g.SelectCell(0, 0);
+    MainForm.Run(cmValidation);
+    AboutShot.FileName := Shot2 + '.note.png';
+    Application.QueueAsyncCall(@AboutShot.Take, 0);
+    g.SelectCell(1, 2);
+    MainForm.Run(cmNote);
+    MainForm.ActiveControl := g;
+    g.SetFocus;
+  end;
 
   { hiding rows and columns, show all }
   MainForm.WriteFile(Dir + 'hide.ods');

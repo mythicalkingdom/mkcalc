@@ -6,11 +6,11 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uCondDlg;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uCondDlg, uValDlg, uValidate;
 
 type
   TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmOpen, cmPrint, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -35,6 +35,7 @@ type
     FAutoList: TFlatList;
     FAutoItems: TStringList;
     FAutoCol: Integer;
+    FListCell: Boolean;      { the pop-up list under the cursor is the list of a validation rule, not an AutoFilter }
     FBorderItems: TStringList;
     FFuncs: TStringList;
     FUndo: TUndoStack;
@@ -74,6 +75,9 @@ type
     procedure AutoPicked(Sender: TObject);
     procedure GridCellButton(Sender: TObject; r, c: Integer);
     procedure DoAutoFilter;
+    procedure DoValidation;
+    procedure DoNote;
+    function EntryRefused(const Rule: TValRule; const Msg: string): Boolean;
     procedure ToggleWrap;
     procedure UpdateMode;
     procedure Remember(const what: string; r1, c1, r2, c2: Integer);
@@ -183,7 +187,7 @@ type
 
 implementation
 
-uses Process, StrUtils, uFill, uLimits, uFormula, uStyles, uEditOps, uCsv, uOds, uXlsx, uNumFmt;
+uses Process, StrUtils, uFill, uLimits, uFormula, uEditOps, uCsv, uOds, uXlsx, uNumFmt;
 
 function CellAddress(r, c: Integer): string; forward;
 
@@ -428,6 +432,7 @@ begin
   Item('Time', cmInsertTime, VK_OEM_1, [ssCtrl, ssShift]);
   FMenu.AddSep;
   Item('Function...', cmFunction2, VK_F3, [ssShift]);
+  Item('Note...', cmNote, VK_F2, [ssShift]);
   Item('Names...', cmNames, VK_F3, [ssCtrl]);
   FMenu.AddMenu('Delete', 'D');
   Item('Rows', cmDeleteRow);
@@ -474,6 +479,7 @@ begin
   FMenu.AddSep;
   Item('AutoFilter', cmAutoFilter);
   Item('Filter...', cmFilter);
+  Item('Validation...', cmValidation);
   Item('Show All Rows', cmShowAllRows);
   FMenu.AddSep;
   Item('Hide Rows', cmHideRows);
@@ -958,6 +964,7 @@ begin
     m := TSheetModel.Create(FBook[i], FCalc);
     m.OnEdited := @SheetEdited;
     m.OnBeforeEdit := @BeforeCellEdit;
+    m.OnValidate := @EntryRefused;
     FModels.Add(m);
     FTabs.Add(FBook.Names[i], False);
   end;
@@ -1417,6 +1424,8 @@ end;
 
 procedure TMainForm.GridSelect(Sender: TObject);
 begin
+  Model.ActiveR := FGrid.Row;
+  Model.ActiveC := FGrid.Col;
   UpdateBar;
   UpdateStatus;
 end;
@@ -2295,22 +2304,37 @@ var
   vals: TStringList;
   i: Integer;
 begin
-  if not ActiveSheet.Layout.AutoOn then Exit;
+  with ActiveSheet.Layout do
+    FListCell := not (AutoOn and (r + 1 = AutoR1) and (c + 1 >= AutoC1) and (c + 1 <= AutoC2));
   FAutoCol := c + 1;
   vals := TStringList.Create;
   try
-    AutoValues(ActiveSheet, FAutoCol, vals);
     FAutoItems.Clear;
-    FAutoItems.Add('Sort A to Z');
-    FAutoItems.Add('Sort Z to A');
-    FAutoItems.Add('(All)');
-    for i := 0 to Min(vals.Count, 300) - 1 do FAutoItems.Add(vals[i]);
+    if FListCell then
+    begin
+      i := ActiveSheet.Layout.ValAt(r + 1, c + 1);
+      if i < 0 then Exit;
+      ValListItems(ActiveSheet, ActiveSheet.Layout.Val(i), vals);
+      for i := 0 to Min(vals.Count, 300) - 1 do FAutoItems.Add(vals[i]);
+    end
+    else
+    begin
+      AutoValues(ActiveSheet, FAutoCol, vals);
+      FAutoItems.Add('Sort A to Z');
+      FAutoItems.Add('Sort Z to A');
+      FAutoItems.Add('(All)');
+      for i := 0 to Min(vals.Count, 300) - 1 do FAutoItems.Add(vals[i]);
+    end;
   finally
     vals.Free;
   end;
   if not FGrid.CellRect(r, c, rc) then Exit;
-  i := ActiveSheet.Layout.AutoCrit(FAutoCol);
-  if i >= 0 then i := FAutoItems.IndexOf(ActiveSheet.Layout.AutoVals[i]) else i := 2;
+  if FListCell then i := FAutoItems.IndexOf(Model.CellText(r, c))
+  else
+  begin
+    i := ActiveSheet.Layout.AutoCrit(FAutoCol);
+    if i >= 0 then i := FAutoItems.IndexOf(ActiveSheet.Layout.AutoVals[i]) else i := 2;
+  end;
   FAutoList.Popup(Self, FGrid.ClientToScreen(Point(rc.Left, rc.Bottom)), Max(S_(200), rc.Right - rc.Left), FAutoItems, i);
 end;
 
@@ -2322,6 +2346,16 @@ var
   msg: string;
 begin
   lay := ActiveSheet.Layout;
+  if FListCell then
+  begin
+    if FAutoList.Picked >= 0 then
+    begin
+      Model.SetCellText(FGrid.Row, FGrid.Col, FAutoItems[FAutoList.Picked]);
+      UpdateBar;
+    end;
+    FGrid.SetFocus;
+    Exit;
+  end;
   if (FAutoList.Picked >= 0) and lay.AutoOn then
   begin
     case FAutoList.Picked of
@@ -2344,6 +2378,70 @@ begin
     Model.Changed;
     Touch;
     UpdateBar;
+  end;
+  FGrid.SetFocus;
+end;
+
+{ an entry that breaks a validation rule: the message; True when the user goes on anyway }
+function TMainForm.EntryRefused(const Rule: TValRule; const Msg: string): Boolean;
+var
+  title: string;
+begin
+  title := Rule.Title;
+  if title = '' then title := 'Invalid entry';
+  case Rule.Style of
+    1: Result := MessageDlg(title, Msg + #10#10'Keep it anyway?', mtWarning, [mbYes, mbNo], 0) = mrYes;
+    2: Result := MessageDlg(title, Msg, mtInformation, [mbOK, mbCancel], 0) = mrOk;
+  else
+    begin
+      MessageDlg(title, Msg, mtError, [mbOK], 0);
+      Result := False;
+    end;
+  end;
+end;
+
+{ Data > Validation: the rule of the cells under the cursor, or a new one for the selection }
+procedure TMainForm.DoValidation;
+var
+  sel: TRect;
+  rule: TValRule;
+  idx: Integer;
+  remove: Boolean;
+  lay: TSheetLayout;
+begin
+  sel := FGrid.Selection;
+  lay := ActiveSheet.Layout;
+  idx := lay.ValAt(sel.Top + 1, sel.Left + 1);
+  if idx >= 0 then rule := lay.Val(idx)
+  else
+  begin
+    rule := NewValRule(NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1), 0, 0, '0', '100');
+  end;
+  if ValidationDialog(Self, ActiveSheet, NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1), idx >= 0, rule, remove) then
+  begin
+    if remove then
+    begin
+      if idx >= 0 then lay.DeleteVal(idx);
+    end
+    else if idx >= 0 then lay.SetVal(idx, rule)
+    else lay.AddVal(rule);
+    Model.Changed;
+    Touch;
+  end;
+  FGrid.SetFocus;
+end;
+
+{ Insert > Note: the note of the cell under the cursor }
+procedure TMainForm.DoNote;
+var
+  noteText: string;
+begin
+  noteText := ActiveSheet.Layout.NoteAt(FGrid.Row + 1, FGrid.Col + 1);
+  if NoteDialog(Self, ColName(FGrid.Col + 1) + IntToStr(FGrid.Row + 1), noteText) then
+  begin
+    ActiveSheet.Layout.SetNote(FGrid.Row + 1, FGrid.Col + 1, noteText);
+    Model.Changed;
+    Touch;
   end;
   FGrid.SetFocus;
 end;
@@ -2712,6 +2810,8 @@ begin
     cmAutoSum: DoAutoSum;
     cmSort, cmSortAsc, cmSortDesc: DoSort(TCmd(Cmd));
     cmAutoFilter: DoAutoFilter;
+    cmValidation: DoValidation;
+    cmNote: DoNote;
     cmNames: DoNames;
     cmCondFormat: DoCondFormat;
     cmFunction2: DoFunctionWizard;

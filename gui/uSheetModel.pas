@@ -8,13 +8,19 @@ uses
   Classes, SysUtils, uGrid, uSheet, uWorkbook, uCalc, uStyles;
 
 type
+  { an entry that breaks a validation rule: True lets it through (a warning the user goes on from) }
+  TValidateEvent = function(const Rule: TValRule; const Msg: string): Boolean of object;
+
   TSheetModel = class(TGridModel)
   private
     FSheet: TSheet;
     FCalc: TCalc;
     FOnEdited: TNotifyEvent;
     FOnBefore: TNotifyEvent;
+    FOnValidate: TValidateEvent;
   public
+    ActiveR, ActiveC: Integer;     { the cell with the cursor: a list rule shows its drop-down button there }
+    property OnValidate: TValidateEvent read FOnValidate write FOnValidate;
     constructor Create(ASheet: TSheet; ACalc: TCalc);
     property Sheet: TSheet read FSheet;
     property OnBeforeEdit: TNotifyEvent read FOnBefore write FOnBefore;     { before the user's text is put into a cell: the program remembers the cell for undo }
@@ -25,6 +31,7 @@ type
     procedure CellStyle(r, c: Integer; var st: TGridCellStyle); override;
     function CellIsEmpty(r, c: Integer): Boolean; override;
     function CellButton(r, c: Integer): Integer; override;
+    function CellNote(r, c: Integer): string; override;
     function MergeAt(r, c: Integer; out r1, c1, r2, c2: Integer): Boolean; override;
     function ColWidth(c: Integer): Integer; override;
     function RowHeight(r: Integer): Integer; override;
@@ -43,7 +50,7 @@ function EditTextOf(sh: TSheet; r, c: Integer): string;
 
 implementation
 
-uses Math, uLimits, uFormula, uCsv, uCondFmt;
+uses Math, uLimits, uFormula, uCsv, uCondFmt, uValidate;
 
 function EditTextOf(sh: TSheet; r, c: Integer): string;
 var
@@ -62,6 +69,8 @@ end;
 constructor TSheetModel.Create(ASheet: TSheet; ACalc: TCalc);
 begin
   inherited Create;
+  ActiveR := -1;
+  ActiveC := -1;
   FSheet := ASheet;
   FCalc := ACalc;
 end;
@@ -95,6 +104,16 @@ begin
   with FSheet.Layout do
     if AutoOn and (r + 1 = AutoR1) and (c + 1 >= AutoC1) and (c + 1 <= AutoC2) then
       if AutoCrit(c + 1) >= 0 then Result := 2 else Result := 1;
+  if (Result = 0) and (r = ActiveR) and (c = ActiveC) then
+  begin
+    c := FSheet.Layout.ValAt(r + 1, c + 1);
+    if (c >= 0) and (FSheet.Layout.Val(c).Kind = 2) then Result := 1;
+  end;
+end;
+
+function TSheetModel.CellNote(r, c: Integer): string;
+begin
+  Result := FSheet.Layout.NoteAt(r + 1, c + 1);
 end;
 
 procedure TSheetModel.CellStyle(r, c: Integer; var st: TGridCellStyle);
@@ -218,9 +237,15 @@ end;
 
 function TSheetModel.SetCellText(r, c: Integer; const text: string): Boolean;
 var
-  raw, fmt: string;
+  raw, fmt, msg: string;
   st: TCellStyle;
+  vi: Integer;
 begin
+  vi := FSheet.Layout.ValAt(r + 1, c + 1);
+  if (vi >= 0) and not ValAllows(FSheet, FSheet.Layout.Val(vi), text, msg) then
+  begin
+    if (not Assigned(FOnValidate)) or (not FOnValidate(FSheet.Layout.Val(vi), msg)) then Exit(False);
+  end;
   if Assigned(FOnBefore) then FOnBefore(Self);
   raw := EntryToRaw(TypedEntry(text), True, True, fmt);
   FSheet.Put(r + 1, c + 1, raw);
