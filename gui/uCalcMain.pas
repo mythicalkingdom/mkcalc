@@ -85,6 +85,8 @@ type
     procedure OpenFind(replaceMode: Boolean);
     procedure DoAutoSum;
     procedure DoFill(cmd: TCmd);
+    procedure GridFill(Sender: TObject; const Src, Dst: TRect);
+    procedure DragFill(const Src, Dst: TRect);
     procedure InsertNow(isDate: Boolean);
     procedure FillSelectionWithEntry;
     procedure WrapIfBroken;
@@ -195,6 +197,8 @@ begin
   FGrid.OnClear := @GridClear;
   FGrid.OnEditState := @EditState;
   FGrid.OnSizeBegin := @SizeBegin;
+  FGrid.FillHandle := True;
+  FGrid.OnFill := @GridFill;
   FGrid.OnQueryPoint := @GridQueryPoint;
   FGrid.OnPoint := @GridPoint;
   FGrid.OnEditorKey := @EditorKey;
@@ -1679,6 +1683,34 @@ begin
   if isDate then s := FormatDateTime('yyyy-mm-dd', Now) else s := FormatDateTime('hh:nn:ss', Now);
   if FGrid.Editing then FGrid.Editor.SelText := s
   else Model.SetCellText(FGrid.Row, FGrid.Col, s);
+end;
+
+{ the fill handle was dragged: the selection goes on over the new cells like Fill Series }
+procedure TMainForm.GridFill(Sender: TObject; const Src, Dst: TRect);
+begin
+  DragFill(Src, Dst);
+end;
+
+procedure TMainForm.DragFill(const Src, Dst: TRect);
+var
+  g: TRange;
+  msg: string;
+  toRight: Boolean;
+begin
+  toRight := Dst.Right > Src.Right;
+  if toRight then
+    g := NormRange(Src.Top + 1, Src.Left + 1, Src.Bottom + 1, Dst.Right + 1)
+  else
+    g := NormRange(Src.Top + 1, Src.Left + 1, Dst.Bottom + 1, Src.Right + 1);
+  Remember('Fill', g.R1 - 1, g.C1 - 1, g.R2 - 1, g.C2 - 1);
+  if toRight then msg := FillSeriesFrom(ActiveSheet, g, True, Src.Right - Src.Left + 1)
+  else msg := FillSeriesFrom(ActiveSheet, g, False, Src.Bottom - Src.Top + 1);
+  if msg <> '' then FStatus.RightText := msg;
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
 end;
 
 procedure TMainForm.DoFill(cmd: TCmd);

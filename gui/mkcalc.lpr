@@ -325,6 +325,18 @@ begin
   Check(Pos(#10, MainForm.Workbook[0].Find(15, 1).Raw) > 0, 'Alt+Enter puts a line break in the text');
   Check(MainForm.Workbook[0].Layout.StyleOf(15, 1).Wrap, 'and wrap is on');
 
+  { dragging the fill handle }
+  MainForm.WriteFile(Dir + 'h.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, '1'); Put(1, 0, '2'); Put(0, 1, 'Mon');
+  g.SelectCell(0, 0); g.SelectCell(1, 0, True);
+  g.OnFill(g, Rect(0, 0, 0, 1), Rect(0, 0, 0, 5));
+  Check(Shown(5, 0) = '6', 'dragging the handle continues the numbers: ' + Shown(5, 0));
+  MainForm.Run(cmUndo);
+  Check(Shown(3, 0) = '', 'in one undo step');
+  g.OnFill(g, Rect(1, 0, 1, 0), Rect(1, 0, 4, 0));
+  Check(Shown(0, 4) = 'Thu', 'to the right: ' + Shown(0, 4));
+
   { find and replace }
   MainForm.WriteFile(Dir + 'f.ods');
   MainForm.Run(cmNew);
