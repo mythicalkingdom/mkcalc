@@ -296,12 +296,12 @@ begin
   AddButton(FBar, '', 'Align left', cmAlignLeft, S_(212), S_(32)).Glyph := tgLeft;
   AddButton(FBar, '', 'Centre', cmAlignCenter, S_(248), S_(32)).Glyph := tgCenter;
   AddButton(FBar, '', 'Align right', cmAlignRight, S_(284), S_(32)).Glyph := tgRight;
-  AddButton(FBar, 'Wrap', 'Wrap text', cmWrap, S_(320), S_(50));
-  AddButton(FBar, '', 'Borders: a list of the ways to draw or remove them', cmBorderMenu, S_(380), S_(52)).Glyph := tgBorder;
-  AddButton(FBar, '%', 'Percent', cmFmtPercent, S_(440), S_(32));
-  AddButton(FBar, '0.00', 'Number with two decimals', cmFmtNumber, S_(476), S_(50));
-  AddButton(FBar, '1,0', 'Thousands separator', cmFmtThousands, S_(530), S_(40));
-  AddButton(FBar, 'General', 'General number format', cmFmtGeneral, S_(574), S_(70));
+  AddButton(FBar, '', 'Wrap text', cmWrap, S_(320), S_(32)).Glyph := tgWrap;
+  AddButton(FBar, '', 'Borders: a list of the ways to draw or remove them', cmBorderMenu, S_(358), S_(52)).Glyph := tgBorder;
+  AddButton(FBar, '%', 'Percent', cmFmtPercent, S_(418), S_(32));
+  AddButton(FBar, '0.00', 'Number with two decimals', cmFmtNumber, S_(454), S_(50));
+  AddButton(FBar, '1,0', 'Thousands separator', cmFmtThousands, S_(508), S_(40));
+  AddButton(FBar, 'General', 'General number format', cmFmtGeneral, S_(552), S_(70));
   FCtx := TPanel.Create(Self);
   FCtx.Parent := Self;
   FCtx.Align := alTop;
