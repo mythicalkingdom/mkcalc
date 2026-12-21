@@ -392,6 +392,22 @@ begin
   Check(MainForm.Grid.Model.ColWidth(0) > 200, 'fit the column to the text: ' + IntToStr(MainForm.Grid.Model.ColWidth(0)));
   MainForm.WriteFile(Dir + 'fit.ods');
 
+  { the border list }
+  MainForm.WriteFile(Dir + 'bd.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, '1'); Put(1, 1, '2');
+  g.SelectCell(0, 0); g.SelectCell(1, 1, True);
+  MainForm.ApplyBorders(5);
+  Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.StyleOf(1, 1).Borders[1].Kind = bkThin, 'all borders: the inner edge too');
+  MainForm.ApplyBorders(7);
+  Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.StyleOf(2, 2).Borders[3].Kind = bkThick, 'thick outside');
+  Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.StyleOf(1, 1).Borders[1].Kind = bkThin, 'which leaves the inner ones');
+  MainForm.ApplyBorders(4);
+  Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.StyleOf(2, 2).Borders[3].Kind = bkNone, 'no border');
+  MainForm.ApplyBorders(9);
+  Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.StyleOf(2, 1).Borders[3].Kind = bkDouble, 'double bottom');
+  MainForm.WriteFile(Dir + 'bd.ods');
+
   { paste special }
   MainForm.WriteFile(Dir + 'ps.ods');
   MainForm.Run(cmNew);

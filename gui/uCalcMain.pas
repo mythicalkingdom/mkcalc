@@ -15,7 +15,7 @@ type
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
           cmFreeze, cmUnfreeze, cmDark, cmAbout,
-          cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmWrap, cmFunction);
+          cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmBorderMenu, cmWrap, cmFunction);
 
   TMainForm = class(TForm)
   private
@@ -30,6 +30,8 @@ type
     FCtxGroup, FMenuGroup: Integer;
     FPalette: TFlatPalette;
     FPaletteFor: TCmd;
+    FBorderList: TFlatList;
+    FBorderItems: TStringList;
     FFuncs: TStringList;
     FUndo: TUndoStack;
     FEditR, FEditC: Integer;
@@ -64,7 +66,7 @@ type
     procedure ShowPalette(Cmd: TCmd; Anchor: TControl);
     procedure InsertFunction(i: Integer);
     procedure ApplyColor(Cmd: TCmd; rgb: Integer);
-    procedure ApplyBorders(box: Boolean);
+    procedure BorderPicked(Sender: TObject);
     procedure ToggleWrap;
     procedure UpdateMode;
     procedure Remember(const what: string; r1, c1, r2, c2: Integer);
@@ -133,6 +135,7 @@ type
     procedure InsertDelete(Cmd: TCmd);
     function ParseAddress(const s: string; out r, c: Integer): Boolean;
   public
+    procedure ApplyBorders(opt: Integer);
     procedure PasteSpecialWith(what: TPasteWhat; tr: Boolean);
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
@@ -217,6 +220,21 @@ begin
   FPalette.Parent := Self;
   FPalette.Visible := False;
   FPalette.OnPick := @PalettePicked;
+  FBorderItems := TStringList.Create;
+  FBorderItems.Add('Bottom Border');
+  FBorderItems.Add('Top Border');
+  FBorderItems.Add('Left Border');
+  FBorderItems.Add('Right Border');
+  FBorderItems.Add('No Border');
+  FBorderItems.Add('All Borders');
+  FBorderItems.Add('Outside Borders');
+  FBorderItems.Add('Thick Outside Borders');
+  FBorderItems.Add('Top and Bottom Borders');
+  FBorderItems.Add('Double Bottom Border');
+  FBorderList := TFlatList.Create(Self);
+  FBorderList.Parent := Self;
+  FBorderList.Visible := False;
+  FBorderList.OnPick := @BorderPicked;
   FFuncs := TStringList.Create;
   FFuncs.CommaText := 'SUM,AVERAGE,COUNT,MIN,MAX,IF,ROUND,CONCATENATE,VLOOKUP,TODAY';
   FMenuGroup := 1;
@@ -279,12 +297,11 @@ begin
   AddButton(FBar, '', 'Centre', cmAlignCenter, S_(248), S_(32)).Glyph := tgCenter;
   AddButton(FBar, '', 'Align right', cmAlignRight, S_(284), S_(32)).Glyph := tgRight;
   AddButton(FBar, 'Wrap', 'Wrap text', cmWrap, S_(320), S_(50));
-  AddButton(FBar, 'Border', 'Border round the cells', cmBorderBox, S_(380), S_(60));
-  AddButton(FBar, 'No Border', 'Remove the borders of the selected cells', cmBorderNone, S_(444), S_(84));
-  AddButton(FBar, '%', 'Percent', cmFmtPercent, S_(532), S_(32));
-  AddButton(FBar, '0.00', 'Number with two decimals', cmFmtNumber, S_(568), S_(50));
-  AddButton(FBar, '1,0', 'Thousands separator', cmFmtThousands, S_(622), S_(40));
-  AddButton(FBar, 'General', 'General number format', cmFmtGeneral, S_(666), S_(70));
+  AddButton(FBar, '', 'Borders: a list of the ways to draw or remove them', cmBorderMenu, S_(380), S_(52)).Glyph := tgBorder;
+  AddButton(FBar, '%', 'Percent', cmFmtPercent, S_(440), S_(32));
+  AddButton(FBar, '0.00', 'Number with two decimals', cmFmtNumber, S_(476), S_(50));
+  AddButton(FBar, '1,0', 'Thousands separator', cmFmtThousands, S_(530), S_(40));
+  AddButton(FBar, 'General', 'General number format', cmFmtGeneral, S_(574), S_(70));
   FCtx := TPanel.Create(Self);
   FCtx.Parent := Self;
   FCtx.Align := alTop;
@@ -432,6 +449,8 @@ var
 begin
   code := (Sender as TControl).Tag;
   if code >= 1000 then InsertFunction(code - 1000)
+  else if TCmd(code) = cmBorderMenu then
+    FBorderList.Popup(Self, (Sender as TControl).ClientToScreen(Point(0, (Sender as TControl).Height)), S_(240), FBorderItems, -1)
   else if TCmd(code) in [cmFontColor, cmFillColor] then ShowPalette(TCmd(code), Sender as TControl)
   else Run(TCmd(code));
 end;
@@ -679,11 +698,25 @@ begin
   FGrid.SetFocus;
 end;
 
-procedure TMainForm.ApplyBorders(box: Boolean);
+{ the choices of the border list; 0 bottom, 1 top, 2 left, 3 right, 4 none, 5 all, 6 outside, 7 thick outside, 8 top and bottom, 9 double bottom }
+procedure TMainForm.BorderPicked(Sender: TObject);
+begin
+  if FBorderList.Picked >= 0 then ApplyBorders(FBorderList.Picked);
+  FGrid.SetFocus;
+end;
+
+procedure TMainForm.ApplyBorders(opt: Integer);
 var
   sel: TRect;
   r, c, k: Integer;
   st: TCellStyle;
+
+  procedure Edge(i: Integer; kind: TBorderKind);
+  begin
+    st.Borders[i].Kind := kind;
+    st.Borders[i].Color := -1;
+  end;
+
 begin
   sel := FGrid.Selection;
   if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then Exit;
@@ -692,14 +725,26 @@ begin
     for c := sel.Left to sel.Right do
     begin
       st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
-      if not box then
-        for k := 0 to 3 do st.Borders[k].Kind := bkNone
-      else
-      begin
-        if c = sel.Left then begin st.Borders[0].Kind := bkThin; st.Borders[0].Color := -1; end;
-        if c = sel.Right then begin st.Borders[1].Kind := bkThin; st.Borders[1].Color := -1; end;
-        if r = sel.Top then begin st.Borders[2].Kind := bkThin; st.Borders[2].Color := -1; end;
-        if r = sel.Bottom then begin st.Borders[3].Kind := bkThin; st.Borders[3].Color := -1; end;
+      case opt of
+        0: if r = sel.Bottom then Edge(3, bkThin);
+        1: if r = sel.Top then Edge(2, bkThin);
+        2: if c = sel.Left then Edge(0, bkThin);
+        3: if c = sel.Right then Edge(1, bkThin);
+        4: for k := 0 to 3 do st.Borders[k].Kind := bkNone;
+        5: for k := 0 to 3 do Edge(k, bkThin);
+        6, 7:
+          begin
+            if c = sel.Left then Edge(0, TBorderKind(IfThen(opt = 7, Ord(bkThick), Ord(bkThin))));
+            if c = sel.Right then Edge(1, TBorderKind(IfThen(opt = 7, Ord(bkThick), Ord(bkThin))));
+            if r = sel.Top then Edge(2, TBorderKind(IfThen(opt = 7, Ord(bkThick), Ord(bkThin))));
+            if r = sel.Bottom then Edge(3, TBorderKind(IfThen(opt = 7, Ord(bkThick), Ord(bkThin))));
+          end;
+        8:
+          begin
+            if r = sel.Top then Edge(2, bkThin);
+            if r = sel.Bottom then Edge(3, bkThin);
+          end;
+        9: if r = sel.Bottom then Edge(3, bkDouble);
       end;
       ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
     end;
@@ -2242,8 +2287,8 @@ begin
       end;
     cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight: ApplyStyle(Cmd);
     cmWrap: ToggleWrap;
-    cmBorderBox: ApplyBorders(True);
-    cmBorderNone: ApplyBorders(False);
+    cmBorderBox: ApplyBorders(6);
+    cmBorderNone: ApplyBorders(4);
     cmFmtGeneral: ApplyNumberFormat('');
     cmFmtNumber: ApplyNumberFormat('0.00');
     cmFmtThousands: ApplyNumberFormat('#,##0.00');
