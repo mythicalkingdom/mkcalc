@@ -1,0 +1,174 @@
+program mkcalc;
+{$mode objfpc}{$H+}
+{ mkcalc - a spreadsheet (Lazarus / LCL) on mksheet, with the look of mkwrite and mkpresent.
+  mkcalc --selftest [--shot file.png]  drives the window and checks what it does (headless: xvfb-run). }
+uses
+  {$IFDEF UNIX}cthreads,{$ENDIF}
+  Interfaces, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain;
+
+var
+  MainForm: TMainForm;
+  Fails, Total: Integer;
+  Shot, Dir: string;
+
+procedure Check(c: Boolean; const w: string);
+begin
+  Inc(Total);
+  if not c then begin Inc(Fails); WriteLn('FAIL: ', w); end;
+end;
+
+procedure Put(r, c: Integer; const text: string);
+begin
+  MainForm.Grid.SelectCell(r, c);
+  MainForm.Grid.TypeText(text);
+  MainForm.Grid.CommitEdit;
+end;
+
+function Shown(r, c: Integer): string;
+begin
+  Result := MainForm.Grid.Model.CellText(r, c);
+end;
+
+procedure Snap(const name: string);
+var
+  b: TBitmap;
+begin
+  Application.ProcessMessages;
+  b := TBitmap.Create;
+  try
+    b.Width := MainForm.Width; b.Height := MainForm.Height;
+    b.Canvas.CopyRect(Rect(0, 0, b.Width, b.Height), MainForm.Canvas, Rect(0, 0, b.Width, b.Height));
+    b.SaveToFile(name);
+  finally
+    b.Free;
+  end;
+end;
+
+procedure SelfTest;
+var
+  g: TFlatGrid;
+  f: string;
+begin
+  g := MainForm.Grid;
+  Dir := GetTempDir + 'mkcalc-test' + IntToStr(GetProcessID) + PathDelim;
+  ForceDirectories(Dir);
+  Application.ProcessMessages;
+  Put(0, 0, '5');
+  Put(1, 0, '7');
+  Put(2, 0, '=A1*A2');
+  Put(0, 1, 'hello');
+  Put(1, 1, '12%');
+  Put(3, 0, '=SUM(A1:A3)');
+  Check(Shown(2, 0) = '35', 'a formula is calculated: ' + Shown(2, 0));
+  Check(Shown(3, 0) = '47', 'a sum: ' + Shown(3, 0));
+  Check(Shown(1, 1) = '12%', 'a percent');
+  Put(0, 0, '6');
+  Check(Shown(2, 0) = '42', 'the formula follows: ' + Shown(2, 0));
+  Check(MainForm.Modified, 'the document is modified');
+
+  { format }
+  g.SelectCell(0, 0);
+  MainForm.Run(cmBold);
+  Check(MainForm.Workbook[0].Layout.StyleOf(1, 1).Bold, 'bold');
+  g.SelectCell(0, 0); g.SelectCell(2, 0, True);
+  MainForm.Run(cmFmtNumber);
+  Check(Shown(2, 0) = '42.00', 'number format on a range: ' + Shown(2, 0));
+
+  { copy and paste: the formula moves with its cell }
+  g.SelectCell(0, 0); g.SelectCell(2, 0, True);
+  MainForm.Run(cmCopy);
+  g.SelectCell(0, 3);
+  MainForm.Run(cmPaste);
+  Check(MainForm.Workbook[0].Find(3, 4).Raw = '=D1*D2', 'a pasted formula is shifted: ' + MainForm.Workbook[0].Find(3, 4).Raw);
+  Check(Shown(2, 3) = '42.00', 'and gives the same: ' + Shown(2, 3));
+
+  { insert and delete }
+  g.SelectCell(1, 0);
+  MainForm.Run(cmInsertRow);
+  Check(MainForm.Workbook[0].Find(4, 1).Raw = '=A1*A3', 'a formula follows an inserted row: ' + MainForm.Workbook[0].Find(4, 1).Raw);
+  MainForm.Run(cmDeleteRow);
+  Check(Shown(2, 0) = '42.00', 'deleting it puts things back');
+
+  { clear }
+  g.SelectCell(0, 1);
+  g.PressKey(VK_DELETE);
+  Check(Shown(0, 1) = '', 'Delete clears');
+
+  { sheets and formulas across them }
+  MainForm.Run(cmInsertSheet);
+  Check(MainForm.Workbook.Count = 2, 'a sheet is added');
+  Put(0, 0, '=Sheet1.A1+100');
+  Check(Shown(0, 0) = '106', 'a formula across sheets: ' + Shown(0, 0));
+
+  { files }
+  f := Dir + 'one.ods';
+  Check(MainForm.WriteFile(f), 'saved as ods');
+  Check(not MainForm.Modified, 'saving clears the modified mark');
+  MainForm.OpenUser(Dir + 'one.ods');
+  Check(MainForm.Workbook.Count = 2, 'reopened with two sheets');
+  MainForm.SelectSheet(1);
+  Check(Shown(0, 0) = '106', 'the formula across sheets after reopening: ' + Shown(0, 0));
+  MainForm.SelectSheet(0);
+  Check(MainForm.Workbook[0].Layout.StyleOf(1, 1).Bold, 'bold survives');
+  MainForm.OpenUser(Dir + 'one.ods');
+  f := Dir + 'two.xlsx';
+  Check(MainForm.WriteFile(f), 'saved as xlsx');
+  MainForm.OpenUser(f);
+  Check(MainForm.Workbook.Count = 2, 'xlsx reopened with two sheets');
+  f := Dir + 'three.csv';
+  g.SelectCell(0, 0);
+  Check(MainForm.WriteFile(f), 'saved as csv');
+  MainForm.OpenUser(f);
+  Check(MainForm.Workbook.Count = 1, 'a csv has one sheet');
+  Check(MainForm.FileName = f, 'file name');
+  { the strip above the formatting row follows the menu and the mode }
+  MainForm.Run(cmNew);
+  Check(MainForm.ContextGroup = 1, 'starts with the Edit tools: ' + IntToStr(MainForm.ContextGroup));
+  MainForm.ShowMenuGroup(4);
+  Check(MainForm.ContextGroup = 4, 'a menu shows its tools');
+  g.SelectCell(0, 0);
+  g.TypeText('=');
+  Check(MainForm.ContextGroup = 6, 'typing a formula shows the functions');
+  g.CancelEdit;
+  Check(MainForm.ContextGroup = 4, 'and leaving it brings the menu tools back');
+  { a bigger picture to look at }
+  MainForm.Run(cmNew);
+  Put(0, 0, 'Item'); Put(0, 1, 'Qty'); Put(0, 2, 'Price'); Put(0, 3, 'Total');
+  g.SelectCell(0, 0); g.SelectCell(0, 3, True);
+  MainForm.Run(cmBold);
+  Put(1, 0, 'Apples'); Put(1, 1, '12'); Put(1, 2, '0.5'); Put(1, 3, '=B2*C2');
+  Put(2, 0, 'Pears'); Put(2, 1, '7'); Put(2, 2, '0.8'); Put(2, 3, '=B3*C3');
+  Put(3, 0, 'Plums'); Put(3, 1, '30'); Put(3, 2, '0.25'); Put(3, 3, '=B4*C4');
+  Put(4, 0, 'Total'); Put(4, 3, '=SUM(D2:D4)');
+  g.SelectCell(1, 2); g.SelectCell(4, 3, True);
+  MainForm.Run(cmFmtNumber);
+  g.SelectCell(4, 0); g.SelectCell(4, 3, True);
+  MainForm.Run(cmBold);
+  g.SelectCell(1, 3);
+  g.SelectCell(3, 3, True);
+end;
+
+begin
+  Shot := '';
+  RequireDerivedFormResource := False;
+  FormulaDialect := fdOpen;
+  MaxCol := HardMaxCol;
+  MaxRow := HardMaxRow;
+  Application.Title := 'mkcalc';
+  Application.Initialize;
+  Application.CreateForm(TMainForm, MainForm);
+  if (ParamCount >= 1) and (ParamStr(1) = '--selftest') then
+  begin
+    if (ParamCount >= 3) and (ParamStr(2) = '--shot') then Shot := ParamStr(3);
+    MainForm.Show;
+    Application.ProcessMessages;
+    SelfTest;
+    if Shot <> '' then Snap(Shot);
+    WriteLn(Total - Fails, '/', Total, ' checks passed');
+    MainForm.Free;
+    if Fails > 0 then Halt(1);
+    Exit;
+  end;
+  Application.Run;
+end.

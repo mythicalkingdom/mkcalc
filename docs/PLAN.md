@@ -1,0 +1,14 @@
+# mkcalc plan
+
+The engine plan (steps 1 to 8) is in mksheet/docs/PLAN.md. This is the window.
+
+1. **Skeleton** (done): window with menu, context strip, formatting row, formula bar, grid on a `TSheetModel` (adapter of a mksheet sheet
+   to the mkgui `TGridModel`), sheet tabs, status line; new / open / save as ODS, XLSX, CSV, TSV; cut, copy and paste (formulas shift
+   when pasted inside the program, text from outside is split on tabs), clear, insert and delete rows, columns and sheets, rename
+   sheet, bold / italic / underline, alignment, colours, borders, wrap, number formats, freeze panes, dark colours (next start).
+2. Undo and redo (the edit operations need snapshots that include styles and sizes).
+3. Find and replace, sort, filter, fill series, paste special, column and row sizing by double click, hide and show.
+4. Names of ranges and the formula editor's reference picking (click a cell while typing a formula), function wizard.
+5. Printing and PDF (the page layout of ODS), document tabs for several workbooks (needs the engine to name sheets per workbook).
+6. Charts, conditional formats, validation, notes.
+7. The helper interface in the window, data connections (PostgreSQL, MySQL) as sheets.

@@ -1,0 +1,31 @@
+# mkcalc
+
+A spreadsheet for the desktop (Free Pascal, Lazarus / LCL), sibling of [mkwrite](../mkwrite) and [mkpresent](../mkpresent), in the
+same flat look. Native format ODS (OpenDocument); it also reads and writes XLSX and CSV / TSV. Formulas are OpenFormula, with the
+sheet size of Calc (16384 columns, 1,048,576 rows). GPL-3.0-or-later.
+
+* The engine is [mksheet](https://github.com/mythicalkingdom/mksheet) (cells, formulas, the dependency calculator, number formats,
+  styles, ODS / XLSX / CSV, the helper interface); the widgets are [mkgui](https://github.com/mythicalkingdom/mkgui) (the grid,
+  menus, tabs). Both are git submodules.
+* The classic keyboard-driven spreadsheet with the older macro language is a different program: mkspread (`mkspreadt` in a terminal).
+
+## The window
+
+Menu bar, then two rows of tools: the top one follows the menu you opened and the mode you are in (the tools of that menu as
+buttons; while you type a formula, the functions), the one under it is always there (bold, italic, colours, alignment, borders,
+number formats). Then the name box and the formula bar, the grid, the sheet tabs and a status line (count, sum and average of the
+selection).
+
+## Build
+
+    git clone --recurse-submodules <this repo>
+    make gui      # build/mkcalc (lazbuild, BGRABitmap, BGRAControls)
+    make test     # mksheet's tests, then the window's checks under xvfb
+
+`mkcalc --selftest [--shot file.png]` drives the window (typing, formulas, copy and paste, insert and delete, sheets, saving and
+reopening as ODS, XLSX and CSV, the tool strip) and can save a picture of it.
+
+## Not there yet
+
+Undo, charts, printing, conditional formats, data connections, names of ranges in the UI, find and replace, sorting and
+filtering, the helper interface in the window. See docs/PLAN.md.

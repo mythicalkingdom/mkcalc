@@ -1,0 +1,235 @@
+unit uSheetModel;
+{$mode objfpc}{$H+}
+{ mkcalc: a sheet of mksheet shown by the grid of mkgui.  The grid counts from 0, the sheet from 1. }
+
+interface
+
+uses
+  Classes, SysUtils, uGrid, uSheet, uWorkbook, uCalc, uStyles;
+
+type
+  TSheetModel = class(TGridModel)
+  private
+    FSheet: TSheet;
+    FCalc: TCalc;
+    FOnEdited: TNotifyEvent;
+  public
+    constructor Create(ASheet: TSheet; ACalc: TCalc);
+    property Sheet: TSheet read FSheet;
+    property OnEdited: TNotifyEvent read FOnEdited write FOnEdited;     { the user typed a value into a cell }
+    function RowCount: Integer; override;
+    function ColCount: Integer; override;
+    function CellText(r, c: Integer): string; override;
+    procedure CellStyle(r, c: Integer; var st: TGridCellStyle); override;
+    function CellIsEmpty(r, c: Integer): Boolean; override;
+    function MergeAt(r, c: Integer; out r1, c1, r2, c2: Integer): Boolean; override;
+    function ColWidth(c: Integer): Integer; override;
+    function RowHeight(r: Integer): Integer; override;
+    function FrozenRows: Integer; override;
+    function FrozenCols: Integer; override;
+    procedure UsedExtent(out lastRow, lastCol: Integer); override;
+    function CanEdit(r, c: Integer): Boolean; override;
+    function EditText(r, c: Integer): string; override;
+    function SetCellText(r, c: Integer; const text: string): Boolean; override;
+    procedure SetColWidth(c, w: Integer); override;
+    procedure SetRowHeight(r, h: Integer); override;
+  end;
+
+{ the cell's text for editing: a formula as it is, a label without its mark }
+function EditTextOf(sh: TSheet; r, c: Integer): string;
+
+implementation
+
+uses Math, uLimits, uFormula, uCsv;
+
+function EditTextOf(sh: TSheet; r, c: Integer): string;
+var
+  cell: TCell;
+  d: Double;
+begin
+  Result := '';
+  cell := sh.Find(r, c);
+  if cell = nil then Exit;
+  if cell.Formula <> nil then Exit(cell.Raw);
+  if IsNumberLiteral(cell.Raw, d) then Exit(cell.Raw);
+  if (cell.Raw <> '') and (cell.Raw[1] in LabelPrefixes) then Exit(Copy(cell.Raw, 2, MaxInt));
+  Result := cell.Raw;
+end;
+
+constructor TSheetModel.Create(ASheet: TSheet; ACalc: TCalc);
+begin
+  inherited Create;
+  FSheet := ASheet;
+  FCalc := ACalc;
+end;
+
+function TSheetModel.RowCount: Integer;
+begin
+  Result := MaxRow;
+end;
+
+function TSheetModel.ColCount: Integer;
+begin
+  Result := MaxCol;
+end;
+
+function TSheetModel.CellText(r, c: Integer): string;
+begin
+  Result := uCsv.CellText(FSheet, r + 1, c + 1, True);
+end;
+
+function TSheetModel.CellIsEmpty(r, c: Integer): Boolean;
+var
+  cell: TCell;
+begin
+  cell := FSheet.Find(r + 1, c + 1);
+  Result := (cell = nil) or ((cell.Formula = nil) and (cell.Raw = ''));
+end;
+
+procedure TSheetModel.CellStyle(r, c: Integer; var st: TGridCellStyle);
+var
+  s: TCellStyle;
+  i: Integer;
+  cell: TCell;
+  d: Double;
+  isNum: Boolean;
+begin
+  s := FSheet.Layout.StyleOf(r + 1, c + 1);
+  st.FontName := s.FontName;
+  st.FontSize := s.FontSize;
+  st.Bold := s.Bold;
+  st.Italic := s.Italic;
+  st.Underline := s.Underline;
+  st.Strike := s.Strike;
+  st.FontColor := s.FontColor;
+  st.BackColor := s.BackColor;
+  st.Wrap := s.Wrap;
+  st.Indent := s.Indent;
+  case s.VAlign of
+    vaTop: st.VAlign := gvTop;
+    vaBottom: st.VAlign := gvBottom;
+  else
+    st.VAlign := gvMiddle;
+  end;
+  case s.HAlign of
+    haLeft: st.HAlign := ghLeft;
+    haCenter: st.HAlign := ghCenter;
+    haRight: st.HAlign := ghRight;
+  else
+    begin
+      { numbers on the right, text on the left }
+      isNum := False;
+      cell := FSheet.Find(r + 1, c + 1);
+      if cell <> nil then
+      begin
+        if cell.Formula <> nil then isNum := (cell.Val.Kind = vkNum) and not cell.Val.IsBool
+        else isNum := IsNumberLiteral(cell.Raw, d);
+      end;
+      if isNum then st.HAlign := ghRight else st.HAlign := ghLeft;
+    end;
+  end;
+  for i := 0 to 3 do
+  begin
+    case s.Borders[i].Kind of
+      bkHair, bkThin: st.Borders[i].Line := glThin;
+      bkMedium: st.Borders[i].Line := glMedium;
+      bkThick: st.Borders[i].Line := glThick;
+      bkDashed: st.Borders[i].Line := glDashed;
+      bkDotted: st.Borders[i].Line := glDotted;
+      bkDouble: st.Borders[i].Line := glDouble;
+    else
+      st.Borders[i].Line := glNone;
+    end;
+    st.Borders[i].Color := s.Borders[i].Color;
+  end;
+end;
+
+function TSheetModel.MergeAt(r, c: Integer; out r1, c1, r2, c2: Integer): Boolean;
+var
+  m: TMerge;
+begin
+  Result := FSheet.Layout.MergeAt(r + 1, c + 1, m);
+  if Result then
+  begin
+    r1 := m.R1 - 1; c1 := m.C1 - 1; r2 := m.R2 - 1; c2 := m.C2 - 1;
+  end
+  else
+  begin
+    r1 := r; c1 := c; r2 := r; c2 := c;
+  end;
+end;
+
+function TSheetModel.ColWidth(c: Integer): Integer;
+begin
+  Result := Round(FSheet.Layout.ColWidth(c + 1) / 0.75);
+end;
+
+function TSheetModel.RowHeight(r: Integer): Integer;
+begin
+  Result := Round(FSheet.Layout.RowHeight(r + 1) / 0.75);
+end;
+
+function TSheetModel.FrozenRows: Integer;
+begin
+  Result := FSheet.Layout.FreezeRows;
+end;
+
+function TSheetModel.FrozenCols: Integer;
+begin
+  Result := FSheet.Layout.FreezeCols;
+end;
+
+procedure TSheetModel.UsedExtent(out lastRow, lastCol: Integer);
+var
+  r, c: Integer;
+begin
+  FSheet.UsedExtent(r, c);
+  lastRow := Max(0, r - 1);
+  lastCol := Max(0, c - 1);
+end;
+
+function TSheetModel.CanEdit(r, c: Integer): Boolean;
+begin
+  Result := True;
+end;
+
+function TSheetModel.EditText(r, c: Integer): string;
+begin
+  Result := EditTextOf(FSheet, r + 1, c + 1);
+end;
+
+function TSheetModel.SetCellText(r, c: Integer; const text: string): Boolean;
+var
+  raw, fmt: string;
+  st: TCellStyle;
+begin
+  raw := EntryToRaw(text, True, True, fmt);
+  FSheet.Put(r + 1, c + 1, raw);
+  if fmt <> '' then
+  begin
+    st := FSheet.Layout.StyleOf(r + 1, c + 1);
+    if st.NumFmt = '' then
+    begin
+      st.NumFmt := fmt;
+      FSheet.Layout.SetStyle(r + 1, c + 1, st);
+    end;
+  end;
+  FCalc.RecalcChanged;
+  Changed;
+  Result := True;
+  if Assigned(FOnEdited) then FOnEdited(Self);
+end;
+
+procedure TSheetModel.SetColWidth(c, w: Integer);
+begin
+  FSheet.Layout.SetColWidth(c + 1, w * 0.75);
+  if Assigned(FOnEdited) then FOnEdited(Self);
+end;
+
+procedure TSheetModel.SetRowHeight(r, h: Integer);
+begin
+  FSheet.Layout.SetRowHeight(r + 1, h * 0.75);
+  if Assigned(FOnEdited) then FOnEdited(Self);
+end;
+
+end.

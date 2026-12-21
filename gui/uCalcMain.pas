@@ -1,0 +1,1304 @@
+unit uCalcMain;
+{$mode objfpc}{$H+}
+{ mkcalc: the main window - menu, tool bar, formula bar, grid, sheet tabs, status. }
+
+interface
+
+uses
+  Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
+  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uSheetModel;
+
+type
+  TCmd = (cmNone, cmNew, cmOpen, cmSave, cmSaveAs, cmQuit,
+          cmCut, cmCopy, cmPaste, cmClear, cmSelectAll,
+          cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
+          cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
+          cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
+          cmFreeze, cmUnfreeze, cmDark,
+          cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmWrap, cmFunction);
+
+  TMainForm = class(TForm)
+  private
+    FMenu: TFlatMenuBar;
+    FBar, FFormulaBar: TPanel;
+    FName, FFx: TEdit;
+    FGrid: TFlatGrid;
+    FTabs: TFlatTabs;
+    FStatus: TFlatStatus;
+    FBtnB, FBtnI, FBtnU, FBtnFont, FBtnFill: TFlatTool;
+    FCtx: TPanel;                 { the strip that changes with the menu or the mode }
+    FCtxGroup, FMenuGroup: Integer;
+    FPalette: TFlatPalette;
+    FPaletteFor: TCmd;
+    FFuncs: TStringList;
+    FBook: TWorkbook;
+    FCalc: TCalc;
+    FModels: TList;
+    FCurrent: Integer;
+    FFile: string;
+    FModified: Boolean;
+    FSettingFx: Boolean;
+    FClipSheet: TSheet;          { what was copied: formulas are shifted from here when it is pasted }
+    FClipRange: TRange;
+    FClipText: string;
+    FClipCut: Boolean;
+    procedure BuildMenus;
+    procedure BuildBars;
+    function AddButton(host: TWinControl; const Cap, Tip: string; Cmd: TCmd; x, w: Integer; Style: TFontStyles = []): TFlatTool;
+    procedure ShowGroup(g: Integer);
+    procedure MenuOpened(Sender: TObject; Index: Integer);
+    procedure EditState(Sender: TObject);
+    procedure FxEnterExit(Sender: TObject);
+    procedure PalettePicked(Sender: TObject);
+    procedure ShowPalette(Cmd: TCmd; Anchor: TControl);
+    procedure InsertFunction(i: Integer);
+    procedure ApplyColor(Cmd: TCmd; rgb: Integer);
+    procedure ApplyBorders(box: Boolean);
+    procedure ToggleWrap;
+    procedure UpdateMode;
+    procedure ButtonClick(Sender: TObject);
+    procedure FormKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure MenuCommand(Cmd: Integer);
+    procedure NewDocument;
+    procedure SetDocument(book: TWorkbook; const fileName: string);
+    procedure FillSheets;
+    function Model: TSheetModel;
+    function ActiveSheet: TSheet;
+    procedure TabSelected(Sender: TObject; Index: Integer);
+    procedure GridSelect(Sender: TObject);
+    procedure GridClear(Sender: TObject);
+    procedure SheetEdited(Sender: TObject);
+    procedure FxKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure NameKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure UpdateBar;
+    procedure UpdateStatus;
+    procedure Touch;
+    procedure UpdateTitle;
+    function Confirm: Boolean;
+    function SaveDoc(asNew: Boolean): Boolean;
+    procedure DoOpen;
+    procedure CloseQuery(Sender: TObject; var CanClose: Boolean);
+    procedure CopySelection(cut: Boolean);
+    procedure PasteClipboard;
+    procedure PasteInternal;
+    procedure ClearSelection;
+    procedure ApplyStyle(Cmd: TCmd);
+    procedure ApplyNumberFormat(const code: string);
+    procedure InsertDelete(Cmd: TCmd);
+    function ParseAddress(const s: string; out r, c: Integer): Boolean;
+  public
+    constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+    procedure Run(Cmd: TCmd);
+    procedure SelectSheet(i: Integer);
+    function WriteFile(const fn0: string): Boolean;
+    procedure OpenUser(const fn: string);
+    property Grid: TFlatGrid read FGrid;
+    property ContextGroup: Integer read FCtxGroup;       { 0..5 the menus, 6 the functions while a formula is typed }
+    procedure ShowMenuGroup(i: Integer);
+    property Workbook: TWorkbook read FBook;
+    property Modified: Boolean read FModified;
+    property FileName: string read FFile;
+  end;
+
+implementation
+
+uses uLimits, uFormula, uStyles, uEditOps, uCsv, uOds, uXlsx, uNumFmt;
+
+const
+  AppName_ = 'mkcalc';
+
+constructor TMainForm.Create(AOwner: TComponent);
+begin
+  inherited CreateNew(AOwner);
+  Scaled := False;
+  InitScale;
+  ApplyThemeColors(GetSetting('dark', '0') = '1');
+  Caption := AppName_;
+  Width := S_(1200);
+  Height := S_(800);
+  Position := poScreenCenter;
+  KeyPreview := True;
+  OnKeyDown := @FormKey;
+  OnCloseQuery := @CloseQuery;
+  Color := Theme.Bg;
+  FModels := TList.Create;
+  FMenu := TFlatMenuBar.Create(Self);
+  FMenu.Parent := Self;
+  FMenu.Align := alTop;
+  FMenu.Height := S_(34);
+  FMenu.OnCommand := @MenuCommand;
+  BuildBars;
+  FStatus := TFlatStatus.Create(Self);
+  FStatus.Parent := Self;
+  FStatus.Align := alBottom;
+  FStatus.Height := S_(26);
+  FTabs := TFlatTabs.Create(Self);
+  FTabs.Parent := Self;
+  FTabs.Align := alBottom;
+  FTabs.Height := S_(34);
+  FTabs.OnSelect := @TabSelected;
+  FStatus.Top := 10000;
+  FTabs.Top := 9000;
+  FGrid := TFlatGrid.Create(Self);
+  FGrid.Parent := Self;
+  FGrid.Align := alClient;
+  FGrid.OnSelect := @GridSelect;
+  FGrid.OnClear := @GridClear;
+  FGrid.OnEditState := @EditState;
+  FMenu.OnMenuOpen := @MenuOpened;
+  FPalette := TFlatPalette.Create(Self);
+  FPalette.Parent := Self;
+  FPalette.Visible := False;
+  FPalette.OnPick := @PalettePicked;
+  FFuncs := TStringList.Create;
+  FFuncs.CommaText := 'SUM,AVERAGE,COUNT,MIN,MAX,IF,ROUND,CONCATENATE,VLOOKUP,TODAY';
+  FMenuGroup := 1;
+  FCtxGroup := -1;
+  ShowGroup(1);
+  BuildMenus;
+  NewDocument;
+  if (ParamCount >= 1) and FileExists(ParamStr(1)) then OpenUser(ParamStr(1));
+  ActiveControl := FGrid;
+end;
+
+destructor TMainForm.Destroy;
+var
+  i: Integer;
+begin
+  FGrid.Model := nil;
+  for i := 0 to FModels.Count - 1 do TObject(FModels[i]).Free;
+  FModels.Free;
+  FFuncs.Free;
+  FCalc.Free;
+  FBook.Free;
+  inherited Destroy;
+end;
+
+{ ---------------------------------------------------------------- the window }
+
+function TMainForm.AddButton(host: TWinControl; const Cap, Tip: string; Cmd: TCmd; x, w: Integer; Style: TFontStyles): TFlatTool;
+begin
+  Result := TFlatTool.Create(Self);
+  Result.Parent := host;
+  Result.SetBounds(x, S_(5), w, S_(32));
+  Result.Text := Cap;
+  Result.Hint := Tip;
+  Result.ShowHint := True;
+  Result.FontStyle := Style;
+  Result.Tag := Ord(Cmd);
+  Result.ControlStyle := Result.ControlStyle + [csNoFocus];       { a click does not take the focus from the cell or the formula }
+  Result.OnClick := @ButtonClick;
+end;
+
+procedure TMainForm.BuildBars;
+var
+  lbl: TLabel;
+begin
+  FBar := TPanel.Create(Self);
+  FBar.Parent := Self;
+  FBar.Align := alTop;
+  FBar.Height := S_(42);
+  FBar.BevelOuter := bvNone;
+  FBar.Color := Theme.Panel;
+  FBtnB := AddButton(FBar, 'B', 'Bold (Ctrl+B)', cmBold, S_(8), S_(32), [fsBold]);
+  FBtnI := AddButton(FBar, 'I', 'Italic (Ctrl+I)', cmItalic, S_(44), S_(32), [fsItalic]);
+  FBtnU := AddButton(FBar, 'U', 'Underline (Ctrl+U)', cmUnderline, S_(80), S_(32), [fsUnderline]);
+  FBtnFont := AddButton(FBar, 'A', 'Text colour', cmFontColor, S_(120), S_(32));
+  FBtnFont.Bar := $CC0000;
+  FBtnFill := AddButton(FBar, 'Fill', 'Background colour', cmFillColor, S_(156), S_(44));
+  FBtnFill.Bar := $FFE680;
+  AddButton(FBar, '', 'Align left', cmAlignLeft, S_(212), S_(32)).Glyph := tgLeft;
+  AddButton(FBar, '', 'Centre', cmAlignCenter, S_(248), S_(32)).Glyph := tgCenter;
+  AddButton(FBar, '', 'Align right', cmAlignRight, S_(284), S_(32)).Glyph := tgRight;
+  AddButton(FBar, 'Wrap', 'Wrap text', cmWrap, S_(320), S_(50));
+  AddButton(FBar, 'Box', 'Border round the cells', cmBorderBox, S_(380), S_(44));
+  AddButton(FBar, 'No', 'No border', cmBorderNone, S_(428), S_(36));
+  AddButton(FBar, '%', 'Percent', cmFmtPercent, S_(476), S_(32));
+  AddButton(FBar, '0.00', 'Number with two decimals', cmFmtNumber, S_(512), S_(50));
+  AddButton(FBar, '1,0', 'Thousands separator', cmFmtThousands, S_(566), S_(40));
+  AddButton(FBar, 'Gen', 'General number format', cmFmtGeneral, S_(610), S_(44));
+  FCtx := TPanel.Create(Self);
+  FCtx.Parent := Self;
+  FCtx.Align := alTop;
+  FCtx.Height := S_(42);
+  FCtx.BevelOuter := bvNone;
+  FCtx.Color := Theme.Bg;
+  FCtx.Top := FMenu.Height;
+  FBar.Top := FMenu.Height + FCtx.Height;
+  FFormulaBar := TPanel.Create(Self);
+  FFormulaBar.Parent := Self;
+  FFormulaBar.Align := alTop;
+  FFormulaBar.Height := S_(34);
+  FFormulaBar.BevelOuter := bvNone;
+  FFormulaBar.Color := Theme.Bg;
+  FFormulaBar.Top := FMenu.Height + FCtx.Height + FBar.Height;
+  FName := TEdit.Create(Self);
+  FName.Parent := FFormulaBar;
+  FName.SetBounds(S_(8), S_(4), S_(90), S_(26));
+  FName.Font.Name := Theme.SansName;
+  FName.Font.Height := -S_(14);
+  FName.OnKeyDown := @NameKeyDown;
+  lbl := TLabel.Create(Self);
+  lbl.Parent := FFormulaBar;
+  lbl.SetBounds(S_(108), S_(7), S_(20), S_(20));
+  lbl.Caption := 'fx';
+  lbl.Font.Name := Theme.SansName;
+  lbl.Font.Color := Theme.Muted;
+  FFx := TEdit.Create(Self);
+  FFx.Parent := FFormulaBar;
+  FFx.Anchors := [akLeft, akTop, akRight];
+  FFx.SetBounds(S_(132), S_(4), Width - S_(132) - S_(12), S_(26));
+  FFx.Font.Name := Theme.SansName;
+  FFx.Font.Height := -S_(14);
+  FFx.OnKeyDown := @FxKeyDown;
+  FFx.OnEnter := @FxEnterExit;
+  FFx.OnExit := @FxEnterExit;
+end;
+
+procedure TMainForm.BuildMenus;
+
+  procedure Item(const Cap: string; Cmd: TCmd; Key: Word = 0; Shift: TShiftState = []);
+  begin
+    FMenu.AddItem(Cap, Ord(Cmd), Key, Shift);
+  end;
+
+begin
+  FMenu.AddMenu('File', 'F');
+  Item('New', cmNew, VK_N, [ssCtrl]);
+  Item('Open...', cmOpen, VK_O, [ssCtrl]);
+  Item('Save', cmSave, VK_S, [ssCtrl]);
+  Item('Save As...', cmSaveAs, VK_S, [ssCtrl, ssShift]);
+  FMenu.AddSep;
+  Item('Quit', cmQuit, VK_Q, [ssCtrl]);
+  FMenu.AddMenu('Edit', 'E');
+  Item('Cut', cmCut, VK_X, [ssCtrl]);
+  Item('Copy', cmCopy, VK_C, [ssCtrl]);
+  Item('Paste', cmPaste, VK_V, [ssCtrl]);
+  Item('Clear', cmClear, VK_DELETE);
+  FMenu.AddSep;
+  Item('Select All', cmSelectAll, VK_A, [ssCtrl]);
+  FMenu.AddMenu('Insert', 'I');
+  Item('Row Above', cmInsertRow);
+  Item('Column Left', cmInsertCol);
+  Item('Sheet', cmInsertSheet);
+  FMenu.AddMenu('Delete', 'D');
+  Item('Rows', cmDeleteRow);
+  Item('Columns', cmDeleteCol);
+  Item('Sheet', cmDeleteSheet);
+  FMenu.AddMenu('Format', 'o');
+  Item('Bold', cmBold, VK_B, [ssCtrl]);
+  Item('Italic', cmItalic, VK_I, [ssCtrl]);
+  Item('Underline', cmUnderline, VK_U, [ssCtrl]);
+  FMenu.AddSep;
+  Item('Align Left', cmAlignLeft);
+  Item('Centre', cmAlignCenter);
+  Item('Align Right', cmAlignRight);
+  FMenu.AddSep;
+  Item('General', cmFmtGeneral);
+  Item('Number 0.00', cmFmtNumber);
+  Item('Thousands 1,234.00', cmFmtThousands);
+  Item('Percent', cmFmtPercent);
+  Item('Currency', cmFmtMoney);
+  Item('Date', cmFmtDate);
+  Item('Time', cmFmtTime);
+  FMenu.AddSep;
+  Item('Rename Sheet...', cmRenameSheet);
+  FMenu.AddMenu('View', 'V');
+  Item('Freeze Rows and Columns Above and Left', cmFreeze);
+  Item('Unfreeze', cmUnfreeze);
+  FMenu.AddSep;
+  Item('Dark Mode', cmDark);
+end;
+
+procedure TMainForm.FormKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+var
+  cmd: Integer;
+begin
+  if (Key = VK_ESCAPE) and FlatPopupOpen then begin CloseFlatPopups; Key := 0; Exit; end;
+  if FMenu.HandleKey(Key, Shift) then begin Key := 0; Exit; end;
+  { in the formula bar, in the name box and in the cell editor the keys are the field's }
+  if ((ActiveControl is TCustomEdit) or FGrid.Editing) and ((not (ssCtrl in Shift)) or (Key in [VK_C, VK_X, VK_V, VK_Z, VK_Y, VK_A])) then Exit;
+  if (ActiveControl = FGrid) and (Key = VK_DELETE) then Exit;
+  if FMenu.FindShortcut(Key, Shift, cmd) then
+  begin
+    Key := 0;
+    MenuCommand(cmd);
+  end;
+end;
+
+procedure TMainForm.ButtonClick(Sender: TObject);
+var
+  code: Integer;
+begin
+  code := (Sender as TControl).Tag;
+  if code >= 1000 then InsertFunction(code - 1000)
+  else if TCmd(code) in [cmFontColor, cmFillColor] then ShowPalette(TCmd(code), Sender as TControl)
+  else Run(TCmd(code));
+end;
+
+{ ---------------------------------------------------------------- the strip that follows the menu and the mode }
+
+type
+  TCtxItem = record
+    Cap, Tip: string;
+    Cmd: TCmd;
+    W: Integer;
+  end;
+
+const
+  GroupNames: array[0..6] of string = ('File', 'Edit', 'Insert', 'Delete', 'Format', 'View', 'Functions');
+
+function Ctx(const cap, tip: string; cmd: TCmd; w: Integer): TCtxItem;
+begin
+  Result.Cap := cap; Result.Tip := tip; Result.Cmd := cmd; Result.W := w;
+end;
+
+procedure TMainForm.ShowGroup(g: Integer);
+var
+  items: array of TCtxItem;
+  i, x: Integer;
+  b: TFlatTool;
+  lbl: TLabel;
+
+  procedure Add(const it: TCtxItem);
+  begin
+    SetLength(items, Length(items) + 1);
+    items[High(items)] := it;
+  end;
+
+begin
+  if g = FCtxGroup then Exit;
+  FCtxGroup := g;
+  while FCtx.ControlCount > 0 do FCtx.Controls[0].Free;
+  SetLength(items, 0);
+  case g of
+    0:
+      begin
+        Add(Ctx('New', 'New (Ctrl+N)', cmNew, 56));
+        Add(Ctx('Open', 'Open (Ctrl+O)', cmOpen, 64));
+        Add(Ctx('Save', 'Save (Ctrl+S)', cmSave, 62));
+        Add(Ctx('Save As', 'Save as (Ctrl+Shift+S)', cmSaveAs, 78));
+      end;
+    1:
+      begin
+        Add(Ctx('Cut', 'Cut (Ctrl+X)', cmCut, 52));
+        Add(Ctx('Copy', 'Copy (Ctrl+C)', cmCopy, 60));
+        Add(Ctx('Paste', 'Paste (Ctrl+V)', cmPaste, 62));
+        Add(Ctx('Clear', 'Clear the cells (Delete)', cmClear, 58));
+        Add(Ctx('Select All', 'Select all (Ctrl+A)', cmSelectAll, 90));
+      end;
+    2:
+      begin
+        Add(Ctx('Row', 'Insert rows above the selection', cmInsertRow, 56));
+        Add(Ctx('Column', 'Insert columns left of the selection', cmInsertCol, 74));
+        Add(Ctx('Sheet', 'Insert a sheet', cmInsertSheet, 62));
+      end;
+    3:
+      begin
+        Add(Ctx('Rows', 'Delete the rows of the selection', cmDeleteRow, 62));
+        Add(Ctx('Columns', 'Delete the columns of the selection', cmDeleteCol, 80));
+        Add(Ctx('Sheet', 'Delete this sheet', cmDeleteSheet, 62));
+      end;
+    4:
+      begin
+        Add(Ctx('General', 'General', cmFmtGeneral, 74));
+        Add(Ctx('Number', '0.00', cmFmtNumber, 70));
+        Add(Ctx('Thousands', '#,##0.00', cmFmtThousands, 90));
+        Add(Ctx('Percent', '0.0%', cmFmtPercent, 74));
+        Add(Ctx('Currency', '#,##0.00', cmFmtMoney, 80));
+        Add(Ctx('Date', 'yyyy-mm-dd', cmFmtDate, 56));
+        Add(Ctx('Time', 'hh:mm:ss', cmFmtTime, 56));
+        Add(Ctx('Rename Sheet', 'Rename this sheet', cmRenameSheet, 110));
+      end;
+    5:
+      begin
+        Add(Ctx('Freeze', 'Freeze the rows above and the columns left of the cell', cmFreeze, 70));
+        Add(Ctx('Unfreeze', 'Unfreeze', cmUnfreeze, 78));
+        Add(Ctx('Dark', 'Dark colours (from the next start)', cmDark, 56));
+      end;
+  end;
+  x := S_(8);
+  lbl := TLabel.Create(FCtx);
+  lbl.Parent := FCtx;
+  lbl.Font.Name := Theme.SansName;
+  lbl.Font.Color := Theme.Muted;
+  lbl.Font.Height := -S_(13);
+  lbl.Caption := UpperCase(GroupNames[g]);
+  lbl.SetBounds(x, S_(13), S_(70), S_(18));
+  Inc(x, S_(74));
+  if g = 6 then
+  begin
+    for i := 0 to FFuncs.Count - 1 do
+    begin
+      b := AddButton(FCtx, FFuncs[i], 'Put ' + FFuncs[i] + '( into the formula', cmFunction, x, S_(14 + 9 * Length(FFuncs[i])));
+      b.Tag := 1000 + i;
+      Inc(x, b.Width + S_(4));
+    end;
+  end
+  else
+    for i := 0 to High(items) do
+    begin
+      b := AddButton(FCtx, items[i].Cap, items[i].Tip, items[i].Cmd, x, S_(items[i].W));
+      Inc(x, b.Width + S_(4));
+    end;
+  FCtx.Invalidate;
+end;
+
+procedure TMainForm.ShowMenuGroup(i: Integer);
+begin
+  MenuOpened(Self, i);
+end;
+
+procedure TMainForm.MenuOpened(Sender: TObject; Index: Integer);
+begin
+  FMenuGroup := Index;
+  UpdateMode;
+end;
+
+procedure TMainForm.UpdateMode;
+begin
+  if FGrid.Editing or (ActiveControl = FFx) then ShowGroup(6) else ShowGroup(FMenuGroup);
+end;
+
+procedure TMainForm.EditState(Sender: TObject);
+begin
+  UpdateMode;
+end;
+
+procedure TMainForm.FxEnterExit(Sender: TObject);
+begin
+  UpdateMode;
+end;
+
+procedure TMainForm.InsertFunction(i: Integer);
+var
+  ed: TCustomEdit;
+begin
+  if FGrid.Editing then ed := FGrid.Editor
+  else if ActiveControl = FFx then ed := FFx
+  else
+  begin
+    { not editing: start with the function in the cell }
+    FGrid.BeginEdit('', True);
+    if not FGrid.Editing then Exit;
+    ed := FGrid.Editor;
+  end;
+  if ed.Text = '' then ed.Text := '=';
+  ed.SelStart := Length(ed.Text);
+  ed.SelText := FFuncs[i] + '(';
+  if not ed.Focused then ed.SetFocus;
+end;
+
+{ ---------------------------------------------------------------- colours and borders }
+
+procedure TMainForm.ShowPalette(Cmd: TCmd; Anchor: TControl);
+begin
+  FPaletteFor := Cmd;
+  if Cmd = cmFontColor then FPalette.Popup(Self, Anchor.ClientToScreen(Point(0, Anchor.Height)), 'Automatic')
+  else FPalette.Popup(Self, Anchor.ClientToScreen(Point(0, Anchor.Height)), 'No fill');
+end;
+
+procedure TMainForm.PalettePicked(Sender: TObject);
+var
+  c: Integer;
+  d: TColorDialog;
+begin
+  case FPalette.Kind of
+    pkNone: c := -1;
+    pkColor, pkTheme: c := FPalette.Color and $FFFFFF;
+    pkMore:
+      begin
+        d := TColorDialog.Create(Self);
+        try
+          if not d.Execute then Exit;
+          c := ColorToRGB(d.Color);
+          c := ((c and $FF) shl 16) or (c and $FF00) or ((c shr 16) and $FF);
+        finally
+          d.Free;
+        end;
+      end;
+  else
+    Exit;
+  end;
+  ApplyColor(FPaletteFor, c);
+end;
+
+procedure TMainForm.ApplyColor(Cmd: TCmd; rgb: Integer);
+var
+  sel: TRect;
+  r, c: Integer;
+  st: TCellStyle;
+begin
+  sel := FGrid.Selection;
+  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then Exit;
+  for r := sel.Top to sel.Bottom do
+    for c := sel.Left to sel.Right do
+    begin
+      st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
+      if Cmd = cmFontColor then st.FontColor := rgb else st.BackColor := rgb;
+      ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
+    end;
+  if Cmd = cmFontColor then begin if rgb >= 0 then FBtnFont.Bar := rgb else FBtnFont.Bar := $333333; end
+  else begin if rgb >= 0 then FBtnFill.Bar := rgb else FBtnFill.Bar := $FFFFFF; end;
+  Model.Changed;
+  Touch;
+  FGrid.SetFocus;
+end;
+
+procedure TMainForm.ApplyBorders(box: Boolean);
+var
+  sel: TRect;
+  r, c, k: Integer;
+  st: TCellStyle;
+begin
+  sel := FGrid.Selection;
+  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then Exit;
+  for r := sel.Top to sel.Bottom do
+    for c := sel.Left to sel.Right do
+    begin
+      st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
+      if not box then
+        for k := 0 to 3 do st.Borders[k].Kind := bkNone
+      else
+      begin
+        if c = sel.Left then begin st.Borders[0].Kind := bkThin; st.Borders[0].Color := -1; end;
+        if c = sel.Right then begin st.Borders[1].Kind := bkThin; st.Borders[1].Color := -1; end;
+        if r = sel.Top then begin st.Borders[2].Kind := bkThin; st.Borders[2].Color := -1; end;
+        if r = sel.Bottom then begin st.Borders[3].Kind := bkThin; st.Borders[3].Color := -1; end;
+      end;
+      ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
+    end;
+  Model.Changed;
+  Touch;
+end;
+
+procedure TMainForm.ToggleWrap;
+var
+  sel: TRect;
+  r, c: Integer;
+  st: TCellStyle;
+  want: Boolean;
+begin
+  sel := FGrid.Selection;
+  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then Exit;
+  want := not ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1).Wrap;
+  for r := sel.Top to sel.Bottom do
+    for c := sel.Left to sel.Right do
+    begin
+      st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
+      st.Wrap := want;
+      ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
+    end;
+  Model.Changed;
+  Touch;
+end;
+
+procedure TMainForm.MenuCommand(Cmd: Integer);
+begin
+  Run(TCmd(Cmd));
+end;
+
+{ ---------------------------------------------------------------- the document }
+
+function TMainForm.Model: TSheetModel;
+begin
+  if (FCurrent >= 0) and (FCurrent < FModels.Count) then Result := TSheetModel(FModels[FCurrent]) else Result := nil;
+end;
+
+function TMainForm.ActiveSheet: TSheet;
+begin
+  Result := FBook[FCurrent];
+end;
+
+procedure TMainForm.NewDocument;
+var
+  book: TWorkbook;
+begin
+  book := TWorkbook.Create;
+  book.Add('Sheet1');
+  SetDocument(book, '');
+end;
+
+procedure TMainForm.FillSheets;
+var
+  i: Integer;
+  m: TSheetModel;
+begin
+  FGrid.Model := nil;
+  for i := 0 to FModels.Count - 1 do TObject(FModels[i]).Free;
+  FModels.Clear;
+  while FTabs.Count > 0 do FTabs.Delete(0);
+  for i := 0 to FBook.Count - 1 do
+  begin
+    FBook[i].Layout.DefaultRowHeight := 15;
+    FBook[i].Layout.DefaultColWidth := 56;
+    m := TSheetModel.Create(FBook[i], FCalc);
+    m.OnEdited := @SheetEdited;
+    FModels.Add(m);
+    FTabs.Add(FBook.Names[i], False);
+  end;
+  FCurrent := -1;
+  SelectSheet(0);
+end;
+
+procedure TMainForm.SetDocument(book: TWorkbook; const fileName: string);
+var
+  i: Integer;
+begin
+  FGrid.Model := nil;
+  for i := 0 to FModels.Count - 1 do TObject(FModels[i]).Free;
+  FModels.Clear;
+  FCalc.Free;
+  FBook.Free;
+  FBook := book;
+  FCalc := TCalc.CreateBook(FBook);
+  FCalc.Recalc;
+  FFile := fileName;
+  FModified := False;
+  FillSheets;
+  UpdateTitle;
+end;
+
+procedure TMainForm.SelectSheet(i: Integer);
+begin
+  if (i < 0) or (i >= FModels.Count) then Exit;
+  FCurrent := i;
+  FGrid.Model := TGridModel(FModels[i]);
+  if FTabs.Index <> i then FTabs.Index := i;
+  UpdateBar;
+  UpdateStatus;
+end;
+
+procedure TMainForm.TabSelected(Sender: TObject; Index: Integer);
+begin
+  if Index <> FCurrent then SelectSheet(Index);
+  FGrid.SetFocus;
+end;
+
+procedure TMainForm.Touch;
+begin
+  FModified := True;
+  UpdateTitle;
+end;
+
+procedure TMainForm.UpdateTitle;
+var
+  n: string;
+begin
+  if FFile = '' then n := 'Untitled' else n := ExtractFileName(FFile);
+  if FModified then n := n + ' *';
+  Caption := n + ' - ' + AppName_;
+  FMenu.SaveShown := True;
+  FMenu.SaveAlert := FModified;
+end;
+
+procedure TMainForm.SheetEdited(Sender: TObject);
+begin
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+end;
+
+{ ---------------------------------------------------------------- the formula bar and status }
+
+function CellAddress(r, c: Integer): string;
+begin
+  Result := GridColumnLetters(c) + IntToStr(r + 1);
+end;
+
+procedure TMainForm.UpdateBar;
+var
+  sel: TRect;
+  s: string;
+  st: TCellStyle;
+begin
+  if Model = nil then Exit;
+  sel := FGrid.Selection;
+  if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then s := CellAddress(FGrid.Row, FGrid.Col)
+  else s := CellAddress(sel.Top, sel.Left) + ':' + CellAddress(sel.Bottom, sel.Right);
+  FName.Text := s;
+  FSettingFx := True;
+  FFx.Text := Model.EditText(FGrid.Row, FGrid.Col);
+  FSettingFx := False;
+  st := ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1);
+  FBtnB.Down := st.Bold;
+  FBtnI.Down := st.Italic;
+  FBtnU.Down := st.Underline;
+end;
+
+type
+  TSumCtx = record
+    R1, C1, R2, C2: Integer;
+    Count, Nums: Integer;
+    Sum: Double;
+  end;
+  PSumCtx = ^TSumCtx;
+
+procedure SumVisit(cell: TCell; data: Pointer);
+var
+  p: PSumCtx;
+  d: Double;
+  v: TValue;
+begin
+  p := PSumCtx(data);
+  if (cell.Row < p^.R1) or (cell.Row > p^.R2) or (cell.Col < p^.C1) or (cell.Col > p^.C2) then Exit;
+  if (cell.Formula = nil) and (cell.Raw = '') then Exit;
+  Inc(p^.Count);
+  if cell.Formula <> nil then
+  begin
+    v := cell.Val;
+    if (v.Kind = vkNum) and not v.IsBool then begin Inc(p^.Nums); p^.Sum := p^.Sum + v.Num; end;
+  end
+  else if IsNumberLiteral(cell.Raw, d) then begin Inc(p^.Nums); p^.Sum := p^.Sum + d; end;
+end;
+
+procedure TMainForm.UpdateStatus;
+var
+  sel: TRect;
+  ctx: TSumCtx;
+  s: string;
+begin
+  if Model = nil then Exit;
+  sel := FGrid.Selection;
+  ctx.R1 := sel.Top + 1; ctx.C1 := sel.Left + 1; ctx.R2 := sel.Bottom + 1; ctx.C2 := sel.Right + 1;
+  ctx.Count := 0; ctx.Nums := 0; ctx.Sum := 0;
+  if (sel.Right > sel.Left) or (sel.Bottom > sel.Top) then
+  begin
+    ActiveSheet.EachCell(@SumVisit, @ctx);
+    s := 'Count ' + IntToStr(ctx.Count);
+    if ctx.Nums > 0 then s := s + '    Sum ' + GeneralText(ctx.Sum) + '    Average ' + FormatFloat('0.######', ctx.Sum / ctx.Nums);
+  end
+  else
+    s := '';
+  FStatus.LeftText := FBook.Names[FCurrent];
+  FStatus.RightText := s;
+end;
+
+procedure TMainForm.GridSelect(Sender: TObject);
+begin
+  UpdateBar;
+  UpdateStatus;
+end;
+
+procedure TMainForm.FxKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if Key = VK_RETURN then
+  begin
+    Key := 0;
+    Model.SetCellText(FGrid.Row, FGrid.Col, FFx.Text);
+    FGrid.SetFocus;
+    FGrid.SelectCell(FGrid.Row + 1, FGrid.Col);
+  end
+  else if Key = VK_ESCAPE then
+  begin
+    Key := 0;
+    UpdateBar;
+    FGrid.SetFocus;
+  end;
+end;
+
+function TMainForm.ParseAddress(const s: string; out r, c: Integer): Boolean;
+var
+  i: Integer;
+  t: string;
+begin
+  t := UpperCase(Trim(StringReplace(s, '$', '', [rfReplaceAll])));
+  i := 1;
+  c := 0;
+  while (i <= Length(t)) and (t[i] in ['A'..'Z']) do begin c := c * 26 + Ord(t[i]) - 64; Inc(i); end;
+  r := StrToIntDef(Copy(t, i, 12), 0);
+  Result := (c >= 1) and (c <= MaxCol) and (r >= 1) and (r <= MaxRow);
+  Dec(r); Dec(c);
+end;
+
+procedure TMainForm.NameKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+var
+  p: Integer;
+  a, b: string;
+  r1, c1, r2, c2: Integer;
+  g: TRange;
+begin
+  if Key = VK_ESCAPE then begin Key := 0; UpdateBar; FGrid.SetFocus; Exit; end;
+  if Key <> VK_RETURN then Exit;
+  Key := 0;
+  p := Pos(':', FName.Text);
+  if p = 0 then
+  begin
+    if ParseAddress(FName.Text, r1, c1) then FGrid.SelectCell(r1, c1)
+    else if ActiveSheet.FindName(Trim(FName.Text), g) then
+    begin
+      FGrid.SelectCell(g.R1 - 1, g.C1 - 1);
+      FGrid.SelectCell(g.R2 - 1, g.C2 - 1, True);
+    end;
+  end
+  else
+  begin
+    a := Copy(FName.Text, 1, p - 1);
+    b := Copy(FName.Text, p + 1, MaxInt);
+    if ParseAddress(a, r1, c1) and ParseAddress(b, r2, c2) then
+    begin
+      FGrid.SelectCell(r1, c1);
+      FGrid.SelectCell(r2, c2, True);
+    end;
+  end;
+  FGrid.SetFocus;
+end;
+
+{ ---------------------------------------------------------------- editing commands }
+
+procedure TMainForm.CopySelection(cut: Boolean);
+var
+  sel: TRect;
+begin
+  sel := FGrid.Selection;
+  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 1000000 then
+  begin
+    MessageDlg('Copy', 'That is too much to copy.', mtInformation, [mbOK], 0);
+    Exit;
+  end;
+  FClipText := RangeToCsv(ActiveSheet, sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1, #9, False);
+  Clipboard.AsText := FClipText;
+  FClipSheet := ActiveSheet;
+  FClipRange := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
+  FClipCut := cut;
+end;
+
+procedure TMainForm.PasteInternal;
+var
+  r, c, i, j, h, w: Integer;
+  msg: string;
+  st: array of Word;
+begin
+  r := FGrid.Row + 1;
+  c := FGrid.Col + 1;
+  h := FClipRange.R2 - FClipRange.R1 + 1;
+  w := FClipRange.C2 - FClipRange.C1 + 1;
+  SetLength(st, h * w);
+  for i := 0 to h - 1 do
+    for j := 0 to w - 1 do st[i * w + j] := FClipSheet.Layout.StyleIndex(FClipRange.R1 + i, FClipRange.C1 + j);
+  if FClipCut and (FClipSheet = ActiveSheet) then
+    msg := MoveRange(ActiveSheet, FClipRange, r, c)
+  else
+  begin
+    msg := CopyBetween(FClipSheet, FClipRange, ActiveSheet, r, c, False, False);
+    if (msg = '') and FClipCut then
+    begin
+      { a cut to another sheet: the source is cleared after the copy }
+      FClipSheet := FClipSheet;
+    end;
+    if msg = '' then
+      for i := 0 to h - 1 do
+        for j := 0 to w - 1 do ActiveSheet.Layout.SetStyleIndex(r + i, c + j, st[i * w + j]);
+  end;
+  if msg <> '' then begin MessageDlg('Paste', msg, mtInformation, [mbOK], 0); Exit; end;
+  if FClipCut then FClipSheet := nil;
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+end;
+
+procedure TMainForm.PasteClipboard;
+var
+  txt: string;
+  opt: TCsvOptions;
+  n: Integer;
+begin
+  if not Clipboard.HasFormat(CF_Text) then Exit;
+  txt := Clipboard.AsText;
+  if txt = '' then Exit;
+  { what this program copied itself: formulas shift like copying in a sheet, with the looks of the cells }
+  if (txt = FClipText) and (FClipSheet <> nil) and (FBook.IndexOf(FClipSheet) >= 0) then
+  begin
+    PasteInternal;
+    Exit;
+  end;
+  opt := DefaultCsvOptions;
+  opt.Delimiter := #9;
+  opt.Formulas := True;
+  n := PasteText(ActiveSheet, FGrid.Row + 1, FGrid.Col + 1, txt, opt);
+  FCalc.RecalcChanged;
+  Model.Changed;
+  if n > 0 then Touch;
+  UpdateBar;
+end;
+
+type
+  TClearCtx = record
+    R1, C1, R2, C2: Integer;
+    List: TList;
+  end;
+  PClearCtx = ^TClearCtx;
+
+procedure ClearVisit(cell: TCell; data: Pointer);
+begin
+  with PClearCtx(data)^ do
+    if (cell.Row >= R1) and (cell.Row <= R2) and (cell.Col >= C1) and (cell.Col <= C2) then List.Add(cell);
+end;
+
+procedure TMainForm.ClearSelection;
+var
+  sel: TRect;
+  ctx: TClearCtx;
+  i: Integer;
+  cell: TCell;
+  r, c: array of Integer;
+begin
+  sel := FGrid.Selection;
+  ctx.R1 := sel.Top + 1; ctx.C1 := sel.Left + 1; ctx.R2 := sel.Bottom + 1; ctx.C2 := sel.Right + 1;
+  ctx.List := TList.Create;
+  try
+    ActiveSheet.EachCell(@ClearVisit, @ctx);
+    SetLength(r, ctx.List.Count);
+    SetLength(c, ctx.List.Count);
+    for i := 0 to ctx.List.Count - 1 do
+    begin
+      cell := TCell(ctx.List[i]);
+      r[i] := cell.Row; c[i] := cell.Col;
+    end;
+    for i := 0 to High(r) do ActiveSheet.Put(r[i], c[i], '');
+  finally
+    ctx.List.Free;
+  end;
+  FCalc.RecalcChanged;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+end;
+
+procedure TMainForm.GridClear(Sender: TObject);
+begin
+  ClearSelection;
+end;
+
+procedure TMainForm.ApplyStyle(Cmd: TCmd);
+var
+  sel: TRect;
+  r, c: Integer;
+  st: TCellStyle;
+  want: Boolean;
+  first: TCellStyle;
+begin
+  sel := FGrid.Selection;
+  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then
+  begin
+    MessageDlg('Format', 'That is too many cells to format in one go.', mtInformation, [mbOK], 0);
+    Exit;
+  end;
+  first := ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1);
+  case Cmd of
+    cmBold: want := not first.Bold;
+    cmItalic: want := not first.Italic;
+    cmUnderline: want := not first.Underline;
+  else
+    want := True;
+  end;
+  for r := sel.Top to sel.Bottom do
+    for c := sel.Left to sel.Right do
+    begin
+      st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
+      case Cmd of
+        cmBold: st.Bold := want;
+        cmItalic: st.Italic := want;
+        cmUnderline: st.Underline := want;
+        cmAlignLeft: st.HAlign := haLeft;
+        cmAlignCenter: st.HAlign := haCenter;
+        cmAlignRight: st.HAlign := haRight;
+      end;
+      ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
+    end;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+end;
+
+procedure TMainForm.ApplyNumberFormat(const code: string);
+var
+  sel: TRect;
+  r, c: Integer;
+  st: TCellStyle;
+begin
+  sel := FGrid.Selection;
+  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then
+  begin
+    MessageDlg('Format', 'That is too many cells to format in one go.', mtInformation, [mbOK], 0);
+    Exit;
+  end;
+  for r := sel.Top to sel.Bottom do
+    for c := sel.Left to sel.Right do
+    begin
+      st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
+      st.NumFmt := code;
+      ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
+    end;
+  Model.Changed;
+  Touch;
+end;
+
+procedure TMainForm.InsertDelete(Cmd: TCmd);
+var
+  sel: TRect;
+  msg: string;
+begin
+  sel := FGrid.Selection;
+  case Cmd of
+    cmInsertRow: msg := InsertRows(ActiveSheet, sel.Top + 1, sel.Bottom - sel.Top + 1);
+    cmInsertCol: msg := InsertCols(ActiveSheet, sel.Left + 1, sel.Right - sel.Left + 1);
+    cmDeleteRow: msg := DeleteRows(ActiveSheet, sel.Top + 1, sel.Bottom + 1);
+    cmDeleteCol: msg := DeleteCols(ActiveSheet, sel.Left + 1, sel.Right + 1);
+  end;
+  if msg <> '' then begin MessageDlg('mkcalc', msg, mtInformation, [mbOK], 0); Exit; end;
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+end;
+
+{ ---------------------------------------------------------------- files }
+
+function TMainForm.Confirm: Boolean;
+begin
+  Result := True;
+  if not FModified then Exit;
+  case MessageDlg(AppName_, 'Save changes first?', mtConfirmation, [mbYes, mbNo, mbCancel], 0) of
+    mrYes: Result := SaveDoc(False);
+    mrNo: Result := True;
+  else
+    Result := False;
+  end;
+end;
+
+function TMainForm.SaveDoc(asNew: Boolean): Boolean;
+var
+  d: TSaveDialog;
+  fn, ext: string;
+  txt: TStringList;
+begin
+  Result := False;
+  fn := FFile;
+  if asNew or (fn = '') or (LowerCase(ExtractFileExt(fn)) = '.wk1') then
+  begin
+    d := TSaveDialog.Create(Self);
+    try
+      d.Filter := 'OpenDocument spreadsheet (*.ods)|*.ods|Excel workbook (*.xlsx)|*.xlsx|Comma separated text (*.csv)|*.csv|Tab separated text (*.tsv)|*.tsv';
+      d.DefaultExt := 'ods';
+      d.Options := d.Options + [ofOverwritePrompt];
+      if fn <> '' then d.FileName := ChangeFileExt(ExtractFileName(fn), '');
+      d.InitialDir := GetSetting('dir', GetUserDir);
+      if not d.Execute then Exit;
+      fn := d.FileName;
+    finally
+      d.Free;
+    end;
+  end;
+  Result := WriteFile(fn);
+end;
+
+function TMainForm.WriteFile(const fn0: string): Boolean;
+var
+  fn, ext: string;
+  txt: TStringList;
+begin
+  Result := False;
+  fn := fn0;
+  ext := LowerCase(ExtractFileExt(fn));
+  try
+    FCalc.Recalc;
+    if ext = '.xlsx' then SaveXlsx(FBook, fn)
+    else if (ext = '.csv') or (ext = '.tsv') then
+    begin
+      txt := TStringList.Create;
+      try
+        if ext = '.tsv' then txt.Text := SheetToCsv(ActiveSheet, #9, False) else txt.Text := SheetToCsv(ActiveSheet, ',', False);
+        txt.SaveToFile(fn);
+      finally
+        txt.Free;
+      end;
+    end
+    else
+    begin
+      if ext = '' then fn := fn + '.ods';
+      SaveOds(FBook, fn);
+    end;
+  except
+    on E: Exception do begin MessageDlg('Save', E.Message, mtError, [mbOK], 0); Exit; end;
+  end;
+  FFile := fn;
+  PutSetting('dir', ExtractFilePath(fn));
+  FModified := False;
+  UpdateTitle;
+  Result := True;
+end;
+
+procedure TMainForm.OpenUser(const fn: string);
+var
+  book: TWorkbook;
+  ext: string;
+  txt: TStringList;
+  calc: TCalc;
+begin
+  ext := LowerCase(ExtractFileExt(fn));
+  { one workbook at a time: the old one goes before the new one is read, as the sheet names of the new one are the ones the formulas know }
+  FGrid.Model := nil;
+  try
+    book := TWorkbook.Create;
+    book.Add('Sheet1');
+    try
+      if ext = '.xlsx' then
+      begin
+        LoadXlsx(book, fn);
+      end
+      else if ext = '.ods' then
+      begin
+        LoadOds(book, fn);
+      end
+      else
+      begin
+        txt := TStringList.Create;
+        try
+          txt.LoadFromFile(fn);
+          calc := TCalc.CreateBook(book);
+          try
+            LoadCsvText(book[0], txt.Text, DefaultCsvOptions);
+          finally
+            calc.Free;
+          end;
+        finally
+          txt.Free;
+        end;
+      end;
+    except
+      book.Free;
+      raise;
+    end;
+    SetDocument(book, fn);
+    PutSetting('dir', ExtractFilePath(fn));
+  except
+    on E: Exception do
+    begin
+      MessageDlg('Open', E.Message, mtError, [mbOK], 0);
+      if FBook <> nil then FGrid.Model := Model;
+    end;
+  end;
+end;
+
+procedure TMainForm.DoOpen;
+var
+  d: TOpenDialog;
+begin
+  if not Confirm then Exit;
+  d := TOpenDialog.Create(Self);
+  try
+    d.Filter := 'Spreadsheets (*.ods;*.xlsx;*.csv;*.tsv;*.txt)|*.ods;*.xlsx;*.csv;*.tsv;*.txt|All files|*';
+    d.InitialDir := GetSetting('dir', GetUserDir);
+    if d.Execute then OpenUser(d.FileName);
+  finally
+    d.Free;
+  end;
+end;
+
+procedure TMainForm.CloseQuery(Sender: TObject; var CanClose: Boolean);
+begin
+  CanClose := Confirm;
+end;
+
+{ ---------------------------------------------------------------- commands }
+
+procedure TMainForm.Run(Cmd: TCmd);
+var
+  s: string;
+  i: Integer;
+  sh: TSheet;
+begin
+  case Cmd of
+    cmNew: if Confirm then NewDocument;
+    cmOpen: DoOpen;
+    cmSave: SaveDoc(False);
+    cmSaveAs: SaveDoc(True);
+    cmQuit: Close;
+    cmCut: CopySelection(True);
+    cmCopy: CopySelection(False);
+    cmPaste: PasteClipboard;
+    cmClear: ClearSelection;
+    cmSelectAll: FGrid.SelectAll;
+    cmInsertRow, cmInsertCol, cmDeleteRow, cmDeleteCol: InsertDelete(Cmd);
+    cmInsertSheet:
+      begin
+        sh := FBook.Add('');
+        if sh <> nil then
+        begin
+          FCalc.Free;
+          FCalc := TCalc.CreateBook(FBook);
+          FillSheets;
+          SelectSheet(FBook.Count - 1);
+          Touch;
+        end;
+      end;
+    cmDeleteSheet:
+      if FBook.Count > 1 then
+      begin
+        if MessageDlg(AppName_, 'Delete the sheet ' + FBook.Names[FCurrent] + '?', mtConfirmation, [mbYes, mbNo], 0) = mrYes then
+        begin
+          i := FCurrent;
+          FGrid.Model := nil;
+          FBook.Delete(FBook[i]);
+          FCalc.Free;
+          FCalc := TCalc.CreateBook(FBook);
+          FCalc.Recalc;
+          FillSheets;
+          SelectSheet(Min(i, FBook.Count - 1));
+          Touch;
+        end;
+      end;
+    cmRenameSheet:
+      begin
+        s := FBook.Names[FCurrent];
+        if InputQuery('Rename Sheet', 'Name:', s) and (s <> FBook.Names[FCurrent]) then
+        begin
+          if FBook.Rename(FBook[FCurrent], s) then
+          begin
+            FTabs.SetTab(FCurrent, s, False);
+            Touch;
+            UpdateStatus;
+          end
+          else
+            MessageDlg(AppName_, 'That name cannot be used.', mtInformation, [mbOK], 0);
+        end;
+      end;
+    cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight: ApplyStyle(Cmd);
+    cmWrap: ToggleWrap;
+    cmBorderBox: ApplyBorders(True);
+    cmBorderNone: ApplyBorders(False);
+    cmFmtGeneral: ApplyNumberFormat('');
+    cmFmtNumber: ApplyNumberFormat('0.00');
+    cmFmtThousands: ApplyNumberFormat('#,##0.00');
+    cmFmtPercent: ApplyNumberFormat('0.0%');
+    cmFmtMoney: ApplyNumberFormat('#,##0.00');
+    cmFmtDate: ApplyNumberFormat('yyyy-mm-dd');
+    cmFmtTime: ApplyNumberFormat('hh:mm:ss');
+    cmFreeze:
+      begin
+        ActiveSheet.Layout.FreezeRows := FGrid.Row;
+        ActiveSheet.Layout.FreezeCols := FGrid.Col;
+        Model.Changed;
+        Touch;
+      end;
+    cmUnfreeze:
+      begin
+        ActiveSheet.Layout.FreezeRows := 0;
+        ActiveSheet.Layout.FreezeCols := 0;
+        Model.Changed;
+        Touch;
+      end;
+    cmDark:
+      begin
+        PutSetting('dark', IntToStr(1 - StrToIntDef(GetSetting('dark', '0'), 0)));
+        MessageDlg(AppName_, 'The colours change the next time the program starts.', mtInformation, [mbOK], 0);
+      end;
+  end;
+  if (Cmd in [cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight, cmFreeze, cmUnfreeze, cmWrap, cmBorderBox, cmBorderNone, cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtMoney, cmFmtDate, cmFmtTime, cmCopy, cmPaste, cmCut, cmClear]) and not FGrid.Editing then FGrid.SetFocus;
+end;
+
+end.

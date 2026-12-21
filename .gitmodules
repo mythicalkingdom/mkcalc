@@ -1,0 +1,6 @@
+[submodule "mksheet"]
+	path = mksheet
+	url = https://github.com/mythicalkingdom/mksheet
+[submodule "mkgui"]
+	path = mkgui
+	url = https://github.com/mythicalkingdom/mkgui
