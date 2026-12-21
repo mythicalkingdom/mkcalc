@@ -237,6 +237,38 @@ begin
     MainForm.Run(cmAbout);
   end;
 
+  { pointing across sheets }
+  MainForm.WriteFile(Dir + 'y.ods');
+  MainForm.Run(cmNew);
+  Put(0, 1, '10');
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, '5'); Put(1, 0, '7');
+  MainForm.SelectSheet(0);
+  g.SelectCell(0, 2);
+  g.TypeText('=B1+');
+  MainForm.ClickTab(1);
+  Check(MainForm.Grid.Model <> nil, 'the other sheet is shown');
+  g.PointTo(0, 0, False);
+  Check(MainForm.FormulaText = '=B1+Sheet2.A1', 'a cell of the other sheet is pointed at: ' + MainForm.FormulaText);
+  g.PointTo(0, 0, False);
+  g.PointTo(1, 0, True);
+  Check(MainForm.FormulaText = '=B1+Sheet2.A1:A2', 'a block of it: ' + MainForm.FormulaText);
+  MainForm.ClickTab(0);
+  g.PointTo(0, 1, False);
+  Check(MainForm.FormulaText = '=B1+B1', 'back on the own sheet there is no prefix: ' + MainForm.FormulaText);
+  MainForm.ClickTab(1);
+  g.PointTo(1, 0, False);
+  MainForm.FormulaKey(VK_RETURN);
+  Check(MainForm.Workbook[0].Find(1, 3).Raw = '=B1+Sheet2.A2', 'the formula is in the cell of the first sheet: ' + MainForm.Workbook[0].Find(1, 3).Raw);
+  Check(MainForm.CurrentSheet = 0, 'the first sheet is shown again');
+  g.SelectCell(0, 2);
+  Check(Shown(0, 2) = '17', 'and calculated: ' + Shown(0, 2));
+  g.SelectCell(1, 2);
+  g.TypeText('5');
+  MainForm.ClickTab(1);
+  Check(MainForm.CurrentSheet = 1, 'a number: the tab is simply selected');
+  MainForm.SelectSheet(0);
+
   { the strip above the formatting row follows the menu and the mode }
   MainForm.WriteFile(Dir + 'x.ods');      { not modified: a new document asks nothing }
   MainForm.Run(cmNew);

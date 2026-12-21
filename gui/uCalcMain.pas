@@ -37,6 +37,8 @@ type
     FPtText: string;                 { the text as pointing left it: when it differs, the user typed }
     FPtOld: TRefSpan;
     FPtOldUsed: Boolean;
+    FFxSheet, FFxR, FFxC: Integer;   { a formula typed for a cell of another sheet than the one shown (pointing across sheets): -1 none }
+    FInEnd: Boolean;
     FBook: TWorkbook;
     FCalc: TCalc;
     FModels: TList;
@@ -74,6 +76,9 @@ type
     procedure FormulaChanged(Sender: TObject);
     procedure UpdateHighlights(ed: TCustomEdit);
     procedure PointKeys(ed: TCustomEdit; var Key: Word);
+    function OriginSheet: Integer;
+    function SheetRefName(i: Integer): string;
+    procedure EndForeign(commit: Boolean);
     procedure ButtonClick(Sender: TObject);
     procedure FormKey(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure MenuCommand(Cmd: Integer);
@@ -111,6 +116,10 @@ type
     procedure SelectSheet(i: Integer);
     function WriteFile(const fn0: string): Boolean;
     procedure OpenUser(const fn: string);
+    procedure ClickTab(i: Integer);
+    procedure FormulaKey(k: Word);
+    function FormulaText: string;
+    function CurrentSheet: Integer;
     property Grid: TFlatGrid read FGrid;
     property ContextGroup: Integer read FCtxGroup;       { 0..5 the menus, 6 the functions while a formula is typed }
     procedure ShowMenuGroup(i: Integer);
@@ -170,6 +179,7 @@ begin
   FGrid.OnEditChange := @FormulaChanged;
   FFx.OnChange := @FormulaChanged;
   FPtLen := -1;
+  FFxSheet := -1;
   FMenu.OnMenuOpen := @MenuOpened;
   FPalette := TFlatPalette.Create(Self);
   FPalette.Parent := Self;
@@ -500,6 +510,15 @@ end;
 
 procedure TMainForm.FxEnterExit(Sender: TObject);
 begin
+  if (FFxSheet >= 0) and not FFx.Focused and not FInEnd then
+  begin
+    FInEnd := True;
+    try
+      EndForeign(True);
+    finally
+      FInEnd := False;
+    end;
+  end;
   if not FFx.Focused then begin FPtLen := -1; FGrid.EndPoint; if not FGrid.Editing then FGrid.SetHighlights([]); end;
   UpdateMode;
 end;
@@ -710,9 +729,110 @@ begin
 end;
 
 procedure TMainForm.TabSelected(Sender: TObject; Index: Integer);
+var
+  ed: TCustomEdit;
 begin
-  if Index <> FCurrent then SelectSheet(Index);
+  if Index <> FCurrent then
+  begin
+    if FFxSheet >= 0 then
+    begin
+      { already typing a formula for a cell of another sheet: only look at the sheet }
+      SelectSheet(Index);
+      UpdateHighlights(FFx);
+      FFx.SetFocus;
+      Exit;
+    end;
+    ed := PointEditor;
+    if (ed <> nil) and CanPoint(ed.Text, ed.SelStart + 1) then
+    begin
+      { a formula is being typed and may take an address: the sheet is looked at, the typing goes on in the formula bar }
+      FFxSheet := FCurrent;
+      FFxR := FGrid.Row;
+      FFxC := FGrid.Col;
+      if FGrid.Editing then
+      begin
+        FFx.Text := ed.Text;
+        FGrid.CancelEdit;
+      end;
+      FPtLen := -1;
+      SelectSheet(Index);
+      FSettingFx := True;
+      FFx.SetFocus;
+      FFx.SelStart := Length(FFx.Text);
+      FSettingFx := False;
+      UpdateHighlights(FFx);
+      Exit;
+    end;
+    SelectSheet(Index);
+  end;
   FGrid.SetFocus;
+end;
+
+procedure TMainForm.FormulaKey(k: Word);
+begin
+  FxKeyDown(FFx, k, []);
+end;
+
+function TMainForm.FormulaText: string;
+begin
+  Result := FFx.Text;
+end;
+
+function TMainForm.CurrentSheet: Integer;
+begin
+  Result := FCurrent;
+end;
+
+procedure TMainForm.ClickTab(i: Integer);
+begin
+  TabSelected(FTabs, i);
+end;
+
+function TMainForm.OriginSheet: Integer;
+begin
+  if FFxSheet >= 0 then Result := FFxSheet else Result := FCurrent;
+end;
+
+{ the name of a sheet as written in a formula: quoted when it is not plain }
+function TMainForm.SheetRefName(i: Integer): string;
+var
+  k: Integer;
+  plain: Boolean;
+begin
+  Result := FBook.Names[i];
+  plain := Result <> '';
+  for k := 1 to Length(Result) do
+    if not (Result[k] in ['A'..'Z', 'a'..'z', '0'..'9', '_']) then plain := False;
+  if plain and (Result[1] in ['0'..'9']) then plain := False;
+  if not plain then Result := '''' + StringReplace(Result, '''', '''''', [rfReplaceAll]) + '''';
+end;
+
+{ the formula typed for another sheet is done: it goes to its cell, and that sheet is shown again }
+procedure TMainForm.EndForeign(commit: Boolean);
+var
+  sh, r, c: Integer;
+  txt: string;
+begin
+  if FFxSheet < 0 then Exit;
+  sh := FFxSheet; r := FFxR; c := FFxC;
+  txt := FFx.Text;
+  FFxSheet := -1;
+  FPtLen := -1;
+  FGrid.EndPoint;
+  FGrid.SetHighlights([]);
+  SelectSheet(sh);
+  FGrid.SelectCell(r, c);
+  if commit then
+  begin
+    Model.SetCellText(r, c, txt);
+    FGrid.SetFocus;
+    FGrid.SelectCell(r + 1, c);
+  end
+  else
+  begin
+    UpdateBar;
+    FGrid.SetFocus;
+  end;
 end;
 
 procedure TMainForm.Touch;
@@ -752,7 +872,7 @@ var
   s: string;
   st: TCellStyle;
 begin
-  if Model = nil then Exit;
+  if (Model = nil) or (FFxSheet >= 0) then Exit;
   sel := FGrid.Selection;
   if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then s := CellAddress(FGrid.Row, FGrid.Col)
   else s := CellAddress(sel.Top, sel.Left) + ':' + CellAddress(sel.Bottom, sel.Right);
@@ -823,6 +943,12 @@ end;
 procedure TMainForm.FxKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
 begin
   PointKeys(FFx, Key);
+  if (FFxSheet >= 0) and ((Key = VK_RETURN) or (Key = VK_ESCAPE)) then
+  begin
+    EndForeign(Key = VK_RETURN);
+    Key := 0;
+    Exit;
+  end;
   if Key = VK_RETURN then
   begin
     Key := 0;
@@ -1087,7 +1213,7 @@ end;
 procedure TMainForm.GridPoint(Sender: TObject; r1, c1, r2, c2: Integer; Final: Boolean);
 var
   ed: TCustomEdit;
-  txt, ref: string;
+  txt, ref, prefix: string;
   s, e, k: Integer;
   refs: TRefSpans;
 begin
@@ -1111,7 +1237,9 @@ begin
         if refs[k].Start = s then begin FPtOld := refs[k]; FPtOldUsed := True; end;
     end;
   end;
-  ref := ReferenceText(r1 + 1, c1 + 1, r2 + 1, c2 + 1, FPtOld, FPtOldUsed);
+  prefix := '';
+  if FCurrent <> OriginSheet then prefix := SheetRefName(FCurrent) + '.' else FPtOld.Sheet := '';
+  ref := ReferenceText(r1 + 1, c1 + 1, r2 + 1, c2 + 1, FPtOld, FPtOldUsed, prefix);
   txt := Copy(txt, 1, s - 1) + ref + Copy(txt, e, MaxInt);
   FPtStart := s;
   FPtLen := Length(ref);
@@ -1165,7 +1293,11 @@ begin
     for i := 0 to High(refs) do
     begin
       { only the references to this sheet are drawn }
-      if refs[i].Sheet <> '' then
+      if refs[i].Sheet = '' then
+      begin
+        if OriginSheet <> FCurrent then Continue;
+      end
+      else
       begin
         nm := refs[i].Sheet;
         nm := Copy(nm, 1, Length(nm) - 1);
