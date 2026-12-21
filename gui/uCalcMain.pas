@@ -6,10 +6,10 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg;
+  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg;
 
 type
-  TCmd = (cmNone, cmNew, cmOpen, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
+  TCmd = (cmNone, cmNew, cmOpen, cmPrint, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
           cmUndo, cmRedo, cmNames, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
@@ -30,6 +30,7 @@ type
     FCtxGroup, FMenuGroup: Integer;
     FPalette: TFlatPalette;
     FPaletteFor: TCmd;
+    FPrintSetup: TSheetPageSetup;
     FBorderList: TFlatList;
     FBorderItems: TStringList;
     FFuncs: TStringList;
@@ -90,6 +91,9 @@ type
     procedure DoSort(cmd: TCmd);
     procedure DoFilter(cmd: TCmd);
     procedure DoNames;
+    procedure DoPrint;
+    function PrintRange(selection: Boolean): TRect;
+    function PrintCount(const Ps: TSheetPageSetup; Selection: Boolean): Integer;
     procedure RecentMenu;
     procedure DoFunctionWizard;
     procedure FxLabelClick(Sender: TObject);
@@ -140,6 +144,7 @@ type
     procedure InsertDelete(Cmd: TCmd);
     function ParseAddress(const s: string; out r, c: Integer): Boolean;
   public
+    function PrintToPdf(const fn: string; const Ps: TSheetPageSetup; Selection: Boolean): Integer;
     procedure RecentAdd(const fn: string);
     procedure RecentOpen(i: Integer);
     procedure InsertText(const s: string);
@@ -232,6 +237,7 @@ begin
   FPalette.Parent := Self;
   FPalette.Visible := False;
   FPalette.OnPick := @PalettePicked;
+  FPrintSetup := DefaultSheetPageSetup;
   FBorderItems := TStringList.Create;
   FBorderItems.Add('Bottom Border');
   FBorderItems.Add('Top Border');
@@ -371,6 +377,8 @@ begin
   Item('Open...', cmOpen, VK_O, [ssCtrl]);
   Item('Save', cmSave, VK_S, [ssCtrl]);
   Item('Save As...', cmSaveAs, VK_S, [ssCtrl, ssShift]);
+  FMenu.AddSep;
+  Item('Print...', cmPrint, VK_P, [ssCtrl]);
   FMenu.AddSep;
   Item('Quit', cmQuit, VK_Q, [ssCtrl]);
   FMenu.AddMenu('Edit', 'E');
@@ -523,6 +531,7 @@ begin
       begin
         Add(Ctx('New', 'New (Ctrl+N)', cmNew, 56));
         Add(Ctx('Open', 'Open (Ctrl+O)', cmOpen, 64));
+        Add(Ctx('Print', 'Print or save as PDF (Ctrl+P)', cmPrint, 60));
         Add(Ctx('Save', 'Save (Ctrl+S)', cmSave, 62));
         Add(Ctx('Save As', 'Save as (Ctrl+Shift+S)', cmSaveAs, 78));
       end;
@@ -2117,6 +2126,79 @@ begin
   else FGrid.SetFocus;
 end;
 
+{ ---------------------------------------------------------------- printing }
+
+function TMainForm.PrintRange(selection: Boolean): TRect;
+var
+  lr, lc: Integer;
+begin
+  if selection then Result := FGrid.Selection
+  else
+  begin
+    Model.UsedExtent(lr, lc);
+    Result := Rect(0, 0, Max(0, lc), Max(0, lr));
+  end;
+end;
+
+function TMainForm.PrintCount(const Ps: TSheetPageSetup; Selection: Boolean): Integer;
+begin
+  Result := SheetPageCount(Model, PrintRange(Selection), Ps);
+end;
+
+function TMainForm.PrintToPdf(const fn: string; const Ps: TSheetPageSetup; Selection: Boolean): Integer;
+begin
+  Result := ExportSheetPdf(Model, PrintRange(Selection), Ps, ChangeFileExt(ExtractFileName(FFile), ''), fn);
+end;
+
+procedure TMainForm.DoPrint;
+var
+  act: TPrintAction;
+  sel, multi: Boolean;
+  printer, err, tmp: string;
+  copies, n: Integer;
+  d: TSaveDialog;
+  title: string;
+begin
+  multi := (FGrid.Selection.Right > FGrid.Selection.Left) or (FGrid.Selection.Bottom > FGrid.Selection.Top);
+  sel := multi;
+  act := PrintDialog(Self, FPrintSetup, sel, multi, printer, copies, @PrintCount);
+  if act = paCancel then begin FGrid.SetFocus; Exit; end;
+  title := ChangeFileExt(ExtractFileName(FFile), '');
+  if title = '' then title := 'mkcalc';
+  try
+    if act = paPdf then
+    begin
+      d := TSaveDialog.Create(Self);
+      try
+        d.Filter := 'PDF (*.pdf)|*.pdf';
+        d.DefaultExt := 'pdf';
+        d.Options := d.Options + [ofOverwritePrompt];
+        d.FileName := title;
+        d.InitialDir := GetSetting('dir', GetUserDir);
+        if not d.Execute then Exit;
+        n := PrintToPdf(d.FileName, FPrintSetup, sel);
+        FStatus.RightText := 'Saved ' + IntToStr(n) + ' pages as ' + ExtractFileName(d.FileName);
+      finally
+        d.Free;
+      end;
+    end
+    else
+    begin
+      tmp := GetTempFileName(GetTempDir, 'mkc') + '.pdf';
+      try
+        n := PrintToPdf(tmp, FPrintSetup, sel);
+        if PrintPdfFile(tmp, printer, title, copies, err) then FStatus.RightText := 'Sent ' + IntToStr(n) + ' pages to ' + printer
+        else MessageDlg('Print', err, mtError, [mbOK], 0);
+      finally
+        DeleteFile(tmp);
+      end;
+    end;
+  except
+    on E: Exception do MessageDlg('Print', E.Message, mtError, [mbOK], 0);
+  end;
+  FGrid.SetFocus;
+end;
+
 procedure TMainForm.DoNames;
 var
   sel: TRect;
@@ -2458,6 +2540,7 @@ begin
   case Cmd of
     cmNew: if Confirm then NewDocument;
     cmOpen: DoOpen;
+    cmPrint: DoPrint;
     cmRecent1..cmRecent8: RecentOpen(Ord(Cmd) - Ord(cmRecent1));
     cmSave: SaveDoc(False);
     cmSaveAs: SaveDoc(True);

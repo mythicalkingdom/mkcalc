@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -103,6 +103,7 @@ var
   g: TFlatGrid;
   f: string;
   i: Integer;
+  ps: TSheetPageSetup;
 begin
   g := MainForm.Grid;
   Dir := GetTempDir + 'mkcalc-test' + IntToStr(GetProcessID) + PathDelim;
@@ -443,6 +444,43 @@ begin
     AboutShot.FileName := Shot2 + '.func.png';
     Application.QueueAsyncCall(@AboutShot.Take, 0);
     MainForm.Run(cmFunction2);
+    MainForm.ActiveControl := g;
+    g.SetFocus;
+  end;
+
+  { printing to PDF }
+  MainForm.WriteFile(Dir + 'pr.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, 'Item'); Put(0, 1, 'Qty'); Put(1, 0, 'Apples'); Put(1, 1, '12'); Put(2, 0, 'Pears'); Put(2, 1, '7');
+  g.SelectCell(0, 0); g.SelectCell(0, 1, True);
+  MainForm.Run(cmBold);
+  g.SelectCell(2, 1);
+  MainForm.ApplyBorders(5);
+  ps := DefaultSheetPageSetup;
+  Check(MainForm.PrintToPdf(Dir + 'p1.pdf', ps, False) = 1, 'a small sheet is one page');
+  f := '';
+  with TFileStream.Create(Dir + 'p1.pdf', fmOpenRead) do
+  try
+    SetLength(f, 5); Read(f[1], 5);
+  finally
+    Free;
+  end;
+  Check(f = '%PDF-', 'it is a PDF file: ' + f);
+  for i := 0 to 14 do Put(i, 12, 'wide column ' + IntToStr(i));
+  for i := 0 to 12 do g.Model.SetColWidth(i, 200);
+  ps.ScalePct := 100;
+  Check(MainForm.PrintToPdf(Dir + 'p2.pdf', ps, False) > 1, 'a wide sheet at 100% takes several pages');
+  ps.ScalePct := 0;
+  Check(MainForm.PrintToPdf(Dir + 'p3.pdf', ps, False) = 1, 'fitted to the width it is one page');
+  ps.ScalePct := 100;
+  for i := 0 to 12 do g.Model.SetColWidth(i, 90);
+  MainForm.WriteFile(Dir + 'pr.ods');
+
+  if Shot2 <> '' then
+  begin
+    AboutShot.FileName := Shot2 + '.print.png';
+    Application.QueueAsyncCall(@AboutShot.Take, 0);
+    MainForm.Run(cmPrint);
     MainForm.ActiveControl := g;
     g.SetFocus;
   end;
