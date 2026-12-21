@@ -544,9 +544,9 @@ begin
   lbl.Parent := FCtx;
   lbl.Font.Name := Theme.SansName;
   lbl.Font.Color := Theme.Muted;
-  lbl.Font.Height := -S_(13);
+  lbl.Font.Height := -S_(11);
   lbl.Caption := UpperCase(GroupNames[g]);
-  lbl.SetBounds(x, S_(8), S_(90), S_(18));
+  lbl.SetBounds(x, S_(9), S_(90), S_(16));
   Inc(x, S_(96));
   if g = 6 then
   begin
