@@ -10,7 +10,7 @@ uses
 var
   MainForm: TMainForm;
   Fails, Total: Integer;
-  Shot, Dir: string;
+  Shot, Shot2, Dir: string;
 
 procedure Check(c: Boolean; const w: string);
 begin
@@ -28,6 +28,14 @@ end;
 function Shown(r, c: Integer): string;
 begin
   Result := MainForm.Grid.Model.CellText(r, c);
+end;
+
+procedure Key(g: TFlatGrid; k: Word; shift: TShiftState);
+var
+  kk: Word;
+begin
+  kk := k;
+  g.Editor.OnKeyDown(g.Editor, kk, shift);
 end;
 
 procedure Snap(const name: string);
@@ -156,7 +164,43 @@ begin
   MainForm.OpenUser(f);
   Check(MainForm.Workbook.Count = 1, 'a csv has one sheet');
   Check(MainForm.FileName = f, 'file name');
+  { pointing: a formula typed with the arrow keys and the mouse }
+  MainForm.Run(cmNew);
+  Put(0, 0, '3'); Put(1, 0, '4'); Put(2, 0, '5');
+  g.SelectCell(4, 0);
+  g.TypeText('=SUM(');
+  Key(g, VK_UP, []);
+  Check(g.Editor.Text = '=SUM(A4', 'an arrow points at the cell above: ' + g.Editor.Text);
+  Key(g, VK_UP, [ssShift]);
+  Key(g, VK_UP, [ssShift]);
+  Check(g.Editor.Text = '=SUM(A2:A4', 'shift and arrows make a range: ' + g.Editor.Text);
+  Key(g, VK_UP, []);
+  Check(g.Editor.Text = '=SUM(A1', 'an arrow without shift points at one cell again: ' + g.Editor.Text);
+  g.PointTo(0, 0, False);
+  g.PointTo(2, 0, True);
+  Check(g.Editor.Text = '=SUM(A1:A3', 'a drag over cells makes the range: ' + g.Editor.Text);
+  if Shot2 <> '' then Snap(Shot2);
+  Key(g, VK_F4, []);
+  Check(g.Editor.Text = '=SUM($A$1:$A$3', 'F4 makes it absolute: ' + g.Editor.Text);
+  g.Editor.SelStart := Length(g.Editor.Text);
+  g.Editor.Text := g.Editor.Text + ')';
+  g.Editor.SelStart := Length(g.Editor.Text);
+  g.CommitEdit;
+  Check(Shown(4, 0) = '12', 'the formula is calculated: ' + Shown(4, 0));
+  g.SelectCell(5, 0);
+  g.TypeText('=A1+');
+  Key(g, VK_UP, []);
+  Key(g, VK_UP, []);
+  Check(g.Editor.Text = '=A1+A4', 'the second arrow moves the pointer on: ' + g.Editor.Text);
+  g.CancelEdit;
+  g.SelectCell(6, 0);
+  g.TypeText('5');
+  Key(g, VK_UP, []);
+  Check(g.Row = 5, 'after a number the arrow leaves the cell: ' + IntToStr(g.Row));
+  g.CancelEdit;
+
   { the strip above the formatting row follows the menu and the mode }
+  MainForm.WriteFile(Dir + 'x.ods');      { not modified: a new document asks nothing }
   MainForm.Run(cmNew);
   Check(MainForm.ContextGroup = 1, 'starts with the Edit tools: ' + IntToStr(MainForm.ContextGroup));
   MainForm.ShowMenuGroup(4);
@@ -167,6 +211,7 @@ begin
   g.CancelEdit;
   Check(MainForm.ContextGroup = 4, 'and leaving it brings the menu tools back');
   { a bigger picture to look at }
+  MainForm.WriteFile(Dir + 'x.ods');
   MainForm.Run(cmNew);
   Put(0, 0, 'Item'); Put(0, 1, 'Qty'); Put(0, 2, 'Price'); Put(0, 3, 'Total');
   g.SelectCell(0, 0); g.SelectCell(0, 3, True);
@@ -185,6 +230,7 @@ end;
 
 begin
   Shot := '';
+  Shot2 := '';
   RequireDerivedFormResource := False;
   FormulaDialect := fdOpen;
   MaxCol := HardMaxCol;
@@ -195,6 +241,7 @@ begin
   if (ParamCount >= 1) and (ParamStr(1) = '--selftest') then
   begin
     if (ParamCount >= 3) and (ParamStr(2) = '--shot') then Shot := ParamStr(3);
+    if (ParamCount >= 5) and (ParamStr(4) = '--shot2') then Shot2 := ParamStr(5);
     MainForm.Show;
     Application.ProcessMessages;
     SelfTest;

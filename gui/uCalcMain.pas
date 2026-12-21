@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uSheetModel;
+  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel;
 
 type
   TCmd = (cmNone, cmNew, cmOpen, cmSave, cmSaveAs, cmQuit,
@@ -33,6 +33,10 @@ type
     FFuncs: TStringList;
     FUndo: TUndoStack;
     FEditR, FEditC: Integer;
+    FPtStart, FPtLen: Integer;       { the address that pointing put into the formula: where, how long (-1 none) }
+    FPtText: string;                 { the text as pointing left it: when it differs, the user typed }
+    FPtOld: TRefSpan;
+    FPtOldUsed: Boolean;
     FBook: TWorkbook;
     FCalc: TCalc;
     FModels: TList;
@@ -63,6 +67,13 @@ type
     procedure RememberAll(const what: string);
     procedure BeforeCellEdit(Sender: TObject);
     procedure DoUndo(redo: Boolean);
+    function PointEditor: TCustomEdit;
+    procedure GridQueryPoint(Sender: TObject; var Allow: Boolean);
+    procedure GridPoint(Sender: TObject; r1, c1, r2, c2: Integer; Final: Boolean);
+    procedure EditorKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure FormulaChanged(Sender: TObject);
+    procedure UpdateHighlights(ed: TCustomEdit);
+    procedure PointKeys(ed: TCustomEdit; var Key: Word);
     procedure ButtonClick(Sender: TObject);
     procedure FormKey(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure MenuCommand(Cmd: Integer);
@@ -153,6 +164,12 @@ begin
   FGrid.OnSelect := @GridSelect;
   FGrid.OnClear := @GridClear;
   FGrid.OnEditState := @EditState;
+  FGrid.OnQueryPoint := @GridQueryPoint;
+  FGrid.OnPoint := @GridPoint;
+  FGrid.OnEditorKey := @EditorKey;
+  FGrid.OnEditChange := @FormulaChanged;
+  FFx.OnChange := @FormulaChanged;
+  FPtLen := -1;
   FMenu.OnMenuOpen := @MenuOpened;
   FPalette := TFlatPalette.Create(Self);
   FPalette.Parent := Self;
@@ -438,13 +455,13 @@ begin
   lbl.Font.Color := Theme.Muted;
   lbl.Font.Height := -S_(13);
   lbl.Caption := UpperCase(GroupNames[g]);
-  lbl.SetBounds(x, S_(13), S_(70), S_(18));
-  Inc(x, S_(74));
+  lbl.SetBounds(x, S_(13), S_(90), S_(18));
+  Inc(x, S_(96));
   if g = 6 then
   begin
     for i := 0 to FFuncs.Count - 1 do
     begin
-      b := AddButton(FCtx, FFuncs[i], 'Put ' + FFuncs[i] + '( into the formula', cmFunction, x, S_(14 + 9 * Length(FFuncs[i])));
+      b := AddButton(FCtx, FFuncs[i], 'Put ' + FFuncs[i] + '( into the formula', cmFunction, x, S_(22 + 11 * Length(FFuncs[i])));
       b.Tag := 1000 + i;
       Inc(x, b.Width + S_(4));
     end;
@@ -481,6 +498,7 @@ end;
 
 procedure TMainForm.FxEnterExit(Sender: TObject);
 begin
+  if not FFx.Focused then begin FPtLen := -1; FGrid.EndPoint; if not FGrid.Editing then FGrid.SetHighlights([]); end;
   UpdateMode;
 end;
 
@@ -802,6 +820,7 @@ end;
 
 procedure TMainForm.FxKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
 begin
+  PointKeys(FFx, Key);
   if Key = VK_RETURN then
   begin
     Key := 0;
@@ -1044,6 +1063,142 @@ begin
   Touch;
   UpdateBar;
   UpdateStatus;
+end;
+
+{ ---------------------------------------------------------------- entering formulas by pointing }
+
+function TMainForm.PointEditor: TCustomEdit;
+begin
+  if FGrid.Editing then Result := FGrid.Editor
+  else if FFx.Focused then Result := FFx
+  else Result := nil;
+end;
+
+procedure TMainForm.GridQueryPoint(Sender: TObject; var Allow: Boolean);
+var
+  ed: TCustomEdit;
+begin
+  ed := PointEditor;
+  Allow := (ed <> nil) and CanPoint(ed.Text, ed.SelStart + 1);
+end;
+
+procedure TMainForm.GridPoint(Sender: TObject; r1, c1, r2, c2: Integer; Final: Boolean);
+var
+  ed: TCustomEdit;
+  txt, ref: string;
+  s, e, k: Integer;
+  refs: TRefSpans;
+begin
+  ed := PointEditor;
+  if ed = nil then Exit;
+  txt := ed.Text;
+  if (FPtLen >= 0) and (txt = FPtText) then
+  begin
+    s := FPtStart;
+    e := FPtStart + FPtLen;
+  end
+  else
+  begin
+    { a new address: it replaces the reference at the caret, keeping its dollars }
+    PointSpan(txt, ed.SelStart + 1, s, e);
+    FPtOldUsed := False;
+    if e > s then
+    begin
+      refs := FindReferences(txt);
+      for k := 0 to High(refs) do
+        if refs[k].Start = s then begin FPtOld := refs[k]; FPtOldUsed := True; end;
+    end;
+  end;
+  ref := ReferenceText(r1 + 1, c1 + 1, r2 + 1, c2 + 1, FPtOld, FPtOldUsed);
+  txt := Copy(txt, 1, s - 1) + ref + Copy(txt, e, MaxInt);
+  FPtStart := s;
+  FPtLen := Length(ref);
+  FPtText := txt;                    { before the text changes: its change event must see that pointing did it }
+  ed.Text := txt;
+  ed.SelStart := s - 1 + Length(ref);
+  ed.SelLength := 0;
+  UpdateHighlights(ed);
+end;
+
+procedure TMainForm.FormulaChanged(Sender: TObject);
+var
+  ed: TCustomEdit;
+begin
+  if FSettingFx then Exit;
+  if Sender = FGrid then
+  begin
+    ed := FGrid.Editor;
+    { the formula bar shows what is typed in the cell }
+    FSettingFx := True;
+    FFx.Text := ed.Text;
+    FSettingFx := False;
+  end
+  else
+    ed := Sender as TCustomEdit;
+  if (FPtLen >= 0) and (ed.Text <> FPtText) then
+  begin
+    { the user typed: the next click starts a new address }
+    FPtLen := -1;
+    FGrid.EndPoint;
+  end;
+  UpdateHighlights(ed);
+end;
+
+const
+  RefColors: array[0..5] of Integer = ($2E75B6, $C0504D, $70A030, $8064A2, $E07820, $20A0B0);
+
+procedure TMainForm.UpdateHighlights(ed: TCustomEdit);
+var
+  refs: TRefSpans;
+  h: array of TGridHighlight;
+  i, n: Integer;
+  nm: string;
+begin
+  SetLength(h, 0);
+  if (ed.Text <> '') and (ed.Text[1] = '=') then
+  begin
+    refs := FindReferences(ed.Text);
+    SetLength(h, Length(refs));
+    n := 0;
+    for i := 0 to High(refs) do
+    begin
+      { only the references to this sheet are drawn }
+      if refs[i].Sheet <> '' then
+      begin
+        nm := refs[i].Sheet;
+        nm := Copy(nm, 1, Length(nm) - 1);
+        if (nm <> '') and (nm[1] = '''') then nm := StringReplace(Copy(nm, 2, Length(nm) - 2), '''''', '''', [rfReplaceAll]);
+        if not SameText(nm, FBook.Names[FCurrent]) then Continue;
+      end;
+      h[n].R1 := refs[i].R1 - 1; h[n].C1 := refs[i].C1 - 1; h[n].R2 := refs[i].R2 - 1; h[n].C2 := refs[i].C2 - 1;
+      h[n].Color := RefColors[i mod 6];
+      Inc(n);
+    end;
+    SetLength(h, n);
+  end;
+  FGrid.SetHighlights(h);
+end;
+
+procedure TMainForm.PointKeys(ed: TCustomEdit; var Key: Word);
+var
+  txt: string;
+  caret: Integer;
+begin
+  if Key <> VK_F4 then Exit;
+  txt := ed.Text;
+  caret := ed.SelStart + 1;
+  if CycleReference(txt, caret) then
+  begin
+    FPtLen := -1;
+    ed.Text := txt;
+    ed.SelStart := caret - 1;
+    Key := 0;
+  end;
+end;
+
+procedure TMainForm.EditorKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  PointKeys(FGrid.Editor, Key);
 end;
 
 procedure TMainForm.GridClear(Sender: TObject);
