@@ -10,7 +10,7 @@ uses
 
 type
   TCmd = (cmNone, cmNew, cmOpen, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmAutoSum, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -39,6 +39,7 @@ type
     FPtOldUsed: Boolean;
     FFxSheet, FFxR, FFxC: Integer;   { a formula typed for a cell of another sheet than the one shown (pointing across sheets): -1 none }
     FInEnd: Boolean;
+    FNoRemember: Boolean;
     FFindForm: TFindForm;
     FBook: TWorkbook;
     FCalc: TCalc;
@@ -83,6 +84,10 @@ type
     procedure DeleteSheetAt(i: Integer);
     procedure OpenFind(replaceMode: Boolean);
     procedure DoAutoSum;
+    procedure DoFill(cmd: TCmd);
+    procedure InsertNow(isDate: Boolean);
+    procedure FillSelectionWithEntry;
+    procedure WrapIfBroken;
     procedure FindAction(Act: TFindAction; const Find, Repl: string; const Opt: TFindOptions);
     function GoFind(back: Boolean; const Opt: TFindOptions; after: Boolean): Boolean;
     procedure DoReplace(const Opt: TFindOptions; const Repl: string);
@@ -143,7 +148,7 @@ type
 
 implementation
 
-uses StrUtils, uLimits, uFormula, uStyles, uEditOps, uCsv, uOds, uXlsx, uNumFmt;
+uses StrUtils, uFill, uLimits, uFormula, uStyles, uEditOps, uCsv, uOds, uXlsx, uNumFmt;
 
 function CellAddress(r, c: Integer): string; forward;
 
@@ -338,12 +343,18 @@ begin
   Item('Clear', cmClear, VK_DELETE);
   FMenu.AddSep;
   Item('Select All', cmSelectAll, VK_A, [ssCtrl]);
+  FMenu.AddSep;
+  Item('Fill Down', cmFillDown, VK_D, [ssCtrl]);
+  Item('Fill Right', cmFillRight, VK_R, [ssCtrl]);
+  Item('Fill Series', cmFillSeries);
   FMenu.AddMenu('Insert', 'I');
   Item('Row Above', cmInsertRow);
   Item('Column Left', cmInsertCol);
   Item('Sheet', cmInsertSheet);
   FMenu.AddSep;
   Item('AutoSum', cmAutoSum, VK_OEM_PLUS, [ssAlt]);
+  Item('Date', cmInsertDate, VK_OEM_1, [ssCtrl]);
+  Item('Time', cmInsertTime, VK_OEM_1, [ssCtrl, ssShift]);
   FMenu.AddMenu('Delete', 'D');
   Item('Rows', cmDeleteRow);
   Item('Columns', cmDeleteCol);
@@ -455,12 +466,17 @@ begin
         Add(Ctx('Paste', 'Paste (Ctrl+V)', cmPaste, 62));
         Add(Ctx('Clear', 'Clear the cells (Delete)', cmClear, 58));
         Add(Ctx('Select All', 'Select all (Ctrl+A)', cmSelectAll, 90));
+        Add(Ctx('Fill Down', 'Copy the top row over the selection (Ctrl+D)', cmFillDown, 70));
+        Add(Ctx('Fill Right', 'Copy the first column over the selection (Ctrl+R)', cmFillRight, 76));
+        Add(Ctx('Series', 'Continue numbers, months, days and numbered text over the selection', cmFillSeries, 56));
       end;
     2:
       begin
         Add(Ctx('Row', 'Insert rows above the selection', cmInsertRow, 56));
         Add(Ctx('Column', 'Insert columns left of the selection', cmInsertCol, 74));
         Add(Ctx('Sheet', 'Insert a sheet', cmInsertSheet, 62));
+        Add(Ctx('Date', 'Enter today''s date (Ctrl+;)', cmInsertDate, 50));
+        Add(Ctx('Time', 'Enter the time (Ctrl+Shift+;)', cmInsertTime, 50));
         Add(Ctx('AutoSum', 'Add up the numbers above or to the left (Alt+=)', cmAutoSum, 76));
       end;
     3:
@@ -1093,6 +1109,7 @@ end;
 
 procedure TMainForm.SheetEdited(Sender: TObject);
 begin
+  WrapIfBroken;
   Touch;
   UpdateBar;
   UpdateStatus;
@@ -1437,6 +1454,7 @@ end;
 
 procedure TMainForm.BeforeCellEdit(Sender: TObject);
 begin
+  if FNoRemember then Exit;
   { the cell being edited: the cursor, or the cell of the formula bar }
   Remember('Edit cell', FGrid.Row, FGrid.Col, FGrid.Row, FGrid.Col);
 end;
@@ -1598,6 +1616,92 @@ end;
 procedure TMainForm.EditorKey(Sender: TObject; var Key: Word; Shift: TShiftState);
 begin
   PointKeys(FGrid.Editor, Key);
+  if Key = VK_RETURN then
+  begin
+    if ssCtrl in Shift then begin Key := 0; FillSelectionWithEntry; end
+    else if ssAlt in Shift then begin Key := 0; FGrid.Editor.SelText := #10; end;
+  end
+  else if (Key = VK_OEM_1) and (ssCtrl in Shift) then
+  begin
+    Key := 0;
+    InsertNow(not (ssShift in Shift));
+  end;
+end;
+
+{ a cell whose text has a line break shows it: Wrap is turned on for it }
+procedure TMainForm.WrapIfBroken;
+var
+  st: TCellStyle;
+begin
+  if (Model = nil) or (Pos(#10, Model.EditText(FGrid.Row, FGrid.Col)) = 0) then Exit;
+  st := ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1);
+  if st.Wrap then Exit;
+  st.Wrap := True;
+  ActiveSheet.Layout.SetStyle(FGrid.Row + 1, FGrid.Col + 1, st);
+end;
+
+{ Ctrl+Enter: what is typed goes into every cell of the selection (formulas with shifted references) }
+procedure TMainForm.FillSelectionWithEntry;
+var
+  txt, msg: string;
+  r, c: Integer;
+  sel: TRect;
+begin
+  txt := FGrid.Editor.Text;
+  r := FGrid.Row;
+  c := FGrid.Col;
+  sel := FGrid.Selection;
+  FGrid.CancelEdit;
+  RememberSel('Fill with entry');
+  FNoRemember := True;
+  try
+    Model.SetCellText(r, c, txt);
+  finally
+    FNoRemember := False;
+  end;
+  if (sel.Left <> sel.Right) or (sel.Top <> sel.Bottom) then
+  begin
+    msg := CopyRange(ActiveSheet, NormRange(r + 1, c + 1, r + 1, c + 1), NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1));
+    if msg <> '' then FStatus.RightText := msg;
+  end;
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+  FGrid.SetFocus;
+end;
+
+procedure TMainForm.InsertNow(isDate: Boolean);
+var
+  s: string;
+begin
+  if isDate then s := FormatDateTime('yyyy-mm-dd', Now) else s := FormatDateTime('hh:nn:ss', Now);
+  if FGrid.Editing then FGrid.Editor.SelText := s
+  else Model.SetCellText(FGrid.Row, FGrid.Col, s);
+end;
+
+procedure TMainForm.DoFill(cmd: TCmd);
+var
+  sel: TRect;
+  g: TRange;
+  msg: string;
+begin
+  sel := FGrid.Selection;
+  g := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
+  RememberSel('Fill');
+  case cmd of
+    cmFillDown: msg := FillDown(ActiveSheet, g);
+    cmFillRight: msg := FillRight(ActiveSheet, g);
+  else
+    msg := FillSeries(ActiveSheet, g, g.R2 = g.R1);
+  end;
+  if msg <> '' then begin FStatus.RightText := msg; Exit; end;
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
 end;
 
 procedure TMainForm.GridClear(Sender: TObject);
@@ -1854,6 +1958,9 @@ begin
     cmSaveAs: SaveDoc(True);
     cmQuit: Close;
     cmAutoSum: DoAutoSum;
+    cmFillDown, cmFillRight, cmFillSeries: DoFill(TCmd(Cmd));
+    cmInsertDate: InsertNow(True);
+    cmInsertTime: InsertNow(False);
     cmFind: OpenFind(False);
     cmReplace: OpenFind(True);
     cmFindNext, cmFindPrev:

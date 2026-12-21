@@ -287,6 +287,44 @@ begin
   MainForm.Run(cmUndo);
   Check(Shown(2, 0) = '5', 'and it is undone: ' + Shown(2, 0));
 
+  { fill, date and time, Ctrl+Enter, Alt+Enter }
+  MainForm.WriteFile(Dir + 'q.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, '1'); Put(0, 1, '=A1*10'); Put(2, 0, 'Jan');
+  g.SelectCell(0, 0); g.SelectCell(3, 1, True);
+  MainForm.Run(cmFillDown);
+  Check((Shown(3, 0) = '1') and (Shown(3, 1) = '10'), 'fill down copies the first row: ' + Shown(3, 1));
+  MainForm.Run(cmUndo);
+  Check(Shown(3, 0) = '', 'and is undone');
+  g.SelectCell(0, 3); Put(0, 3, '1');
+  g.SelectCell(0, 3); g.SelectCell(4, 3, True);
+  MainForm.Run(cmFillSeries);
+  Check(Shown(4, 3) = '5', 'a series: ' + Shown(4, 3));
+  Put(6, 0, 'Mon');
+  g.SelectCell(6, 0); g.SelectCell(6, 3, True);
+  MainForm.Run(cmFillSeries);
+  Check(Shown(6, 2) = 'Wed', 'days to the right: ' + Shown(6, 2));
+  g.SelectCell(8, 0);
+  MainForm.Run(cmInsertDate);
+  Check(Length(Shown(8, 0)) = 10, 'the date is entered: ' + Shown(8, 0));
+  Check(MainForm.Workbook[0].Layout.StyleOf(9, 1).NumFmt <> '', 'as a date');
+  g.SelectCell(9, 0);
+  MainForm.Run(cmInsertTime);
+  Check(Pos(':', Shown(9, 0)) > 0, 'the time is entered: ' + Shown(9, 0));
+  g.SelectCell(11, 0); g.SelectCell(12, 1, True);
+  g.TypeText('7');
+  Key(g, VK_RETURN, [ssCtrl]);
+  Check((Shown(11, 0) = '7') and (Shown(12, 1) = '7') and (Shown(11, 1) = '7'), 'Ctrl+Enter fills the selection');
+  MainForm.Run(cmUndo);
+  Check(Shown(12, 1) = '', 'in one step');
+  g.SelectCell(14, 0);
+  g.TypeText('two');
+  Key(g, VK_RETURN, [ssAlt]);
+  g.Editor.SelText := 'lines';
+  g.CommitEdit;
+  Check(Pos(#10, MainForm.Workbook[0].Find(15, 1).Raw) > 0, 'Alt+Enter puts a line break in the text');
+  Check(MainForm.Workbook[0].Layout.StyleOf(15, 1).Wrap, 'and wrap is on');
+
   { find and replace }
   MainForm.WriteFile(Dir + 'f.ods');
   MainForm.Run(cmNew);
