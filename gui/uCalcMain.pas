@@ -683,10 +683,14 @@ begin
     l.Delimiter := '|';
     l.StrictDelimiter := True;
     l.DelimitedText := GetSetting('recent', '');
-    if l.Count = 0 then Exit;
     prev := Ord(cmOpen);
     FMenu.InsertItemAfter(prev, '', Ord(cmRecent8) + 1, True);
     prev := Ord(cmRecent8) + 1;
+    if l.Count = 0 then
+    begin
+      FMenu.InsertItemAfter(prev, '(no recent files yet)', Ord(cmRecent1));
+      Exit;
+    end;
     for i := 0 to Min(l.Count, 8) - 1 do
     begin
       FMenu.InsertItemAfter(prev, IntToStr(i + 1) + '  ' + ExtractFileName(l[i]), Ord(cmRecent1) + i);
