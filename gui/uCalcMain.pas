@@ -14,7 +14,7 @@ type
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
-          cmFreeze, cmUnfreeze, cmDark, cmAbout,
+          cmZoomIn, cmZoomOut, cmZoom50, cmZoom75, cmZoom100, cmZoom125, cmZoom150, cmZoom200, cmFreeze, cmUnfreeze, cmDark, cmAbout,
           cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmBorderMenu, cmWrap, cmFunction);
 
   TMainForm = class(TForm)
@@ -91,6 +91,7 @@ type
     procedure DoFilter(cmd: TCmd);
     procedure SortLabels(HasHeader: Boolean; Names: TStrings);
     procedure DoFill(cmd: TCmd);
+    procedure GridZoom(Sender: TObject);
     procedure GridFill(Sender: TObject; const Src, Dst: TRect);
     procedure DragFill(const Src, Dst: TRect);
     procedure InsertNow(isDate: Boolean);
@@ -135,6 +136,7 @@ type
     procedure InsertDelete(Cmd: TCmd);
     function ParseAddress(const s: string; out r, c: Integer): Boolean;
   public
+    function StatusLeft: string;
     procedure ApplyBorders(opt: Integer);
     procedure PasteSpecialWith(what: TPasteWhat; tr: Boolean);
     constructor Create(AOwner: TComponent); override;
@@ -207,6 +209,8 @@ begin
   FGrid.OnEditState := @EditState;
   FGrid.OnSizeBegin := @SizeBegin;
   FGrid.FillHandle := True;
+  FGrid.Zoom := StrToIntDef(GetSetting('zoom', '100'), 100);
+  FGrid.OnZoom := @GridZoom;
   FGrid.OnFill := @GridFill;
   FGrid.OnQueryPoint := @GridQueryPoint;
   FGrid.OnPoint := @GridPoint;
@@ -408,6 +412,15 @@ begin
   FMenu.AddSep;
   Item('Rename Sheet...', cmRenameSheet);
   FMenu.AddMenu('View', 'V');
+  Item('Zoom In', cmZoomIn, VK_OEM_PLUS, [ssCtrl]);
+  Item('Zoom Out', cmZoomOut, VK_OEM_MINUS, [ssCtrl]);
+  Item('50%', cmZoom50);
+  Item('75%', cmZoom75);
+  Item('100%', cmZoom100, VK_0, [ssCtrl]);
+  Item('125%', cmZoom125);
+  Item('150%', cmZoom150);
+  Item('200%', cmZoom200);
+  FMenu.AddSep;
   Item('Freeze Rows and Columns Above and Left', cmFreeze);
   Item('Unfreeze', cmUnfreeze);
   FMenu.AddSep;
@@ -542,6 +555,9 @@ begin
       end;
     5:
       begin
+        Add(Ctx('Zoom In', 'Larger (Ctrl+plus, or Ctrl and the wheel)', cmZoomIn, 74));
+        Add(Ctx('Zoom Out', 'Smaller (Ctrl+minus)', cmZoomOut, 82));
+        Add(Ctx('100%', 'Normal size (Ctrl+0)', cmZoom100, 56));
         Add(Ctx('Freeze', 'Freeze the rows above and the columns left of the cell', cmFreeze, 70));
         Add(Ctx('Unfreeze', 'Unfreeze', cmUnfreeze, 78));
         Add(Ctx('Dark', 'Dark colours (from the next start)', cmDark, 56));
@@ -1269,6 +1285,7 @@ begin
   else
     s := '';
   FStatus.LeftText := FBook.Names[FCurrent];
+  if FGrid.Zoom <> 100 then FStatus.LeftText := FStatus.LeftText + '    ' + IntToStr(FGrid.Zoom) + '%';
   FStatus.RightText := s;
 end;
 
@@ -1816,6 +1833,37 @@ begin
   else Model.SetCellText(FGrid.Row, FGrid.Col, s);
 end;
 
+{ the zoom steps: 25 50 75 100 125 150 200 300 400 }
+function NextZoom(z: Integer; up: Boolean): Integer;
+const
+  Steps: array[0..8] of Integer = (25, 50, 75, 100, 125, 150, 200, 300, 400);
+var
+  i: Integer;
+begin
+  Result := z;
+  if up then
+  begin
+    for i := 0 to High(Steps) do if Steps[i] > z then Exit(Steps[i]);
+    Result := 400;
+  end
+  else
+  begin
+    for i := High(Steps) downto 0 do if Steps[i] < z then Exit(Steps[i]);
+    Result := 25;
+  end;
+end;
+
+function TMainForm.StatusLeft: string;
+begin
+  Result := FStatus.LeftText;
+end;
+
+procedure TMainForm.GridZoom(Sender: TObject);
+begin
+  PutSetting('zoom', IntToStr(FGrid.Zoom));
+  UpdateStatus;
+end;
+
 { the fill handle was dragged: the selection goes on over the new cells like Fill Series }
 procedure TMainForm.GridFill(Sender: TObject; const Src, Dst: TRect);
 begin
@@ -2318,6 +2366,19 @@ begin
         AboutDialog(Self, VERSION, 'mkcalc', 'github.com/mythicalkingdom/mkcalc',
           'A spreadsheet that saves OpenDocument (.ods) and reads and writes Excel (.xlsx), CSV and tab separated text. ' +
           'OpenFormula, with the engine of mkspread (mksheet). Drawn with BGRABitmap on Lazarus.');
+      end;
+    cmZoomIn, cmZoomOut, cmZoom50, cmZoom75, cmZoom100, cmZoom125, cmZoom150, cmZoom200:
+      begin
+        case Cmd of
+          cmZoomIn: FGrid.Zoom := NextZoom(FGrid.Zoom, True);
+          cmZoomOut: FGrid.Zoom := NextZoom(FGrid.Zoom, False);
+          cmZoom50: FGrid.Zoom := 50;
+          cmZoom75: FGrid.Zoom := 75;
+          cmZoom100: FGrid.Zoom := 100;
+          cmZoom125: FGrid.Zoom := 125;
+          cmZoom150: FGrid.Zoom := 150;
+          cmZoom200: FGrid.Zoom := 200;
+        end;
       end;
     cmDark:
       begin

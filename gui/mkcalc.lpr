@@ -408,6 +408,17 @@ begin
   Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.StyleOf(2, 1).Borders[3].Kind = bkDouble, 'double bottom');
   MainForm.WriteFile(Dir + 'bd.ods');
 
+  { zoom }
+  MainForm.Run(cmZoomIn);
+  Check(g.Zoom = 125, 'zoom in: ' + IntToStr(g.Zoom));
+  MainForm.Run(cmZoomOut); MainForm.Run(cmZoomOut);
+  Check(g.Zoom = 75, 'zoom out twice: ' + IntToStr(g.Zoom));
+  MainForm.Run(cmZoom200);
+  Check(g.Zoom = 200, '200%');
+  Check(Pos('200%', MainForm.StatusLeft) > 0, 'shown in the status bar: ' + MainForm.StatusLeft);
+  MainForm.Run(cmZoom100);
+  Check(g.Zoom = 100, 'back to 100%');
+
   { paste special }
   MainForm.WriteFile(Dir + 'ps.ods');
   MainForm.Run(cmNew);
