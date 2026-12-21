@@ -10,7 +10,7 @@ uses
 
 type
   TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmOpen, cmPrint, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -32,6 +32,9 @@ type
     FPaletteFor: TCmd;
     FPrintSetup: TSheetPageSetup;
     FBorderList: TFlatList;
+    FAutoList: TFlatList;
+    FAutoItems: TStringList;
+    FAutoCol: Integer;
     FBorderItems: TStringList;
     FFuncs: TStringList;
     FUndo: TUndoStack;
@@ -68,6 +71,9 @@ type
     procedure InsertFunction(i: Integer);
     procedure ApplyColor(Cmd: TCmd; rgb: Integer);
     procedure BorderPicked(Sender: TObject);
+    procedure AutoPicked(Sender: TObject);
+    procedure GridCellButton(Sender: TObject; r, c: Integer);
+    procedure DoAutoFilter;
     procedure ToggleWrap;
     procedure UpdateMode;
     procedure Remember(const what: string; r1, c1, r2, c2: Integer);
@@ -228,6 +234,7 @@ begin
   FGrid.Zoom := StrToIntDef(GetSetting('zoom', '100'), 100);
   FGrid.OnZoom := @GridZoom;
   FGrid.OnFill := @GridFill;
+  FGrid.OnCellButton := @GridCellButton;
   FGrid.OnQueryPoint := @GridQueryPoint;
   FGrid.OnPoint := @GridPoint;
   FGrid.OnEditorKey := @EditorKey;
@@ -256,6 +263,11 @@ begin
   FBorderList.Parent := Self;
   FBorderList.Visible := False;
   FBorderList.OnPick := @BorderPicked;
+  FAutoItems := TStringList.Create;
+  FAutoList := TFlatList.Create(Self);
+  FAutoList.Parent := Self;
+  FAutoList.Visible := False;
+  FAutoList.OnPick := @AutoPicked;
   FFuncs := TStringList.Create;
   FFuncs.CommaText := 'SUM,AVERAGE,COUNT,MIN,MAX,IF,ROUND,CONCATENATE,VLOOKUP,TODAY';
   FMenuGroup := 1;
@@ -460,6 +472,7 @@ begin
   Item('Sort A to Z', cmSortAsc);
   Item('Sort Z to A', cmSortDesc);
   FMenu.AddSep;
+  Item('AutoFilter', cmAutoFilter);
   Item('Filter...', cmFilter);
   Item('Show All Rows', cmShowAllRows);
   FMenu.AddSep;
@@ -2240,6 +2253,97 @@ begin
   FGrid.SetFocus;
 end;
 
+{ Data > AutoFilter: buttons in the first row of the data, a list of choices under each }
+procedure TMainForm.DoAutoFilter;
+var
+  sel: TRect;
+  g: TRange;
+  lay: TSheetLayout;
+  r: Integer;
+begin
+  lay := ActiveSheet.Layout;
+  if lay.AutoOn then
+  begin
+    for r := lay.AutoR1 + 1 to lay.AutoR2 do lay.SetRowHidden(r, False);
+    lay.AutoR1 := 0;
+    SetLength(lay.AutoCols, 0);
+    SetLength(lay.AutoVals, 0);
+  end
+  else
+  begin
+    sel := FGrid.Selection;
+    if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then g := CurrentRegion(ActiveSheet, FGrid.Row + 1, FGrid.Col + 1)
+    else g := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
+    if g.R2 <= g.R1 then begin FStatus.RightText := 'There is nothing to filter here'; Exit; end;
+    lay.AutoR1 := g.R1; lay.AutoC1 := g.C1; lay.AutoR2 := g.R2; lay.AutoC2 := g.C2;
+    SetLength(lay.AutoCols, 0);
+    SetLength(lay.AutoVals, 0);
+  end;
+  Model.Changed;
+  Touch;
+  UpdateStatus;
+end;
+
+{ a click on a button of the AutoFilter row }
+procedure TMainForm.GridCellButton(Sender: TObject; r, c: Integer);
+var
+  rc: TRect;
+  vals: TStringList;
+  i: Integer;
+begin
+  if not ActiveSheet.Layout.AutoOn then Exit;
+  FAutoCol := c + 1;
+  vals := TStringList.Create;
+  try
+    AutoValues(ActiveSheet, FAutoCol, vals);
+    FAutoItems.Clear;
+    FAutoItems.Add('Sort A to Z');
+    FAutoItems.Add('Sort Z to A');
+    FAutoItems.Add('(All)');
+    for i := 0 to Min(vals.Count, 300) - 1 do FAutoItems.Add(vals[i]);
+  finally
+    vals.Free;
+  end;
+  if not FGrid.CellRect(r, c, rc) then Exit;
+  i := ActiveSheet.Layout.AutoCrit(FAutoCol);
+  if i >= 0 then i := FAutoItems.IndexOf(ActiveSheet.Layout.AutoVals[i]) else i := 2;
+  FAutoList.Popup(Self, FGrid.ClientToScreen(Point(rc.Left, rc.Bottom)), Max(S_(200), rc.Right - rc.Left), FAutoItems, i);
+end;
+
+procedure TMainForm.AutoPicked(Sender: TObject);
+var
+  lay: TSheetLayout;
+  keys: array[0..0] of TSortKeySpec;
+  g: TRange;
+  msg: string;
+begin
+  lay := ActiveSheet.Layout;
+  if (FAutoList.Picked >= 0) and lay.AutoOn then
+  begin
+    case FAutoList.Picked of
+      0, 1:
+        begin
+          g := NormRange(lay.AutoR1, lay.AutoC1, lay.AutoR2, lay.AutoC2);
+          keys[0].Col := FAutoCol;
+          keys[0].Descending := FAutoList.Picked = 1;
+          Remember('Sort', g.R1 - 1, g.C1 - 1, g.R2 - 1, g.C2 - 1);
+          msg := SortBlock(ActiveSheet, g, keys, True);
+          if msg <> '' then FStatus.RightText := msg;
+          FCalc.Recalc;
+        end;
+      2: lay.SetAutoCrit(FAutoCol, '', False);
+    else
+      lay.SetAutoCrit(FAutoCol, FAutoItems[FAutoList.Picked], True);
+    end;
+    FStatus.RightText := IntToStr(ApplyAutoFilter(ActiveSheet)) + ' of ' + IntToStr(lay.AutoR2 - lay.AutoR1) + ' rows shown';
+    FGrid.SelectCell(FGrid.Row, FGrid.Col);
+    Model.Changed;
+    Touch;
+    UpdateBar;
+  end;
+  FGrid.SetFocus;
+end;
+
 procedure TMainForm.DoCondFormat;
 var
   sel: TRect;
@@ -2603,6 +2707,7 @@ begin
     cmQuit: Close;
     cmAutoSum: DoAutoSum;
     cmSort, cmSortAsc, cmSortDesc: DoSort(TCmd(Cmd));
+    cmAutoFilter: DoAutoFilter;
     cmNames: DoNames;
     cmCondFormat: DoCondFormat;
     cmFunction2: DoFunctionWizard;

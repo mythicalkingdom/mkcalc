@@ -24,6 +24,7 @@ type
     function CellText(r, c: Integer): string; override;
     procedure CellStyle(r, c: Integer; var st: TGridCellStyle); override;
     function CellIsEmpty(r, c: Integer): Boolean; override;
+    function CellButton(r, c: Integer): Integer; override;
     function MergeAt(r, c: Integer; out r1, c1, r2, c2: Integer): Boolean; override;
     function ColWidth(c: Integer): Integer; override;
     function RowHeight(r: Integer): Integer; override;
@@ -86,6 +87,14 @@ var
 begin
   cell := FSheet.Find(r + 1, c + 1);
   Result := (cell = nil) or ((cell.Formula = nil) and (cell.Raw = ''));
+end;
+
+function TSheetModel.CellButton(r, c: Integer): Integer;
+begin
+  Result := 0;
+  with FSheet.Layout do
+    if AutoOn and (r + 1 = AutoR1) and (c + 1 >= AutoC1) and (c + 1 <= AutoC2) then
+      if AutoCrit(c + 1) >= 0 then Result := 2 else Result := 1;
 end;
 
 procedure TSheetModel.CellStyle(r, c: Integer; var st: TGridCellStyle);

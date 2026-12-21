@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFilter;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -377,6 +377,30 @@ begin
     MainForm.ActiveControl := g;
     g.SetFocus;
   end;
+
+  { AutoFilter }
+  MainForm.WriteFile(Dir + 'af.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, 'Name'); Put(0, 1, 'Qty'); Put(1, 0, 'a'); Put(1, 1, '5'); Put(2, 0, 'b'); Put(2, 1, '9'); Put(3, 0, 'c'); Put(3, 1, '5');
+  g.SelectCell(1, 0);
+  MainForm.Run(cmAutoFilter);
+  Check(MainForm.Grid.Model.CellButton(0, 1) = 1, 'AutoFilter puts a button on each title cell');
+  Check(MainForm.Grid.Model.CellButton(1, 1) = 0, 'and on no other');
+  with MainForm.Workbook[MainForm.CurrentSheet].Layout do
+  begin
+    SetAutoCrit(2, '5', True);
+    Check(ApplyAutoFilter(MainForm.Workbook[MainForm.CurrentSheet]) = 2, 'choosing 5 leaves two rows');
+    Check(RowHidden(3), 'the row with 9 is hidden');
+  end;
+  Check(MainForm.Grid.Model.CellButton(0, 1) = 2, 'a filtered column shows it');
+  MainForm.Grid.Model.Changed;
+  if Shot2 <> '' then Snap(Shot2 + '.auto.png');
+  MainForm.WriteFile(Dir + 'af.ods');
+  MainForm.OpenUser(Dir + 'af.ods');
+  Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.AutoOn, 'the AutoFilter is still there after saving and opening');
+  MainForm.Run(cmAutoFilter);
+  Check(not MainForm.Workbook[MainForm.CurrentSheet].Layout.RowHidden(3), 'switching it off shows the rows again');
+  MainForm.WriteFile(Dir + 'af.ods');
 
   { hiding rows and columns, show all }
   MainForm.WriteFile(Dir + 'hide.ods');
