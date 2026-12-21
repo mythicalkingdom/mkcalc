@@ -9,7 +9,7 @@ uses
   uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg;
 
 type
-  TCmd = (cmNone, cmNew, cmOpen, cmSave, cmSaveAs, cmQuit,
+  TCmd = (cmNone, cmNew, cmOpen, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
           cmUndo, cmRedo, cmNames, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
@@ -90,6 +90,7 @@ type
     procedure DoSort(cmd: TCmd);
     procedure DoFilter(cmd: TCmd);
     procedure DoNames;
+    procedure RecentMenu;
     procedure DoFunctionWizard;
     procedure FxLabelClick(Sender: TObject);
     procedure SortLabels(HasHeader: Boolean; Names: TStrings);
@@ -139,6 +140,8 @@ type
     procedure InsertDelete(Cmd: TCmd);
     function ParseAddress(const s: string; out r, c: Integer): Boolean;
   public
+    procedure RecentAdd(const fn: string);
+    procedure RecentOpen(i: Integer);
     procedure InsertText(const s: string);
     function StatusLeft: string;
     procedure NameEnter(const s: string);
@@ -400,7 +403,7 @@ begin
   Item('Time', cmInsertTime, VK_OEM_1, [ssCtrl, ssShift]);
   FMenu.AddSep;
   Item('Function...', cmFunction2, VK_F3, [ssShift]);
-  Item('Names...', cmNames, VK_F3, []);
+  Item('Names...', cmNames, VK_F3, [ssCtrl]);
   FMenu.AddMenu('Delete', 'D');
   Item('Rows', cmDeleteRow);
   Item('Columns', cmDeleteCol);
@@ -618,8 +621,80 @@ begin
   MenuOpened(Self, i);
 end;
 
+{ the list of recent files: newest first, kept in the settings, shown in the File menu as it opens }
+procedure TMainForm.RecentAdd(const fn: string);
+var
+  l: TStringList;
+  i: Integer;
+begin
+  l := TStringList.Create;
+  try
+    l.Delimiter := '|';
+    l.StrictDelimiter := True;
+    l.DelimitedText := GetSetting('recent', '');
+    i := l.IndexOf(fn);
+    if i >= 0 then l.Delete(i);
+    l.Insert(0, fn);
+    while l.Count > 8 do l.Delete(l.Count - 1);
+    PutSetting('recent', l.DelimitedText);
+  finally
+    l.Free;
+  end;
+end;
+
+procedure TMainForm.RecentMenu;
+var
+  l: TStringList;
+  i: Integer;
+  prev: Integer;
+begin
+  FMenu.RemoveItems(Ord(cmRecent1), Ord(cmRecent8) + 1);
+  l := TStringList.Create;
+  try
+    l.Delimiter := '|';
+    l.StrictDelimiter := True;
+    l.DelimitedText := GetSetting('recent', '');
+    if l.Count = 0 then Exit;
+    prev := Ord(cmOpen);
+    FMenu.InsertItemAfter(prev, '', Ord(cmRecent8) + 1, True);
+    prev := Ord(cmRecent8) + 1;
+    for i := 0 to Min(l.Count, 8) - 1 do
+    begin
+      FMenu.InsertItemAfter(prev, IntToStr(i + 1) + '  ' + ExtractFileName(l[i]), Ord(cmRecent1) + i);
+      prev := Ord(cmRecent1) + i;
+    end;
+  finally
+    l.Free;
+  end;
+end;
+
+procedure TMainForm.RecentOpen(i: Integer);
+var
+  l: TStringList;
+begin
+  l := TStringList.Create;
+  try
+    l.Delimiter := '|';
+    l.StrictDelimiter := True;
+    l.DelimitedText := GetSetting('recent', '');
+    if (i < 0) or (i >= l.Count) then Exit;
+    if not Confirm then Exit;
+    if not FileExists(l[i]) then
+    begin
+      MessageDlg('Open Recent', l[i] + ' is not there any more.', mtInformation, [mbOK], 0);
+      l.Delete(i);
+      PutSetting('recent', l.DelimitedText);
+      Exit;
+    end;
+    OpenUser(l[i]);
+  finally
+    l.Free;
+  end;
+end;
+
 procedure TMainForm.MenuOpened(Sender: TObject; Index: Integer);
 begin
+  if Index = 0 then RecentMenu;
   if Index <= 5 then FMenuGroup := Index       { Help has no strip of its own: the last one stays }
   else if Index = 6 then FMenuGroup := 7;
   UpdateMode;
@@ -2293,6 +2368,7 @@ begin
   end;
   FFile := fn;
   PutSetting('dir', ExtractFilePath(fn));
+  RecentAdd(fn);
   FModified := False;
   UpdateTitle;
   Result := True;
@@ -2341,6 +2417,7 @@ begin
     end;
     SetDocument(book, fn);
     PutSetting('dir', ExtractFilePath(fn));
+    RecentAdd(fn);
   except
     on E: Exception do
     begin
@@ -2381,6 +2458,7 @@ begin
   case Cmd of
     cmNew: if Confirm then NewDocument;
     cmOpen: DoOpen;
+    cmRecent1..cmRecent8: RecentOpen(Ord(Cmd) - Ord(cmRecent1));
     cmSave: SaveDoc(False);
     cmSaveAs: SaveDoc(True);
     cmQuit: Close;

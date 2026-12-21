@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -102,6 +102,7 @@ procedure SelfTest;
 var
   g: TFlatGrid;
   f: string;
+  i: Integer;
 begin
   g := MainForm.Grid;
   Dir := GetTempDir + 'mkcalc-test' + IntToStr(GetProcessID) + PathDelim;
@@ -446,6 +447,20 @@ begin
     g.SetFocus;
   end;
 
+  { recent files }
+  MainForm.WriteFile(Dir + 'rec1.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, 'first'); MainForm.WriteFile(Dir + 'rec1.ods');
+  MainForm.OpenUser(Dir + 'rec1.ods');
+  Check(Pos('rec1.ods', GetSetting('recent', '')) > 0, 'an opened file is remembered');
+  MainForm.OpenUser(Dir + 'one.ods');
+  Check(Pos('one.ods', GetSetting('recent', '')) < Pos('rec1.ods', GetSetting('recent', '')), 'newest first');
+  MainForm.RecentOpen(1);
+  Check(Shown(0, 0) = 'first', 'opening the second one: ' + Shown(0, 0));
+  Check(Pos('rec1.ods', GetSetting('recent', '')) < Pos('one.ods', GetSetting('recent', '')), 'and it comes to the top');
+  for i := 1 to 10 do MainForm.RecentAdd(Dir + 'x' + IntToStr(i) + '.ods');
+  Check(Length(GetSetting('recent', '')) - Length(StringReplace(GetSetting('recent', ''), '|', '', [rfReplaceAll])) = 7, 'at most eight');
+
   { zoom }
   MainForm.Run(cmZoomIn);
   Check(g.Zoom = 125, 'zoom in: ' + IntToStr(g.Zoom));
@@ -628,6 +643,9 @@ begin
   FormulaDialect := fdOpen;
   MaxCol := HardMaxCol;
   MaxRow := HardMaxRow;
+  { the self-test keeps its settings (folder, zoom, recent files) away from the user's }
+  if (ParamCount >= 1) and (ParamStr(1) = '--selftest') then
+    SettingsDir := GetTempDir(False) + 'mkcalc-test-config';
   Application.Title := 'mkcalc';
   Application.Initialize;
   Application.CreateForm(TMainForm, MainForm);
