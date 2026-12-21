@@ -366,6 +366,18 @@ begin
     g.SetFocus;
   end;
 
+  { the Filter window opens (it once failed to take the focus) }
+  if Shot2 <> '' then
+  begin
+    AboutShot.FileName := Shot2 + '.filter.png';
+    Application.QueueAsyncCall(@AboutShot.Take, 0);
+    Put(0, 0, 'Name'); Put(0, 1, 'Qty'); Put(1, 0, 'a'); Put(1, 1, '5'); Put(2, 0, 'b'); Put(2, 1, '9');
+    g.SelectCell(1, 0);
+    MainForm.Run(cmFilter);
+    MainForm.ActiveControl := g;
+    g.SetFocus;
+  end;
+
   { hiding rows and columns, show all }
   MainForm.WriteFile(Dir + 'hide.ods');
   MainForm.Run(cmNew);

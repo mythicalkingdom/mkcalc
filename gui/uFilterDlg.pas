@@ -46,7 +46,7 @@ begin
     ev := FlatField(f, S_(262), S_(90), S_(198));
     FlatButton(f, 'Filter', S_(268), S_(186), S_(90), True, mrOk);
     FlatButton(f, 'Cancel', S_(370), S_(186), S_(90), False, mrCancel);
-    ev.SetFocus;
+    f.ActiveControl := ev;
     if f.ShowModal = mrOk then
     begin
       CloseFlatPopups;
