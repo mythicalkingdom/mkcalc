@@ -408,6 +408,28 @@ begin
   Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.StyleOf(2, 1).Borders[3].Kind = bkDouble, 'double bottom');
   MainForm.WriteFile(Dir + 'bd.ods');
 
+  { range names }
+  MainForm.WriteFile(Dir + 'nm.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, '1'); Put(1, 0, '2'); Put(2, 0, '3');
+  g.SelectCell(0, 0); g.SelectCell(2, 0, True);
+  MainForm.NameEnter('Sales');
+  g.SelectCell(5, 2);
+  Put(5, 2, '=SUM(Sales)');
+  Check(Shown(5, 2) = '6', 'a name typed in the name box is used in a formula: ' + Shown(5, 2));
+  g.SelectCell(8, 8);
+  MainForm.NameEnter('sales');
+  Check((g.Row = 2) and (g.Col = 0), 'and typing it goes there: ' + IntToStr(g.Row));
+  if Shot2 <> '' then
+  begin
+    AboutShot.FileName := Shot2 + '.names.png';
+    Application.QueueAsyncCall(@AboutShot.Take, 0);
+    MainForm.Run(cmNames);
+    MainForm.ActiveControl := g;
+    g.SetFocus;
+  end;
+  MainForm.WriteFile(Dir + 'nm.ods');
+
   { zoom }
   MainForm.Run(cmZoomIn);
   Check(g.Zoom = 125, 'zoom in: ' + IntToStr(g.Zoom));

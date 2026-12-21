@@ -6,11 +6,11 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg;
+  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg;
 
 type
   TCmd = (cmNone, cmNew, cmOpen, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmNames, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -89,6 +89,7 @@ type
     procedure DoAutoSum;
     procedure DoSort(cmd: TCmd);
     procedure DoFilter(cmd: TCmd);
+    procedure DoNames;
     procedure SortLabels(HasHeader: Boolean; Names: TStrings);
     procedure DoFill(cmd: TCmd);
     procedure GridZoom(Sender: TObject);
@@ -137,6 +138,7 @@ type
     function ParseAddress(const s: string; out r, c: Integer): Boolean;
   public
     function StatusLeft: string;
+    procedure NameEnter(const s: string);
     procedure ApplyBorders(opt: Integer);
     procedure PasteSpecialWith(what: TPasteWhat; tr: Boolean);
     constructor Create(AOwner: TComponent); override;
@@ -389,6 +391,8 @@ begin
   Item('AutoSum', cmAutoSum, VK_OEM_PLUS, [ssAlt]);
   Item('Date', cmInsertDate, VK_OEM_1, [ssCtrl]);
   Item('Time', cmInsertTime, VK_OEM_1, [ssCtrl, ssShift]);
+  FMenu.AddSep;
+  Item('Names...', cmNames, VK_F3, []);
   FMenu.AddMenu('Delete', 'D');
   Item('Rows', cmDeleteRow);
   Item('Columns', cmDeleteCol);
@@ -1351,6 +1355,16 @@ begin
     begin
       FGrid.SelectCell(g.R1 - 1, g.C1 - 1);
       FGrid.SelectCell(g.R2 - 1, g.C2 - 1, True);
+    end
+    else if IsValidName(Trim(FName.Text)) then
+    begin
+      { a new name typed in the name box: it stands for the selected cells }
+      g := NormRange(FGrid.Selection.Top + 1, FGrid.Selection.Left + 1, FGrid.Selection.Bottom + 1, FGrid.Selection.Right + 1);
+      ActiveSheet.SetName(Trim(FName.Text), g);
+      FCalc.Recalc;
+      Model.Changed;
+      Touch;
+      FStatus.RightText := UpperCase(Trim(FName.Text)) + ' names these cells';
     end;
   end
   else
@@ -1853,6 +1867,15 @@ begin
   end;
 end;
 
+procedure TMainForm.NameEnter(const s: string);
+var
+  k: Word;
+begin
+  FName.Text := s;
+  k := VK_RETURN;
+  NameKeyDown(FName, k, []);
+end;
+
 function TMainForm.StatusLeft: string;
 begin
   Result := FStatus.LeftText;
@@ -1961,6 +1984,29 @@ begin
   Model.Changed;
   Touch;
   UpdateStatus;
+end;
+
+{ the Names window; typing a new name in the name box does it too }
+procedure TMainForm.DoNames;
+var
+  sel: TRect;
+  namesChanged: Boolean;
+  jump: TRange;
+begin
+  sel := FGrid.Selection;
+  if NamesDialog(Self, ActiveSheet, NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1), namesChanged, jump) and (jump.R1 > 0) then
+  begin
+    FGrid.SelectCell(jump.R1 - 1, jump.C1 - 1);
+    FGrid.SelectCell(jump.R2 - 1, jump.C2 - 1, True);
+  end;
+  if namesChanged then
+  begin
+    Inc(ActiveSheet.NamesVersion);
+    FCalc.Recalc;
+    Model.Changed;
+    Touch;
+  end;
+  FGrid.SetFocus;
 end;
 
 procedure TMainForm.DoSort(cmd: TCmd);
@@ -2285,6 +2331,7 @@ begin
     cmQuit: Close;
     cmAutoSum: DoAutoSum;
     cmSort, cmSortAsc, cmSortDesc: DoSort(TCmd(Cmd));
+    cmNames: DoNames;
     cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide: DoFilter(TCmd(Cmd));
     cmFillDown, cmFillRight, cmFillSeries: DoFill(TCmd(Cmd));
     cmInsertDate: InsertNow(True);
