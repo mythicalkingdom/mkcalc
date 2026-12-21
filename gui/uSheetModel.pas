@@ -42,7 +42,7 @@ function EditTextOf(sh: TSheet; r, c: Integer): string;
 
 implementation
 
-uses Math, uLimits, uFormula, uCsv;
+uses Math, uLimits, uFormula, uCsv, uCondFmt;
 
 function EditTextOf(sh: TSheet; r, c: Integer): string;
 var
@@ -97,6 +97,11 @@ var
   isNum: Boolean;
 begin
   s := FSheet.Layout.StyleOf(r + 1, c + 1);
+  if FSheet.Layout.CondCount > 0 then
+  begin
+    i := CondRuleAt(FSheet, r + 1, c + 1);
+    if i >= 0 then ApplyCondLook(FSheet.Layout.Cond(i), s);
+  end;
   st.FontName := s.FontName;
   st.FontSize := s.FontSize;
   st.Bold := s.Bold;

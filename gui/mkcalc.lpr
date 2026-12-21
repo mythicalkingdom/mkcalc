@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -104,6 +104,8 @@ var
   f: string;
   i: Integer;
   ps: TSheetPageSetup;
+  cq: TCondRule;
+  cs: TGridCellStyle;
 begin
   g := MainForm.Grid;
   Dir := GetTempDir + 'mkcalc-test' + IntToStr(GetProcessID) + PathDelim;
@@ -444,6 +446,37 @@ begin
     AboutShot.FileName := Shot2 + '.func.png';
     Application.QueueAsyncCall(@AboutShot.Take, 0);
     MainForm.Run(cmFunction2);
+    MainForm.ActiveControl := g;
+    g.SetFocus;
+  end;
+
+  { conditional formats }
+  MainForm.WriteFile(Dir + 'cf.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, '3'); Put(1, 0, '30');
+  with MainForm.Workbook[MainForm.CurrentSheet].Layout do
+  begin
+    cq := NewCondRule(NormRange(1, 1, 5, 1), 4, '10', '');
+    cq.BackColor := $FFC7CE;
+    AddCond(cq);
+  end;
+  MainForm.Grid.Model.Changed;
+  cs := DefaultGridStyle;
+  MainForm.Grid.Model.CellStyle(1, 0, cs);
+  Check(cs.BackColor = $FFC7CE, 'a cell that meets a rule shows its look');
+  cs := DefaultGridStyle;
+  MainForm.Grid.Model.CellStyle(0, 0, cs);
+  Check(cs.BackColor = -1, 'one that does not keeps its own');
+  MainForm.WriteFile(Dir + 'cf.ods');
+  MainForm.OpenUser(Dir + 'cf.ods');
+  cs := DefaultGridStyle;
+  MainForm.Grid.Model.CellStyle(1, 0, cs);
+  Check(cs.BackColor = $FFC7CE, 'and after saving and opening again');
+  if Shot2 <> '' then
+  begin
+    AboutShot.FileName := Shot2 + '.cond.png';
+    Application.QueueAsyncCall(@AboutShot.Take, 0);
+    MainForm.Run(cmCondFormat);
     MainForm.ActiveControl := g;
     g.SetFocus;
   end;

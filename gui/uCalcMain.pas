@@ -6,11 +6,11 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg;
+  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uCondDlg;
 
 type
   TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmOpen, cmPrint, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmNames, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -91,6 +91,7 @@ type
     procedure DoSort(cmd: TCmd);
     procedure DoFilter(cmd: TCmd);
     procedure DoNames;
+    procedure DoCondFormat;
     procedure DoPrint;
     procedure DoOpenWindow;
     function PrintRange(selection: Boolean): TRect;
@@ -438,6 +439,8 @@ begin
   Item('Time', cmFmtTime);
   FMenu.AddSep;
   Item('Rename Sheet...', cmRenameSheet);
+  FMenu.AddSep;
+  Item('Conditional Formatting...', cmCondFormat);
   FMenu.AddMenu('View', 'V');
   Item('Zoom In', cmZoomIn, VK_OEM_PLUS, [ssCtrl]);
   Item('Zoom Out', cmZoomOut, VK_OEM_MINUS, [ssCtrl]);
@@ -2237,6 +2240,19 @@ begin
   FGrid.SetFocus;
 end;
 
+procedure TMainForm.DoCondFormat;
+var
+  sel: TRect;
+begin
+  sel := FGrid.Selection;
+  if CondListDialog(Self, ActiveSheet, NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1)) then
+  begin
+    Model.Changed;
+    Touch;
+  end;
+  FGrid.SetFocus;
+end;
+
 procedure TMainForm.DoNames;
 var
   sel: TRect;
@@ -2588,6 +2604,7 @@ begin
     cmAutoSum: DoAutoSum;
     cmSort, cmSortAsc, cmSortDesc: DoSort(TCmd(Cmd));
     cmNames: DoNames;
+    cmCondFormat: DoCondFormat;
     cmFunction2: DoFunctionWizard;
     cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide: DoFilter(TCmd(Cmd));
     cmFillDown, cmFillRight, cmFillSeries: DoFill(TCmd(Cmd));
