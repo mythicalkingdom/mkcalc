@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel;
+  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion;
 
 type
   TCmd = (cmNone, cmNew, cmOpen, cmSave, cmSaveAs, cmQuit,
@@ -14,7 +14,7 @@ type
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
-          cmFreeze, cmUnfreeze, cmDark,
+          cmFreeze, cmUnfreeze, cmDark, cmAbout,
           cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmWrap, cmFunction);
 
   TMainForm = class(TForm)
@@ -337,6 +337,8 @@ begin
   Item('Unfreeze', cmUnfreeze);
   FMenu.AddSep;
   Item('Dark Mode', cmDark);
+  FMenu.AddMenu('Help', 'H');
+  Item('About mkcalc', cmAbout);
 end;
 
 procedure TMainForm.FormKey(Sender: TObject; var Key: Word; Shift: TShiftState);
@@ -482,7 +484,7 @@ end;
 
 procedure TMainForm.MenuOpened(Sender: TObject; Index: Integer);
 begin
-  FMenuGroup := Index;
+  if Index <= 5 then FMenuGroup := Index;       { Help has no strip of its own: the last one stays }
   UpdateMode;
 end;
 
@@ -1534,6 +1536,13 @@ begin
         ActiveSheet.Layout.FreezeCols := 0;
         Model.Changed;
         Touch;
+      end;
+    cmAbout:
+      begin
+        CloseFlatPopups;
+        AboutDialog(Self, VERSION, 'mkcalc', 'github.com/mythicalkingdom/mkcalc',
+          'A spreadsheet that saves OpenDocument (.ods) and reads and writes Excel (.xlsx), CSV and tab separated text. ' +
+          'OpenFormula, with the engine of mkspread (mksheet). Drawn with BGRABitmap on Lazarus.');
       end;
     cmDark:
       begin

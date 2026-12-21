@@ -5,12 +5,19 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion;
+
+type
+  TAboutShot = class
+    FileName: string;
+    procedure Take(Data: PtrInt);
+  end;
 
 var
   MainForm: TMainForm;
   Fails, Total: Integer;
   Shot, Shot2, Dir: string;
+  AboutShot: TAboutShot;
 
 procedure Check(c: Boolean; const w: string);
 begin
@@ -51,6 +58,29 @@ begin
   finally
     b.Free;
   end;
+end;
+
+procedure TAboutShot.Take(Data: PtrInt);
+var
+  f: TForm;
+  b: TBitmap;
+begin
+  Application.ProcessMessages;
+  f := Screen.ActiveForm;
+  if (f <> nil) and (f <> MainForm) then
+  begin
+    b := TBitmap.Create;
+    try
+      b.Width := f.Width; b.Height := f.Height;
+      b.Canvas.CopyRect(Rect(0, 0, b.Width, b.Height), f.Canvas, Rect(0, 0, b.Width, b.Height));
+      b.SaveToFile(FileName);
+    finally
+      b.Free;
+    end;
+    f.ModalResult := mrCancel;
+  end
+  else
+    Application.QueueAsyncCall(@Take, 0);
 end;
 
 procedure SelfTest;
@@ -199,6 +229,14 @@ begin
   Check(g.Row = 5, 'after a number the arrow leaves the cell: ' + IntToStr(g.Row));
   g.CancelEdit;
 
+  if Shot2 <> '' then
+  begin
+    AboutShot := TAboutShot.Create;
+    AboutShot.FileName := Shot2 + '.about.png';
+    Application.QueueAsyncCall(@AboutShot.Take, 0);
+    MainForm.Run(cmAbout);
+  end;
+
   { the strip above the formatting row follows the menu and the mode }
   MainForm.WriteFile(Dir + 'x.ods');      { not modified: a new document asks nothing }
   MainForm.Run(cmNew);
@@ -229,6 +267,11 @@ begin
 end;
 
 begin
+  if (ParamCount >= 1) and (ParamStr(1) = '--version') then
+  begin
+    WriteLn('mkcalc ', VERSION);
+    Halt(0);
+  end;
   Shot := '';
   Shot2 := '';
   RequireDerivedFormResource := False;
