@@ -384,6 +384,14 @@ begin
   g.SelectCell(2, 0);
   MainForm.Run(cmShowAllRows);
 
+  { sizing to the content }
+  MainForm.WriteFile(Dir + 'fit.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, 'a fairly long piece of text in one cell');
+  g.AutoFitColumn(0);
+  Check(MainForm.Grid.Model.ColWidth(0) > 200, 'fit the column to the text: ' + IntToStr(MainForm.Grid.Model.ColWidth(0)));
+  MainForm.WriteFile(Dir + 'fit.ods');
+
   { paste special }
   MainForm.WriteFile(Dir + 'ps.ods');
   MainForm.Run(cmNew);

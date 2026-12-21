@@ -284,7 +284,7 @@ begin
   AddButton(FBar, '%', 'Percent', cmFmtPercent, S_(532), S_(32));
   AddButton(FBar, '0.00', 'Number with two decimals', cmFmtNumber, S_(568), S_(50));
   AddButton(FBar, '1,0', 'Thousands separator', cmFmtThousands, S_(622), S_(40));
-  AddButton(FBar, 'Gen', 'General number format', cmFmtGeneral, S_(666), S_(44));
+  AddButton(FBar, 'General', 'General number format', cmFmtGeneral, S_(666), S_(70));
   FCtx := TPanel.Create(Self);
   FCtx.Parent := Self;
   FCtx.Align := alTop;
