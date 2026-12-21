@@ -6,11 +6,11 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum;
+  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg;
 
 type
   TCmd = (cmNone, cmNew, cmOpen, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmSort, cmSortAsc, cmSortDesc, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -40,6 +40,7 @@ type
     FFxSheet, FFxR, FFxC: Integer;   { a formula typed for a cell of another sheet than the one shown (pointing across sheets): -1 none }
     FInEnd: Boolean;
     FNoRemember: Boolean;
+    FSortRange: TRange;
     FFindForm: TFindForm;
     FBook: TWorkbook;
     FCalc: TCalc;
@@ -84,6 +85,8 @@ type
     procedure DeleteSheetAt(i: Integer);
     procedure OpenFind(replaceMode: Boolean);
     procedure DoAutoSum;
+    procedure DoSort(cmd: TCmd);
+    procedure SortLabels(HasHeader: Boolean; Names: TStrings);
     procedure DoFill(cmd: TCmd);
     procedure GridFill(Sender: TObject; const Src, Dst: TRect);
     procedure DragFill(const Src, Dst: TRect);
@@ -386,6 +389,10 @@ begin
   Item('Unfreeze', cmUnfreeze);
   FMenu.AddSep;
   Item('Dark Mode', cmDark);
+  FMenu.AddMenu('Data', 'a');
+  Item('Sort...', cmSort);
+  Item('Sort A to Z', cmSortAsc);
+  Item('Sort Z to A', cmSortDesc);
   FMenu.AddMenu('Help', 'H');
   Item('About mkcalc', cmAbout);
 end;
@@ -426,7 +433,7 @@ type
   end;
 
 const
-  GroupNames: array[0..6] of string = ('File', 'Edit', 'Insert', 'Delete', 'Format', 'View', 'Functions');
+  GroupNames: array[0..7] of string = ('File', 'Edit', 'Insert', 'Delete', 'Format', 'View', 'Functions', 'Data');
 
 function Ctx(const cap, tip: string; cmd: TCmd; w: Integer): TCtxItem;
 begin
@@ -506,6 +513,12 @@ begin
         Add(Ctx('Unfreeze', 'Unfreeze', cmUnfreeze, 78));
         Add(Ctx('Dark', 'Dark colours (from the next start)', cmDark, 56));
       end;
+    7:
+      begin
+        Add(Ctx('Sort', 'Sort by several columns', cmSort, 52));
+        Add(Ctx('A to Z', 'Sort by the column of the cell, smallest first', cmSortAsc, 62));
+        Add(Ctx('Z to A', 'Sort by the column of the cell, largest first', cmSortDesc, 62));
+      end;
   end;
   x := S_(8);
   lbl := TLabel.Create(FCtx);
@@ -541,7 +554,8 @@ end;
 
 procedure TMainForm.MenuOpened(Sender: TObject; Index: Integer);
 begin
-  if Index <= 5 then FMenuGroup := Index;       { Help has no strip of its own: the last one stays }
+  if Index <= 5 then FMenuGroup := Index       { Help has no strip of its own: the last one stays }
+  else if Index = 6 then FMenuGroup := 7;
   UpdateMode;
 end;
 
@@ -1713,6 +1727,68 @@ begin
   UpdateStatus;
 end;
 
+{ the columns of the block being sorted, for the choices of the window }
+procedure TMainForm.SortLabels(HasHeader: Boolean; Names: TStrings);
+var
+  c: Integer;
+  s: string;
+begin
+  Names.Clear;
+  for c := FSortRange.C1 to FSortRange.C2 do
+  begin
+    s := 'Column ' + GridColumnLetters(c - 1);
+    if HasHeader then
+      if (ActiveSheet.Find(FSortRange.R1, c) <> nil) and (EditTextOf(ActiveSheet, FSortRange.R1, c) <> '') then
+        s := s + ' - ' + Copy(EditTextOf(ActiveSheet, FSortRange.R1, c), 1, 30);
+    Names.Add(s);
+  end;
+end;
+
+{ Sort: the selection, or the block of data around the cell; the quick forms sort by the column of the cell }
+procedure TMainForm.DoSort(cmd: TCmd);
+var
+  sel: TRect;
+  g: TRange;
+  keys: array[0..2] of TSortKeySpec;
+  n: Integer;
+  header: Boolean;
+  names: TStringList;
+  msg: string;
+begin
+  sel := FGrid.Selection;
+  if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then g := CurrentRegion(ActiveSheet, FGrid.Row + 1, FGrid.Col + 1)
+  else g := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
+  if g.R2 <= g.R1 then begin FStatus.RightText := 'There is nothing to sort here'; Exit; end;
+  header := GuessHeader(ActiveSheet, g);
+  FSortRange := g;
+  n := 0;
+  if cmd = cmSort then
+  begin
+    names := TStringList.Create;
+    try
+      SortLabels(header, names);
+      if not SortDialog(Self, g.C1, names, @SortLabels, header, keys, n) then Exit;
+    finally
+      names.Free;
+    end;
+  end
+  else
+  begin
+    if (FGrid.Col + 1 < g.C1) or (FGrid.Col + 1 > g.C2) then begin FStatus.RightText := 'The cell is not in the data'; Exit; end;
+    keys[0].Col := FGrid.Col + 1;
+    keys[0].Descending := cmd = cmSortDesc;
+    n := 1;
+  end;
+  Remember('Sort', g.R1 - 1, g.C1 - 1, g.R2 - 1, g.C2 - 1);
+  msg := SortBlock(ActiveSheet, g, Slice(keys, n), header);
+  if msg <> '' then begin FStatus.RightText := msg; Exit; end;
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+end;
+
 procedure TMainForm.DoFill(cmd: TCmd);
 var
   sel: TRect;
@@ -1990,6 +2066,7 @@ begin
     cmSaveAs: SaveDoc(True);
     cmQuit: Close;
     cmAutoSum: DoAutoSum;
+    cmSort, cmSortAsc, cmSortDesc: DoSort(TCmd(Cmd));
     cmFillDown, cmFillRight, cmFillSeries: DoFill(TCmd(Cmd));
     cmInsertDate: InsertNow(True);
     cmInsertTime: InsertNow(False);

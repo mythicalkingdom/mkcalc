@@ -337,6 +337,31 @@ begin
   g.OnFill(g, Rect(1, 0, 1, 0), Rect(1, 0, 4, 0));
   Check(Shown(0, 4) = 'Thu', 'to the right: ' + Shown(0, 4));
 
+  { sort }
+  MainForm.WriteFile(Dir + 's.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, 'Name'); Put(0, 1, 'Qty');
+  Put(1, 0, 'pear'); Put(1, 1, '5'); Put(2, 0, 'Apple'); Put(2, 1, '12'); Put(3, 0, 'fig'); Put(3, 1, '3');
+  g.SelectCell(2, 0);
+  MainForm.Run(cmSortAsc);
+  Check((Shown(1, 0) = 'Apple') and (Shown(2, 0) = 'fig') and (Shown(3, 0) = 'pear') and (Shown(0, 0) = 'Name'), 'A to Z by the column of the cell, the titles stay: ' + Shown(1, 0) + Shown(2, 0) + Shown(3, 0));
+  Check(Shown(1, 1) = '12', 'the rows move whole');
+  g.SelectCell(2, 1);
+  MainForm.Run(cmSortDesc);
+  Check((Shown(1, 1) = '12') and (Shown(3, 1) = '3'), 'Z to A by the quantity: ' + Shown(1, 1) + Shown(3, 1));
+  MainForm.Run(cmUndo);
+  Check(Shown(1, 1) = '12', 'undone: back to A to Z');
+  MainForm.Run(cmUndo);
+  Check(Shown(1, 0) = 'pear', 'and back to the start');
+  if Shot2 <> '' then
+  begin
+    AboutShot.FileName := Shot2 + '.sort.png';
+    Application.QueueAsyncCall(@AboutShot.Take, 0);
+    MainForm.Run(cmSort);
+    MainForm.ActiveControl := g;
+    g.SetFocus;
+  end;
+
   { find and replace }
   MainForm.WriteFile(Dir + 'f.ods');
   MainForm.Run(cmNew);
