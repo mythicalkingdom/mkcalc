@@ -430,6 +430,22 @@ begin
   end;
   MainForm.WriteFile(Dir + 'nm.ods');
 
+  { the function wizard }
+  Put(0, 0, '4'); Put(1, 0, '5');
+  g.SelectCell(3, 0);
+  MainForm.InsertText('SUM(A1:A2)');
+  Check(g.Editing and (g.Editor.Text = '=SUM(A1:A2)'), 'a function from the wizard starts a formula: ' + g.Editor.Text);
+  g.CommitEdit;
+  Check(Shown(3, 0) = '9', 'and works: ' + Shown(3, 0));
+  if Shot2 <> '' then
+  begin
+    AboutShot.FileName := Shot2 + '.func.png';
+    Application.QueueAsyncCall(@AboutShot.Take, 0);
+    MainForm.Run(cmFunction2);
+    MainForm.ActiveControl := g;
+    g.SetFocus;
+  end;
+
   { zoom }
   MainForm.Run(cmZoomIn);
   Check(g.Zoom = 125, 'zoom in: ' + IntToStr(g.Zoom));

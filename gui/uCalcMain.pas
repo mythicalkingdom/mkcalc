@@ -6,11 +6,11 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg;
+  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg;
 
 type
   TCmd = (cmNone, cmNew, cmOpen, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmNames, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmNames, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -90,6 +90,8 @@ type
     procedure DoSort(cmd: TCmd);
     procedure DoFilter(cmd: TCmd);
     procedure DoNames;
+    procedure DoFunctionWizard;
+    procedure FxLabelClick(Sender: TObject);
     procedure SortLabels(HasHeader: Boolean; Names: TStrings);
     procedure DoFill(cmd: TCmd);
     procedure GridZoom(Sender: TObject);
@@ -137,6 +139,7 @@ type
     procedure InsertDelete(Cmd: TCmd);
     function ParseAddress(const s: string; out r, c: Integer): Boolean;
   public
+    procedure InsertText(const s: string);
     function StatusLeft: string;
     procedure NameEnter(const s: string);
     procedure ApplyBorders(opt: Integer);
@@ -334,6 +337,10 @@ begin
   lbl.Parent := FFormulaBar;
   lbl.SetBounds(S_(108), S_(8), S_(20), S_(20));
   lbl.Caption := 'fx';
+  lbl.Cursor := crHandPoint;
+  lbl.Hint := 'Insert a function (Shift+F3)';
+  lbl.ShowHint := True;
+  lbl.OnClick := @FxLabelClick;
   lbl.Font.Name := Theme.SansName;
   lbl.Font.Color := Theme.Muted;
   FFx := TEdit.Create(Self);
@@ -392,6 +399,7 @@ begin
   Item('Date', cmInsertDate, VK_OEM_1, [ssCtrl]);
   Item('Time', cmInsertTime, VK_OEM_1, [ssCtrl, ssShift]);
   FMenu.AddSep;
+  Item('Function...', cmFunction2, VK_F3, [ssShift]);
   Item('Names...', cmNames, VK_F3, []);
   FMenu.AddMenu('Delete', 'D');
   Item('Rows', cmDeleteRow);
@@ -643,6 +651,12 @@ begin
 end;
 
 procedure TMainForm.InsertFunction(i: Integer);
+begin
+  InsertText(FFuncs[i] + '(');
+end;
+
+{ text into the formula being typed, or a new formula in the cell }
+procedure TMainForm.InsertText(const s: string);
 var
   ed: TCustomEdit;
 begin
@@ -657,7 +671,7 @@ begin
   end;
   if ed.Text = '' then ed.Text := '=';
   ed.SelStart := Length(ed.Text);
-  ed.SelText := FFuncs[i] + '(';
+  ed.SelText := s;
   if not ed.Focused then ed.SetFocus;
 end;
 
@@ -1987,6 +2001,47 @@ begin
 end;
 
 { the Names window; typing a new name in the name box does it too }
+procedure TMainForm.FxLabelClick(Sender: TObject);
+begin
+  DoFunctionWizard;
+end;
+
+{ the function wizard: what was being typed waits while the window is open }
+procedure TMainForm.DoFunctionWizard;
+var
+  call, keep: string;
+  pos0: Integer;
+  inFx: Boolean;
+begin
+  keep := '';
+  pos0 := 0;
+  inFx := (ActiveControl = FFx) and (FFx.Text <> '');
+  if FGrid.Editing then
+  begin
+    keep := FGrid.Editor.Text;
+    pos0 := FGrid.Editor.SelStart;
+    FNoRemember := True;
+    FGrid.CancelEdit;
+    FNoRemember := False;
+  end
+  else if inFx then begin keep := FFx.Text; pos0 := FFx.SelStart; end;
+  if FunctionDialog(Self, call) then
+  begin
+    if keep <> '' then
+    begin
+      if inFx then begin FFx.Text := keep; FFx.SelStart := pos0; FFx.SetFocus; end
+      else begin FGrid.BeginEdit(keep, True); FGrid.Editor.SelStart := pos0; end;
+    end;
+    InsertText(call);
+  end
+  else if keep <> '' then
+  begin
+    if inFx then begin FFx.Text := keep; FFx.SetFocus; end
+    else begin FGrid.BeginEdit(keep, True); FGrid.Editor.SelStart := pos0; end;
+  end
+  else FGrid.SetFocus;
+end;
+
 procedure TMainForm.DoNames;
 var
   sel: TRect;
@@ -2332,6 +2387,7 @@ begin
     cmAutoSum: DoAutoSum;
     cmSort, cmSortAsc, cmSortDesc: DoSort(TCmd(Cmd));
     cmNames: DoNames;
+    cmFunction2: DoFunctionWizard;
     cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide: DoFilter(TCmd(Cmd));
     cmFillDown, cmFillRight, cmFillSeries: DoFill(TCmd(Cmd));
     cmInsertDate: InsertNow(True);
