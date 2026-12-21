@@ -362,6 +362,28 @@ begin
     g.SetFocus;
   end;
 
+  { hiding rows and columns, show all }
+  MainForm.WriteFile(Dir + 'hide.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, 'Name'); Put(0, 1, 'Qty');
+  Put(1, 0, 'pear'); Put(1, 1, '5'); Put(2, 0, 'Apple'); Put(2, 1, '12'); Put(3, 0, 'fig'); Put(3, 1, '30');
+  g.SelectCell(2, 0); g.SelectCell(2, 1, True);
+  MainForm.Run(cmHideRows);
+  Check(MainForm.Grid.Model.RowHeight(2) = 0, 'a hidden row has no height');
+  g.SelectCell(1, 0);
+  g.PressKey(VK_DOWN);
+  Check(g.Row = 3, 'the arrow key skips it: ' + IntToStr(g.Row));
+  g.SelectCell(2, 0);
+  MainForm.Run(cmUnhide);
+  Check(MainForm.Grid.Model.RowHeight(2) > 0, 'unhide');
+  g.SelectCell(0, 1);
+  MainForm.Run(cmHideCols);
+  Check(MainForm.Grid.Model.ColWidth(1) = 0, 'a hidden column');
+  MainForm.Run(cmUnhide);
+  Check(MainForm.Grid.Model.ColWidth(1) > 0, 'and shown again');
+  g.SelectCell(2, 0);
+  MainForm.Run(cmShowAllRows);
+
   { find and replace }
   MainForm.WriteFile(Dir + 'f.ods');
   MainForm.Run(cmNew);

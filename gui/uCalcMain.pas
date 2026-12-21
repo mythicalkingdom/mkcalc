@@ -6,11 +6,11 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg;
+  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg;
 
 type
   TCmd = (cmNone, cmNew, cmOpen, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmSort, cmSortAsc, cmSortDesc, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -86,6 +86,7 @@ type
     procedure OpenFind(replaceMode: Boolean);
     procedure DoAutoSum;
     procedure DoSort(cmd: TCmd);
+    procedure DoFilter(cmd: TCmd);
     procedure SortLabels(HasHeader: Boolean; Names: TStrings);
     procedure DoFill(cmd: TCmd);
     procedure GridFill(Sender: TObject; const Src, Dst: TRect);
@@ -393,6 +394,13 @@ begin
   Item('Sort...', cmSort);
   Item('Sort A to Z', cmSortAsc);
   Item('Sort Z to A', cmSortDesc);
+  FMenu.AddSep;
+  Item('Filter...', cmFilter);
+  Item('Show All Rows', cmShowAllRows);
+  FMenu.AddSep;
+  Item('Hide Rows', cmHideRows);
+  Item('Hide Columns', cmHideCols);
+  Item('Unhide', cmUnhide);
   FMenu.AddMenu('Help', 'H');
   Item('About mkcalc', cmAbout);
 end;
@@ -518,6 +526,11 @@ begin
         Add(Ctx('Sort', 'Sort by several columns', cmSort, 52));
         Add(Ctx('A to Z', 'Sort by the column of the cell, smallest first', cmSortAsc, 62));
         Add(Ctx('Z to A', 'Sort by the column of the cell, largest first', cmSortDesc, 62));
+        Add(Ctx('Filter', 'Show only the rows that meet a condition', cmFilter, 56));
+        Add(Ctx('Show All', 'Show all the rows again', cmShowAllRows, 66));
+        Add(Ctx('Hide Rows', 'Hide the selected rows', cmHideRows, 80));
+        Add(Ctx('Hide Columns', 'Hide the selected columns', cmHideCols, 100));
+        Add(Ctx('Unhide', 'Show the hidden rows and columns in and around the selection', cmUnhide, 66));
       end;
   end;
   x := S_(8);
@@ -1745,6 +1758,59 @@ begin
 end;
 
 { Sort: the selection, or the block of data around the cell; the quick forms sort by the column of the cell }
+{ Filter, Show All Rows and the hiding of rows and columns }
+procedure TMainForm.DoFilter(cmd: TCmd);
+var
+  sel: TRect;
+  g: TRange;
+  names: TStringList;
+  col, n, i: Integer;
+  op: TFilterOp;
+  value: string;
+  header: Boolean;
+  lay: TSheetLayout;
+begin
+  sel := FGrid.Selection;
+  lay := ActiveSheet.Layout;
+  case cmd of
+    cmHideRows:
+      for i := sel.Top to sel.Bottom do lay.SetRowHidden(i + 1, True);
+    cmHideCols:
+      for i := sel.Left to sel.Right do lay.SetColHidden(i + 1, True);
+    cmUnhide:
+      begin
+        for i := Max(0, sel.Top - 1) to sel.Bottom + 1 do lay.SetRowHidden(i + 1, False);
+        for i := Max(0, sel.Left - 1) to sel.Right + 1 do lay.SetColHidden(i + 1, False);
+      end;
+    cmShowAllRows, cmFilter:
+      begin
+        if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then g := CurrentRegion(ActiveSheet, FGrid.Row + 1, FGrid.Col + 1)
+        else g := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
+        if cmd = cmShowAllRows then ShowAllRows(ActiveSheet, g)
+        else
+        begin
+          if g.R2 <= g.R1 then begin FStatus.RightText := 'There is nothing to filter here'; Exit; end;
+          header := GuessHeader(ActiveSheet, g);
+          FSortRange := g;
+          names := TStringList.Create;
+          try
+            SortLabels(header, names);
+            if not FilterDialog(Self, names, FGrid.Col + 1 - g.C1, col, op, value) then Exit;
+          finally
+            names.Free;
+          end;
+          n := FilterRows(ActiveSheet, g, header, g.C1 + col, op, value);
+          FStatus.RightText := IntToStr(n) + ' rows match';
+        end;
+      end;
+  end;
+  { the cell must not be left in a hidden row or column }
+  FGrid.SelectCell(FGrid.Row, FGrid.Col);
+  Model.Changed;
+  Touch;
+  UpdateStatus;
+end;
+
 procedure TMainForm.DoSort(cmd: TCmd);
 var
   sel: TRect;
@@ -2067,6 +2133,7 @@ begin
     cmQuit: Close;
     cmAutoSum: DoAutoSum;
     cmSort, cmSortAsc, cmSortDesc: DoSort(TCmd(Cmd));
+    cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide: DoFilter(TCmd(Cmd));
     cmFillDown, cmFillRight, cmFillSeries: DoFill(TCmd(Cmd));
     cmInsertDate: InsertNow(True);
     cmInsertTime: InsertNow(False);

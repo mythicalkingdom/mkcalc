@@ -7,7 +7,7 @@ The engine plan (steps 1 to 8) is in mksheet/docs/PLAN.md. This is the window.
    when pasted inside the program, text from outside is split on tabs), clear, insert and delete rows, columns and sheets, rename
    sheet, bold / italic / underline, alignment, colours, borders, wrap, number formats, freeze panes, dark colours (next start).
 2. Undo and redo (done: mksheet `uUndo`; typing, clearing, pasting, cutting, formats, inserting and deleting rows and columns, freezing; not sheets added, deleted or renamed; a cut to another sheet and a dragged column width or row height are).
-3. Find and replace, sort (done: Data menu, Sort... with three keys, A to Z and Z to A), filter, fill series, paste special, column and row sizing by double click, hide and show.
+3. Find and replace, sort (done: Data menu, Sort... with three keys, A to Z and Z to A), filter (done: Data menu, Filter... with conditions, Show All Rows; hide rows and columns, Unhide), fill series, paste special, column and row sizing by double click, hide and show.
 4. Names of ranges and the formula editor's reference picking (click a cell while typing a formula), function wizard.
 5. Printing and PDF (the page layout of ODS), document tabs for several workbooks (needs the engine to name sheets per workbook).
 6. Charts, conditional formats, validation, notes.

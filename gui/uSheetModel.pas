@@ -163,11 +163,13 @@ end;
 
 function TSheetModel.ColWidth(c: Integer): Integer;
 begin
+  if FSheet.Layout.ColHidden(c + 1) then Exit(0);
   Result := Round(FSheet.Layout.ColWidth(c + 1) / 0.75);
 end;
 
 function TSheetModel.RowHeight(r: Integer): Integer;
 begin
+  if FSheet.Layout.RowHidden(r + 1) then Exit(0);
   Result := Round(FSheet.Layout.RowHeight(r + 1) / 0.75);
 end;
 
