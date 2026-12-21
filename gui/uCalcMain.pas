@@ -6,11 +6,11 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg;
+  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg;
 
 type
   TCmd = (cmNone, cmNew, cmOpen, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -126,12 +126,14 @@ type
     procedure CopySelection(cut: Boolean);
     procedure PasteClipboard;
     procedure PasteInternal;
+    procedure PasteSpecial;
     procedure ClearSelection;
     procedure ApplyStyle(Cmd: TCmd);
     procedure ApplyNumberFormat(const code: string);
     procedure InsertDelete(Cmd: TCmd);
     function ParseAddress(const s: string; out r, c: Integer): Boolean;
   public
+    procedure PasteSpecialWith(what: TPasteWhat; tr: Boolean);
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     procedure Run(Cmd: TCmd);
@@ -348,6 +350,7 @@ begin
   Item('Cut', cmCut, VK_X, [ssCtrl]);
   Item('Copy', cmCopy, VK_C, [ssCtrl]);
   Item('Paste', cmPaste, VK_V, [ssCtrl]);
+  Item('Paste Special...', cmPasteSpecial, VK_V, [ssCtrl, ssShift]);
   Item('Clear', cmClear, VK_DELETE);
   FMenu.AddSep;
   Item('Select All', cmSelectAll, VK_A, [ssCtrl]);
@@ -483,6 +486,7 @@ begin
         Add(Ctx('Cut', 'Cut (Ctrl+X)', cmCut, 52));
         Add(Ctx('Copy', 'Copy (Ctrl+C)', cmCopy, 60));
         Add(Ctx('Paste', 'Paste (Ctrl+V)', cmPaste, 62));
+        Add(Ctx('Paste Special', 'Paste values, formulas or looks only, or transposed (Ctrl+Shift+V)', cmPasteSpecial, 106));
         Add(Ctx('Clear', 'Clear the cells (Delete)', cmClear, 58));
         Add(Ctx('Select All', 'Select all (Ctrl+A)', cmSelectAll, 90));
         Add(Ctx('Fill Down', 'Copy the top row over the selection (Ctrl+D)', cmFillDown, 70));
@@ -1354,6 +1358,59 @@ begin
   UpdateBar;
 end;
 
+{ Paste Special: what of the copied cells comes along, and optionally with rows and columns swapped; a cut counts as a copy }
+procedure TMainForm.PasteSpecial;
+var
+  what: TPasteWhat;
+  tr: Boolean;
+begin
+  if (FClipSheet = nil) or (FBook.IndexOf(FClipSheet) < 0) then
+  begin
+    FStatus.RightText := 'Copy some cells first (Paste Special works with cells copied in this program)';
+    Exit;
+  end;
+  if not PasteSpecialDialog(Self, what, tr) then Exit;
+  PasteSpecialWith(what, tr);
+end;
+
+procedure TMainForm.PasteSpecialWith(what: TPasteWhat; tr: Boolean);
+var
+  r, c, i, j, h, w, rh, rw: Integer;
+  msg: string;
+  one: TRange;
+begin
+  if (FClipSheet = nil) or (FBook.IndexOf(FClipSheet) < 0) then Exit;
+  r := FGrid.Row + 1;
+  c := FGrid.Col + 1;
+  h := FClipRange.R2 - FClipRange.R1 + 1;
+  w := FClipRange.C2 - FClipRange.C1 + 1;
+  if tr then begin rh := w; rw := h; end else begin rh := h; rw := w; end;
+  if (r + rh - 1 > MaxRow) or (c + rw - 1 > MaxCol) then begin FStatus.RightText := 'That does not fit on the sheet'; Exit; end;
+  Remember('Paste Special', r - 1, c - 1, r - 2 + rh, c - 2 + rw);
+  msg := '';
+  for i := 0 to h - 1 do
+    for j := 0 to w - 1 do
+    begin
+      one := NormRange(FClipRange.R1 + i, FClipRange.C1 + j, FClipRange.R1 + i, FClipRange.C1 + j);
+      if what <> pwFormats then
+      begin
+        if tr then msg := CopyBetween(FClipSheet, one, ActiveSheet, r + j, c + i, what = pwValues, False)
+        else msg := CopyBetween(FClipSheet, one, ActiveSheet, r + i, c + j, what = pwValues, False);
+        if msg <> '' then Break;
+      end;
+      if what in [pwAll, pwFormats] then
+      begin
+        if tr then ActiveSheet.Layout.SetStyleIndex(r + j, c + i, FClipSheet.Layout.StyleIndex(one.R1, one.C1))
+        else ActiveSheet.Layout.SetStyleIndex(r + i, c + j, FClipSheet.Layout.StyleIndex(one.R1, one.C1));
+      end;
+    end;
+  if msg <> '' then begin MessageDlg('Paste Special', msg, mtInformation, [mbOK], 0); Exit; end;
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+end;
+
 procedure TMainForm.PasteClipboard;
 var
   txt: string;
@@ -2147,6 +2204,7 @@ begin
     cmCut: CopySelection(True);
     cmCopy: CopySelection(False);
     cmPaste: PasteClipboard;
+    cmPasteSpecial: PasteSpecial;
     cmClear: ClearSelection;
     cmSelectAll: FGrid.SelectAll;
     cmInsertRow, cmInsertCol, cmDeleteRow, cmDeleteCol: InsertDelete(Cmd);
@@ -2220,7 +2278,7 @@ begin
         MessageDlg(AppName_, 'The colours change the next time the program starts.', mtInformation, [mbOK], 0);
       end;
   end;
-  if (Cmd in [cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight, cmFreeze, cmUnfreeze, cmWrap, cmBorderBox, cmBorderNone, cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtMoney, cmFmtDate, cmFmtTime, cmCopy, cmPaste, cmCut, cmClear]) and not FGrid.Editing then FGrid.SetFocus;
+  if (Cmd in [cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight, cmFreeze, cmUnfreeze, cmWrap, cmBorderBox, cmBorderNone, cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtMoney, cmFmtDate, cmFmtTime, cmCopy, cmPaste, cmPasteSpecial, cmCut, cmClear]) and not FGrid.Editing then FGrid.SetFocus;
 end;
 
 end.

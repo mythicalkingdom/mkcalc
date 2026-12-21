@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -383,6 +383,27 @@ begin
   Check(MainForm.Grid.Model.ColWidth(1) > 0, 'and shown again');
   g.SelectCell(2, 0);
   MainForm.Run(cmShowAllRows);
+
+  { paste special }
+  MainForm.WriteFile(Dir + 'ps.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, '1'); Put(0, 1, '2'); Put(1, 0, '3'); Put(1, 1, '=A1+B1');
+  g.SelectCell(0, 0); g.SelectCell(1, 1, True);
+  MainForm.Run(cmBold);
+  MainForm.Run(cmCopy);
+  g.SelectCell(4, 0);
+  MainForm.PasteSpecialWith(pwValues, False);
+  Check((Shown(5, 1) = '3') and (MainForm.Workbook[MainForm.CurrentSheet].Find(6, 2).Raw = '3'), 'values only: the formula comes as its result: ' + MainForm.Workbook[MainForm.CurrentSheet].Find(6, 2).Raw);
+  Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.StyleIndex(5, 1) = 0, 'and without the looks');
+  g.SelectCell(8, 0);
+  MainForm.PasteSpecialWith(pwAll, True);
+  Check((Shown(8, 0) = '1') and (Shown(8, 1) = '3') and (Shown(9, 0) = '2'), 'transposed: ' + Shown(8, 0) + Shown(8, 1) + Shown(9, 0) + Shown(9, 1));
+  Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.StyleIndex(9, 1) <> 0, 'with the looks');
+  g.SelectCell(12, 0);
+  MainForm.PasteSpecialWith(pwFormats, False);
+  Check((Shown(12, 0) = '') and (MainForm.Workbook[MainForm.CurrentSheet].Layout.StyleIndex(13, 1) <> 0), 'looks only');
+  MainForm.Run(cmUndo);
+  Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.StyleIndex(13, 1) = 0, 'undone');
 
   { find and replace }
   MainForm.WriteFile(Dir + 'f.ods');
