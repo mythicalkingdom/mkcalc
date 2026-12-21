@@ -237,6 +237,37 @@ begin
     MainForm.Run(cmAbout);
   end;
 
+  { a cut to another sheet clears the source; it is undone in one step }
+  MainForm.WriteFile(Dir + 'z.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, 'moved');
+  g.SelectCell(0, 0);
+  MainForm.Run(cmBold);
+  MainForm.Run(cmInsertSheet);
+  MainForm.SelectSheet(0);
+  g.SelectCell(0, 0);
+  MainForm.Run(cmCut);
+  MainForm.SelectSheet(1);
+  g.SelectCell(1, 1);
+  MainForm.Run(cmPaste);
+  Check(Shown(1, 1) = 'moved', 'pasted on the other sheet');
+  Check(MainForm.Workbook[1].Layout.StyleOf(2, 2).Bold, 'with its look');
+  Check((MainForm.Workbook[0].Find(1, 1) = nil) or (MainForm.Workbook[0].Find(1, 1).Raw = ''), 'the source is cleared');
+  Check(not MainForm.Workbook[0].Layout.StyleOf(1, 1).Bold, 'and its look');
+  MainForm.Run(cmUndo);
+  Check(MainForm.Workbook[0].Find(1, 1).Raw = '''moved', 'one undo puts the source back');
+  Check(MainForm.Workbook[1].Find(2, 2) = nil, 'and removes the copy');
+  MainForm.Run(cmRedo);
+  Check(MainForm.Workbook[1].Find(2, 2).Raw = '''moved', 'redo does both again');
+
+  { sizes are undone }
+  MainForm.SelectSheet(0);
+  g.OnSizeBegin(g);
+  g.Model.SetColWidth(1, 200);
+  Check(MainForm.Workbook[0].Layout.ColWidthIsSet(2), 'a column was sized');
+  MainForm.Run(cmUndo);
+  Check(not MainForm.Workbook[0].Layout.ColWidthIsSet(2), 'undo gives the old width');
+
   { pointing across sheets }
   MainForm.WriteFile(Dir + 'y.ods');
   MainForm.Run(cmNew);

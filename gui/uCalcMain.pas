@@ -79,6 +79,10 @@ type
     function OriginSheet: Integer;
     function SheetRefName(i: Integer): string;
     procedure EndForeign(commit: Boolean);
+    procedure DeleteSheetAt(i: Integer);
+    procedure ClearBlock(sh: TSheet; const g: TRange);
+    procedure TabClosed(Sender: TObject; Index: Integer);
+    procedure SizeBegin(Sender: TObject);
     procedure ButtonClick(Sender: TObject);
     procedure FormKey(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure MenuCommand(Cmd: Integer);
@@ -165,6 +169,7 @@ begin
   FTabs.Align := alBottom;
   FTabs.Height := S_(34);
   FTabs.OnSelect := @TabSelected;
+  FTabs.OnClose := @TabClosed;
   FStatus.Top := 10000;
   FTabs.Top := 9000;
   FGrid := TFlatGrid.Create(Self);
@@ -173,6 +178,7 @@ begin
   FGrid.OnSelect := @GridSelect;
   FGrid.OnClear := @GridClear;
   FGrid.OnEditState := @EditState;
+  FGrid.OnSizeBegin := @SizeBegin;
   FGrid.OnQueryPoint := @GridQueryPoint;
   FGrid.OnPoint := @GridPoint;
   FGrid.OnEditorKey := @EditorKey;
@@ -788,6 +794,33 @@ begin
   TabSelected(FTabs, i);
 end;
 
+procedure TMainForm.DeleteSheetAt(i: Integer);
+begin
+  if (FBook.Count <= 1) or (i < 0) or (i >= FBook.Count) then Exit;
+  if MessageDlg(AppName_, 'Delete the sheet ' + FBook.Names[i] + '?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then Exit;
+  FGrid.Model := nil;
+  FUndo.Clear;
+  FBook.Delete(FBook[i]);
+  FCalc.Free;
+  FCalc := TCalc.CreateBook(FBook);
+  FCalc.Recalc;
+  FillSheets;
+  SelectSheet(Min(i, FBook.Count - 1));
+  Touch;
+end;
+
+procedure TMainForm.TabClosed(Sender: TObject; Index: Integer);
+begin
+  if FBook.Count <= 1 then Exit;
+  if FFxSheet >= 0 then EndForeign(False);
+  DeleteSheetAt(Index);
+end;
+
+procedure TMainForm.SizeBegin(Sender: TObject);
+begin
+  if FUndo <> nil then FUndo.RememberSizes('Column width or row height', ActiveSheet);
+end;
+
 function TMainForm.OriginSheet: Integer;
 begin
   if FFxSheet >= 0 then Result := FFxSheet else Result := FCurrent;
@@ -1040,7 +1073,12 @@ begin
   c := FGrid.Col + 1;
   h := FClipRange.R2 - FClipRange.R1 + 1;
   w := FClipRange.C2 - FClipRange.C1 + 1;
-  if FClipCut then RememberAll('Paste') else Remember('Paste', r - 1, c - 1, r - 2 + h, c - 2 + w);
+  if FClipCut and (FClipSheet = ActiveSheet) then RememberAll('Paste')
+  else
+  begin
+    Remember('Paste', r - 1, c - 1, r - 2 + h, c - 2 + w);
+    if FClipCut and (FUndo <> nil) then FUndo.RememberAlso('Paste', FClipSheet, FClipRange);   { the source is cleared too }
+  end;
   SetLength(st, h * w);
   for i := 0 to h - 1 do
     for j := 0 to w - 1 do st[i * w + j] := FClipSheet.Layout.StyleIndex(FClipRange.R1 + i, FClipRange.C1 + j);
@@ -1049,11 +1087,7 @@ begin
   else
   begin
     msg := CopyBetween(FClipSheet, FClipRange, ActiveSheet, r, c, False, False);
-    if (msg = '') and FClipCut then
-    begin
-      { a cut to another sheet: the source is cleared after the copy }
-      FClipSheet := FClipSheet;
-    end;
+    if (msg = '') and FClipCut then ClearBlock(FClipSheet, FClipRange);      { a cut to another sheet: the source is cleared }
     if msg = '' then
       for i := 0 to h - 1 do
         for j := 0 to w - 1 do ActiveSheet.Layout.SetStyleIndex(r + i, c + j, st[i * w + j]);
@@ -1118,6 +1152,31 @@ procedure ClearVisit(cell: TCell; data: Pointer);
 begin
   with PClearCtx(data)^ do
     if (cell.Row >= R1) and (cell.Row <= R2) and (cell.Col >= C1) and (cell.Col <= C2) then List.Add(cell);
+end;
+
+{ the cells and looks of a block are removed }
+procedure TMainForm.ClearBlock(sh: TSheet; const g: TRange);
+var
+  ctx: TClearCtx;
+  i: Integer;
+  r, c: array of Integer;
+begin
+  ctx.R1 := g.R1; ctx.C1 := g.C1; ctx.R2 := g.R2; ctx.C2 := g.C2;
+  ctx.List := TList.Create;
+  try
+    sh.EachCell(@ClearVisit, @ctx);
+    SetLength(r, ctx.List.Count);
+    SetLength(c, ctx.List.Count);
+    for i := 0 to ctx.List.Count - 1 do
+    begin
+      r[i] := TCell(ctx.List[i]).Row;
+      c[i] := TCell(ctx.List[i]).Col;
+    end;
+    for i := 0 to High(r) do sh.Put(r[i], c[i], '');
+  finally
+    ctx.List.Free;
+  end;
+  sh.Layout.ClearStyles(g.R1, g.C1, g.R2, g.C2);
 end;
 
 procedure TMainForm.ClearSelection;
@@ -1609,23 +1668,7 @@ begin
           Touch;
         end;
       end;
-    cmDeleteSheet:
-      if FBook.Count > 1 then
-      begin
-        if MessageDlg(AppName_, 'Delete the sheet ' + FBook.Names[FCurrent] + '?', mtConfirmation, [mbYes, mbNo], 0) = mrYes then
-        begin
-          i := FCurrent;
-          FGrid.Model := nil;
-          FUndo.Clear;
-          FBook.Delete(FBook[i]);
-          FCalc.Free;
-          FCalc := TCalc.CreateBook(FBook);
-          FCalc.Recalc;
-          FillSheets;
-          SelectSheet(Min(i, FBook.Count - 1));
-          Touch;
-        end;
-      end;
+    cmDeleteSheet: DeleteSheetAt(FCurrent);
     cmRenameSheet:
       begin
         s := FBook.Names[FCurrent];
