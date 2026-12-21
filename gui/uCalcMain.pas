@@ -6,11 +6,11 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg;
+  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum;
 
 type
   TCmd = (cmNone, cmNew, cmOpen, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmAutoSum, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -82,6 +82,7 @@ type
     procedure EndForeign(commit: Boolean);
     procedure DeleteSheetAt(i: Integer);
     procedure OpenFind(replaceMode: Boolean);
+    procedure DoAutoSum;
     procedure FindAction(Act: TFindAction; const Find, Repl: string; const Opt: TFindOptions);
     function GoFind(back: Boolean; const Opt: TFindOptions; after: Boolean): Boolean;
     procedure DoReplace(const Opt: TFindOptions; const Repl: string);
@@ -341,6 +342,8 @@ begin
   Item('Row Above', cmInsertRow);
   Item('Column Left', cmInsertCol);
   Item('Sheet', cmInsertSheet);
+  FMenu.AddSep;
+  Item('AutoSum', cmAutoSum, VK_OEM_PLUS, [ssAlt]);
   FMenu.AddMenu('Delete', 'D');
   Item('Rows', cmDeleteRow);
   Item('Columns', cmDeleteCol);
@@ -458,6 +461,7 @@ begin
         Add(Ctx('Row', 'Insert rows above the selection', cmInsertRow, 56));
         Add(Ctx('Column', 'Insert columns left of the selection', cmInsertCol, 74));
         Add(Ctx('Sheet', 'Insert a sheet', cmInsertSheet, 62));
+        Add(Ctx('AutoSum', 'Add up the numbers above or to the left (Alt+=)', cmAutoSum, 76));
       end;
     3:
       begin
@@ -812,6 +816,37 @@ begin
 end;
 
 { ---------------------------------------------------------------- find and replace }
+
+{ AutoSum: one cell gets the formula for the numbers above or at its left (typed, so Enter accepts it and the range can be
+  changed); a block gets a sum under each column, a row one at its end }
+procedure TMainForm.DoAutoSum;
+var
+  sel: TRect;
+  cells: TAutoSumCells;
+  i: Integer;
+  g: TRange;
+begin
+  sel := FGrid.Selection;
+  if not AutoSum(ActiveSheet, NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1), cells) then
+  begin
+    FStatus.RightText := 'There is nothing to add up here';
+    Exit;
+  end;
+  if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then
+  begin
+    FGrid.SetFocus;
+    FGrid.TypeText(cells[0].Formula);
+    Exit;
+  end;
+  g := NormRange(cells[0].R, cells[0].C, cells[High(cells)].R, cells[High(cells)].C);
+  if FUndo <> nil then FUndo.Remember('AutoSum', ActiveSheet, g);
+  for i := 0 to High(cells) do ActiveSheet.Put(cells[i].R, cells[i].C, cells[i].Formula);
+  FCalc.RecalcChanged;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+end;
 
 procedure TMainForm.OpenFind(replaceMode: Boolean);
 var
@@ -1515,7 +1550,7 @@ var
   nm: string;
 begin
   SetLength(h, 0);
-  if (ed.Text <> '') and (ed.Text[1] = '=') then
+  if (ed.Text <> '') and (ed.Text[1] in ['=', '+', '-']) then
   begin
     refs := FindReferences(ed.Text);
     SetLength(h, Length(refs));
@@ -1818,6 +1853,7 @@ begin
     cmSave: SaveDoc(False);
     cmSaveAs: SaveDoc(True);
     cmQuit: Close;
+    cmAutoSum: DoAutoSum;
     cmFind: OpenFind(False);
     cmReplace: OpenFind(True);
     cmFindNext, cmFindPrev:

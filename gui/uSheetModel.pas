@@ -206,7 +206,7 @@ var
   st: TCellStyle;
 begin
   if Assigned(FOnBefore) then FOnBefore(Self);
-  raw := EntryToRaw(text, True, True, fmt);
+  raw := EntryToRaw(TypedEntry(text), True, True, fmt);
   FSheet.Put(r + 1, c + 1, raw);
   if fmt <> '' then
   begin

@@ -254,6 +254,39 @@ begin
     g.SetFocus;
   end;
 
+  { + and - start formulas, and pointing works after them; AutoSum }
+  MainForm.WriteFile(Dir + 'p.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, '4'); Put(1, 0, '6'); Put(2, 0, '+5');
+  Check(Shown(2, 0) = '5', '+5 is the number 5: ' + Shown(2, 0));
+  Put(3, 0, '+A1+A2');
+  Check(Shown(3, 0) = '10', '+A1+A2 is a formula: ' + Shown(3, 0));
+  Check(MainForm.Workbook[0].Find(4, 1).Raw = '=+A1+A2', 'stored with an equals sign: ' + MainForm.Workbook[0].Find(4, 1).Raw);
+  Put(4, 0, '-A1*2');
+  Check(Shown(4, 0) = '-8', 'minus starts a formula too: ' + Shown(4, 0));
+  Put(5, 0, '+44 20 7946');
+  Check(Shown(5, 0) = '+44 20 7946', 'a phone number stays text');
+  g.SelectCell(6, 0);
+  g.TypeText('+');
+  Key(g, VK_UP, []);
+  Check(g.Editor.Text = '+A6', 'an arrow points after a plus: ' + g.Editor.Text);
+  Key(g, VK_UP, [ssShift]);
+  Key(g, VK_UP, [ssShift]);
+  Check(g.Editor.Text = '+A4:A6', 'and shift makes a range: ' + g.Editor.Text);
+  g.CancelEdit;
+  g.SelectCell(2, 1);
+  Put(0, 1, '1'); Put(1, 1, '2');
+  g.SelectCell(2, 1);
+  MainForm.Run(cmAutoSum);
+  Check(g.Editing and (g.Editor.Text = '=SUM(B1:B2)'), 'AutoSum on a cell offers the sum above: ' + g.Editor.Text);
+  g.CommitEdit;
+  Check(Shown(2, 1) = '3', 'and it is entered: ' + Shown(2, 1));
+  g.SelectCell(0, 0); g.SelectCell(1, 1, True);
+  MainForm.Run(cmAutoSum);
+  Check((Shown(2, 0) = '10') and (Shown(2, 1) = '3'), 'a block gets a sum under each column: ' + Shown(2, 0) + ' ' + Shown(2, 1));
+  MainForm.Run(cmUndo);
+  Check(Shown(2, 0) = '5', 'and it is undone: ' + Shown(2, 0));
+
   { find and replace }
   MainForm.WriteFile(Dir + 'f.ods');
   MainForm.Run(cmNew);
