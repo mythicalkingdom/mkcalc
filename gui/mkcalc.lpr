@@ -7,6 +7,21 @@ uses
   Interfaces, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
   uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion;
 
+procedure SnapForm(f: TForm; const name: string);
+var
+  b: TBitmap;
+begin
+  Application.ProcessMessages;
+  b := TBitmap.Create;
+  try
+    b.Width := f.Width; b.Height := f.Height;
+    b.Canvas.CopyRect(Rect(0, 0, b.Width, b.Height), f.Canvas, Rect(0, 0, b.Width, b.Height));
+    b.SaveToFile(name);
+  finally
+    b.Free;
+  end;
+end;
+
 type
   TAboutShot = class
     FileName: string;
@@ -235,6 +250,53 @@ begin
     AboutShot.FileName := Shot2 + '.about.png';
     Application.QueueAsyncCall(@AboutShot.Take, 0);
     MainForm.Run(cmAbout);
+    MainForm.ShowMenuGroup(1);
+    g.SetFocus;
+  end;
+
+  { find and replace }
+  MainForm.WriteFile(Dir + 'f.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, 'red apple'); Put(1, 0, 'green apple'); Put(2, 0, 'pear'); Put(3, 0, '12'); Put(4, 0, '=A1&" apple"');
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, 'apple tree');
+  MainForm.SelectSheet(0);
+  g.SelectCell(0, 0);
+  MainForm.Run(cmFind);
+  MainForm.FindDialog.SetFind('apple');
+  MainForm.Run(cmFindNext);
+  Check((g.Row = 1) and (g.Col = 0), 'find next goes to the next cell: ' + IntToStr(g.Row));
+  MainForm.Run(cmFindNext);
+  Check((g.Row = 4) and (g.Col = 0), 'a formula is found by its text: ' + IntToStr(g.Row));
+  MainForm.Run(cmFindNext);
+  Check((g.Row = 0) and (g.Col = 0), 'and it wraps round');
+  MainForm.Run(cmFindPrev);
+  Check(g.Row = 4, 'find previous');
+  MainForm.TestReplace('apple', 'plum', False, False);
+  Check(MainForm.Workbook[0].Find(1, 1).Raw = '''red apple', 'replace only replaces where the pointer is a match');
+  g.SelectCell(1, 0);
+  MainForm.TestReplace('apple', 'plum', False, False);
+  Check(MainForm.Workbook[0].Find(2, 1).Raw = '''green plum', 'replace changes the cell: ' + MainForm.Workbook[0].Find(2, 1).Raw);
+  MainForm.TestReplace('apple', 'plum', True, False);
+  Check(MainForm.Workbook[0].Find(1, 1).Raw = '''red plum', 'replace all');
+  Check(MainForm.Workbook[0].Find(5, 1).Raw = '=A1&" plum"', 'a formula is changed as text: ' + MainForm.Workbook[0].Find(5, 1).Raw);
+  Check(MainForm.Workbook[1].Find(1, 1).Raw = '''apple tree', 'the other sheet is not touched');
+  Check(Shown(4, 0) = 'red plum plum', 'and the formula follows: ' + Shown(4, 0));
+  MainForm.Run(cmUndo);
+  Check(MainForm.Workbook[0].Find(1, 1).Raw = '''red apple', 'one undo puts back replace all');
+  MainForm.TestReplace('apple', 'plum', True, False);
+    MainForm.TestReplace('tree', 'bush', True, True);
+  Check(MainForm.Workbook[1].Find(1, 1).Raw = '''apple bush', 'replace all on all sheets');
+  MainForm.Run(cmUndo);
+  Check(MainForm.Workbook[1].Find(1, 1).Raw = '''apple tree', 'undone');
+  if Shot2 <> '' then
+  begin
+    MainForm.FindDialog.Open(True, 'apple');
+    Application.ProcessMessages;
+    SnapForm(MainForm.FindDialog, Shot2 + '.find.png');
+    MainForm.FindDialog.Hide;
+    MainForm.ActiveControl := g;
+    g.SetFocus;
   end;
 
   { a cut to another sheet clears the source; it is undone in one step }
@@ -298,6 +360,7 @@ begin
   g.TypeText('5');
   MainForm.ClickTab(1);
   Check(MainForm.CurrentSheet = 1, 'a number: the tab is simply selected');
+  g.CancelEdit;
   MainForm.SelectSheet(0);
 
   { the strip above the formatting row follows the menu and the mode }

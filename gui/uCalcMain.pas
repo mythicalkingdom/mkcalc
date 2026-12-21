@@ -6,11 +6,11 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion;
+  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg;
 
 type
   TCmd = (cmNone, cmNew, cmOpen, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmCut, cmCopy, cmPaste, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -39,6 +39,7 @@ type
     FPtOldUsed: Boolean;
     FFxSheet, FFxR, FFxC: Integer;   { a formula typed for a cell of another sheet than the one shown (pointing across sheets): -1 none }
     FInEnd: Boolean;
+    FFindForm: TFindForm;
     FBook: TWorkbook;
     FCalc: TCalc;
     FModels: TList;
@@ -80,6 +81,11 @@ type
     function SheetRefName(i: Integer): string;
     procedure EndForeign(commit: Boolean);
     procedure DeleteSheetAt(i: Integer);
+    procedure OpenFind(replaceMode: Boolean);
+    procedure FindAction(Act: TFindAction; const Find, Repl: string; const Opt: TFindOptions);
+    function GoFind(back: Boolean; const Opt: TFindOptions; after: Boolean): Boolean;
+    procedure DoReplace(const Opt: TFindOptions; const Repl: string);
+    procedure DoReplaceAll(Opt: TFindOptions; const Repl: string);
     procedure ClearBlock(sh: TSheet; const g: TRange);
     procedure TabClosed(Sender: TObject; Index: Integer);
     procedure SizeBegin(Sender: TObject);
@@ -121,6 +127,8 @@ type
     function WriteFile(const fn0: string): Boolean;
     procedure OpenUser(const fn: string);
     procedure ClickTab(i: Integer);
+    procedure TestReplace(const find, repl: string; all, allSheets: Boolean);
+    property FindDialog: TFindForm read FFindForm;
     procedure FormulaKey(k: Word);
     function FormulaText: string;
     function CurrentSheet: Integer;
@@ -135,6 +143,8 @@ type
 implementation
 
 uses StrUtils, uLimits, uFormula, uStyles, uEditOps, uCsv, uOds, uXlsx, uNumFmt;
+
+function CellAddress(r, c: Integer): string; forward;
 
 const
   AppName_ = 'mkcalc';
@@ -316,6 +326,11 @@ begin
   Item('Undo', cmUndo, VK_Z, [ssCtrl]);
   Item('Redo', cmRedo, VK_Y, [ssCtrl]);
   FMenu.AddSep;
+  Item('Find...', cmFind, VK_F, [ssCtrl]);
+  Item('Find Next', cmFindNext, VK_F3, []);
+  Item('Find Previous', cmFindPrev, VK_F3, [ssShift]);
+  Item('Replace...', cmReplace, VK_H, [ssCtrl]);
+  FMenu.AddSep;
   Item('Cut', cmCut, VK_X, [ssCtrl]);
   Item('Copy', cmCopy, VK_C, [ssCtrl]);
   Item('Paste', cmPaste, VK_V, [ssCtrl]);
@@ -430,6 +445,8 @@ begin
       begin
         Add(Ctx('Undo', 'Undo (Ctrl+Z)', cmUndo, 58));
         Add(Ctx('Redo', 'Redo (Ctrl+Y)', cmRedo, 58));
+        Add(Ctx('Find', 'Find (Ctrl+F)', cmFind, 52));
+        Add(Ctx('Replace', 'Find and replace (Ctrl+H)', cmReplace, 66));
         Add(Ctx('Cut', 'Cut (Ctrl+X)', cmCut, 52));
         Add(Ctx('Copy', 'Copy (Ctrl+C)', cmCopy, 60));
         Add(Ctx('Paste', 'Paste (Ctrl+V)', cmPaste, 62));
@@ -794,6 +811,159 @@ begin
   TabSelected(FTabs, i);
 end;
 
+{ ---------------------------------------------------------------- find and replace }
+
+procedure TMainForm.OpenFind(replaceMode: Boolean);
+var
+  sel: TRect;
+  s: string;
+begin
+  if FFindForm = nil then
+  begin
+    FFindForm := TFindForm.Create(Self);
+    FFindForm.OnAction := @FindAction;
+    FFindForm.PopupParent := Self;
+    FFindForm.Left := Left + Width - FFindForm.Width - S_(30);
+    FFindForm.Top := Top + S_(150);
+  end;
+  CloseFlatPopups;
+  s := '';
+  sel := FGrid.Selection;
+  if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) and (Model <> nil) then
+  begin
+    s := Model.EditText(FGrid.Row, FGrid.Col);
+    if (Length(s) > 60) or (Pos(#10, s) > 0) then s := '';
+  end;
+  FFindForm.Open(replaceMode, s);
+end;
+
+procedure TMainForm.FindAction(Act: TFindAction; const Find, Repl: string; const Opt: TFindOptions);
+begin
+  case Act of
+    faNext: GoFind(False, Opt, True);
+    faPrev: GoFind(True, Opt, True);
+    faReplace: DoReplace(Opt, Repl);
+    faReplaceAll: DoReplaceAll(Opt, Repl);
+  end;
+end;
+
+{ selects the next (or previous) match; the message goes to the window and the status line }
+function TMainForm.GoFind(back: Boolean; const Opt: TFindOptions; after: Boolean): Boolean;
+var
+  hit: TFindHit;
+  msg: string;
+begin
+  if back then Result := FindPrevious(FBook, ActiveSheet, FGrid.Row + 1, FGrid.Col + 1, Opt, hit)
+  else Result := FindNext(FBook, ActiveSheet, FGrid.Row + 1, FGrid.Col + 1, after, Opt, hit);
+  if Result then
+  begin
+    if hit.Sheet <> ActiveSheet then SelectSheet(FBook.IndexOf(hit.Sheet));
+    FGrid.SelectCell(hit.R - 1, hit.C - 1);
+    FGrid.ShowCell(hit.R - 1, hit.C - 1);
+    msg := 'Found ' + CellAddress(hit.R - 1, hit.C - 1);
+    if Opt.AllSheets then msg := 'Found ' + FBook.Names[FBook.IndexOf(hit.Sheet)] + '.' + CellAddress(hit.R - 1, hit.C - 1);
+  end
+  else
+    msg := 'Not found';
+  if FFindForm <> nil then FFindForm.SetMessage(msg);
+end;
+
+procedure TMainForm.TestReplace(const find, repl: string; all, allSheets: Boolean);
+var
+  o: TFindOptions;
+begin
+  o := DefaultFindOptions;
+  o.Text := find;
+  o.AllSheets := allSheets;
+  if all then DoReplaceAll(o, repl) else DoReplace(o, repl);
+end;
+
+procedure TMainForm.DoReplace(const Opt: TFindOptions; const Repl: string);
+var
+  r, c: Integer;
+  res: string;
+  o: TFindOptions;
+begin
+  r := FGrid.Row + 1;
+  c := FGrid.Col + 1;
+  o := Opt;
+  o.Formulas := True;
+  if ReplacedText(StoredText(ActiveSheet, r, c), o, Repl, res) then
+  begin
+    if FUndo <> nil then FUndo.Remember('Replace', ActiveSheet, NormRange(r, c, r, c));
+    ReplaceCell(ActiveSheet, r, c, o, Repl);
+    FCalc.RecalcChanged;
+    Model.Changed;
+    Touch;
+    UpdateBar;
+    UpdateStatus;
+  end;
+  GoFind(False, Opt, True);
+end;
+
+procedure TMainForm.DoReplaceAll(Opt: TFindOptions; const Repl: string);
+var
+  hits: TList;
+  sheets: TList;
+  i, k, n: Integer;
+  h: PFindHit;
+  g: TRange;
+  sel: TRect;
+  sh: TSheet;
+  first: Boolean;
+begin
+  sel := FGrid.Selection;
+  if (sel.Left <> sel.Right) or (sel.Top <> sel.Bottom) then
+  begin
+    Opt.UseArea := True;
+    Opt.Area := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
+    Opt.AllSheets := False;
+  end;
+  Opt.Formulas := True;
+  hits := TList.Create;
+  sheets := TList.Create;
+  try
+    if FindAll(FBook, ActiveSheet, Opt, hits) = 0 then
+    begin
+      if FFindForm <> nil then FFindForm.SetMessage('Nothing to replace');
+      Exit;
+    end;
+    { what is remembered: for each sheet the block that holds its matches, as one step }
+    first := True;
+    for i := 0 to hits.Count - 1 do
+      if sheets.IndexOf(PFindHit(hits[i])^.Sheet) < 0 then sheets.Add(PFindHit(hits[i])^.Sheet);
+    for k := 0 to sheets.Count - 1 do
+    begin
+      sh := TSheet(sheets[k]);
+      g.R1 := MaxInt; g.C1 := MaxInt; g.R2 := 0; g.C2 := 0;
+      for i := 0 to hits.Count - 1 do
+      begin
+        h := PFindHit(hits[i]);
+        if h^.Sheet <> sh then Continue;
+        if h^.R < g.R1 then g.R1 := h^.R;
+        if h^.R > g.R2 then g.R2 := h^.R;
+        if h^.C < g.C1 then g.C1 := h^.C;
+        if h^.C > g.C2 then g.C2 := h^.C;
+      end;
+      if FUndo <> nil then
+        if first then FUndo.Remember('Replace All', sh, g) else FUndo.RememberAlso('Replace All', sh, g);
+      first := False;
+    end;
+    n := ReplaceAll(FBook, ActiveSheet, Opt, Repl);
+  finally
+    for i := 0 to hits.Count - 1 do Dispose(PFindHit(hits[i]));
+    hits.Free;
+    sheets.Free;
+  end;
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+  if FFindForm <> nil then
+    if n = 1 then FFindForm.SetMessage('1 cell changed') else FFindForm.SetMessage(IntToStr(n) + ' cells changed');
+end;
+
 procedure TMainForm.DeleteSheetAt(i: Integer);
 begin
   if (FBook.Count <= 1) or (i < 0) or (i >= FBook.Count) then Exit;
@@ -855,6 +1025,7 @@ begin
   FGrid.SetHighlights([]);
   SelectSheet(sh);
   FGrid.SelectCell(r, c);
+  ActiveControl := FGrid;
   if commit then
   begin
     Model.SetCellText(r, c, txt);
@@ -1257,7 +1428,7 @@ end;
 function TMainForm.PointEditor: TCustomEdit;
 begin
   if FGrid.Editing then Result := FGrid.Editor
-  else if FFx.Focused then Result := FFx
+  else if (FFx.Focused or (ActiveControl = FFx)) then Result := FFx
   else Result := nil;
 end;
 
@@ -1647,6 +1818,11 @@ begin
     cmSave: SaveDoc(False);
     cmSaveAs: SaveDoc(True);
     cmQuit: Close;
+    cmFind: OpenFind(False);
+    cmReplace: OpenFind(True);
+    cmFindNext, cmFindPrev:
+      if (FFindForm = nil) or (FFindForm.FindText = '') then OpenFind(False)
+      else GoFind(Cmd = cmFindPrev, FFindForm.Options, True);
     cmUndo: DoUndo(False);
     cmRedo: DoUndo(True);
     cmCut: CopySelection(True);
