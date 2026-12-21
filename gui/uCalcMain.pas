@@ -179,7 +179,7 @@ begin
   FMenu := TFlatMenuBar.Create(Self);
   FMenu.Parent := Self;
   FMenu.Align := alTop;
-  FMenu.Height := S_(34);
+  FMenu.Height := S_(28);
   FMenu.OnCommand := @MenuCommand;
   BuildBars;
   FStatus := TFlatStatus.Create(Self);
@@ -246,7 +246,7 @@ function TMainForm.AddButton(host: TWinControl; const Cap, Tip: string; Cmd: TCm
 begin
   Result := TFlatTool.Create(Self);
   Result.Parent := host;
-  Result.SetBounds(x, S_(5), w, S_(32));
+  Result.SetBounds(x, S_(3), w, S_(26));
   Result.Text := Cap;
   Result.Hint := Tip;
   Result.ShowHint := True;
@@ -263,7 +263,7 @@ begin
   FBar := TPanel.Create(Self);
   FBar.Parent := Self;
   FBar.Align := alTop;
-  FBar.Height := S_(42);
+  FBar.Height := S_(32);
   FBar.BevelOuter := bvNone;
   FBar.Color := Theme.Panel;
   FBtnB := AddButton(FBar, 'B', 'Bold (Ctrl+B)', cmBold, S_(8), S_(32), [fsBold]);
@@ -277,16 +277,16 @@ begin
   AddButton(FBar, '', 'Centre', cmAlignCenter, S_(248), S_(32)).Glyph := tgCenter;
   AddButton(FBar, '', 'Align right', cmAlignRight, S_(284), S_(32)).Glyph := tgRight;
   AddButton(FBar, 'Wrap', 'Wrap text', cmWrap, S_(320), S_(50));
-  AddButton(FBar, 'Box', 'Border round the cells', cmBorderBox, S_(380), S_(44));
-  AddButton(FBar, 'No', 'No border', cmBorderNone, S_(428), S_(36));
-  AddButton(FBar, '%', 'Percent', cmFmtPercent, S_(476), S_(32));
-  AddButton(FBar, '0.00', 'Number with two decimals', cmFmtNumber, S_(512), S_(50));
-  AddButton(FBar, '1,0', 'Thousands separator', cmFmtThousands, S_(566), S_(40));
-  AddButton(FBar, 'Gen', 'General number format', cmFmtGeneral, S_(610), S_(44));
+  AddButton(FBar, 'Border', 'Border round the cells', cmBorderBox, S_(380), S_(60));
+  AddButton(FBar, 'No Border', 'Remove the borders of the selected cells', cmBorderNone, S_(444), S_(84));
+  AddButton(FBar, '%', 'Percent', cmFmtPercent, S_(532), S_(32));
+  AddButton(FBar, '0.00', 'Number with two decimals', cmFmtNumber, S_(568), S_(50));
+  AddButton(FBar, '1,0', 'Thousands separator', cmFmtThousands, S_(622), S_(40));
+  AddButton(FBar, 'Gen', 'General number format', cmFmtGeneral, S_(666), S_(44));
   FCtx := TPanel.Create(Self);
   FCtx.Parent := Self;
   FCtx.Align := alTop;
-  FCtx.Height := S_(42);
+  FCtx.Height := S_(32);
   FCtx.BevelOuter := bvNone;
   FCtx.Color := Theme.Bg;
   FCtx.Top := FMenu.Height;
@@ -294,28 +294,28 @@ begin
   FFormulaBar := TPanel.Create(Self);
   FFormulaBar.Parent := Self;
   FFormulaBar.Align := alTop;
-  FFormulaBar.Height := S_(34);
+  FFormulaBar.Height := S_(30);
   FFormulaBar.BevelOuter := bvNone;
   FFormulaBar.Color := Theme.Bg;
   FFormulaBar.Top := FMenu.Height + FCtx.Height + FBar.Height;
   FName := TEdit.Create(Self);
   FName.Parent := FFormulaBar;
-  FName.SetBounds(S_(8), S_(4), S_(90), S_(26));
+  FName.SetBounds(S_(8), S_(3), S_(90), S_(24));
   FName.Font.Name := Theme.SansName;
-  FName.Font.Height := -S_(14);
+  FName.Font.Height := -S_(12);
   FName.OnKeyDown := @NameKeyDown;
   lbl := TLabel.Create(Self);
   lbl.Parent := FFormulaBar;
-  lbl.SetBounds(S_(108), S_(7), S_(20), S_(20));
+  lbl.SetBounds(S_(108), S_(6), S_(20), S_(20));
   lbl.Caption := 'fx';
   lbl.Font.Name := Theme.SansName;
   lbl.Font.Color := Theme.Muted;
   FFx := TEdit.Create(Self);
   FFx.Parent := FFormulaBar;
   FFx.Anchors := [akLeft, akTop, akRight];
-  FFx.SetBounds(S_(132), S_(4), Width - S_(132) - S_(12), S_(26));
+  FFx.SetBounds(S_(132), S_(3), Width - S_(132) - S_(12), S_(24));
   FFx.Font.Name := Theme.SansName;
-  FFx.Font.Height := -S_(14);
+  FFx.Font.Height := -S_(13);
   FFx.OnKeyDown := @FxKeyDown;
   FFx.OnEnter := @FxEnterExit;
   FFx.OnExit := @FxEnterExit;
@@ -540,7 +540,7 @@ begin
   lbl.Font.Color := Theme.Muted;
   lbl.Font.Height := -S_(13);
   lbl.Caption := UpperCase(GroupNames[g]);
-  lbl.SetBounds(x, S_(13), S_(90), S_(18));
+  lbl.SetBounds(x, S_(8), S_(90), S_(18));
   Inc(x, S_(96));
   if g = 6 then
   begin
