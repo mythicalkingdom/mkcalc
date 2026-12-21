@@ -9,7 +9,7 @@ uses
   uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg;
 
 type
-  TCmd = (cmNone, cmNew, cmOpen, cmPrint, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
+  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmOpen, cmPrint, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
           cmUndo, cmRedo, cmNames, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
@@ -92,6 +92,7 @@ type
     procedure DoFilter(cmd: TCmd);
     procedure DoNames;
     procedure DoPrint;
+    procedure DoOpenWindow;
     function PrintRange(selection: Boolean): TRect;
     function PrintCount(const Ps: TSheetPageSetup; Selection: Boolean): Integer;
     procedure RecentMenu;
@@ -144,6 +145,7 @@ type
     procedure InsertDelete(Cmd: TCmd);
     function ParseAddress(const s: string; out r, c: Integer): Boolean;
   public
+    procedure StartWindow(const fn: string);
     function PrintToPdf(const fn: string; const Ps: TSheetPageSetup; Selection: Boolean): Integer;
     procedure RecentAdd(const fn: string);
     procedure RecentOpen(i: Integer);
@@ -174,7 +176,7 @@ type
 
 implementation
 
-uses StrUtils, uFill, uLimits, uFormula, uStyles, uEditOps, uCsv, uOds, uXlsx, uNumFmt;
+uses Process, StrUtils, uFill, uLimits, uFormula, uStyles, uEditOps, uCsv, uOds, uXlsx, uNumFmt;
 
 function CellAddress(r, c: Integer): string; forward;
 
@@ -374,7 +376,9 @@ procedure TMainForm.BuildMenus;
 begin
   FMenu.AddMenu('File', 'F');
   Item('New', cmNew, VK_N, [ssCtrl]);
+  Item('New Window', cmNewWindow, VK_N, [ssCtrl, ssShift]);
   Item('Open...', cmOpen, VK_O, [ssCtrl]);
+  Item('Open in New Window...', cmOpenWindow, VK_O, [ssCtrl, ssShift]);
   Item('Save', cmSave, VK_S, [ssCtrl]);
   Item('Save As...', cmSaveAs, VK_S, [ssCtrl, ssShift]);
   FMenu.AddSep;
@@ -2150,6 +2154,40 @@ begin
   Result := ExportSheetPdf(Model, PrintRange(Selection), Ps, ChangeFileExt(ExtractFileName(FFile), ''), fn);
 end;
 
+{ another workbook: another window, a program of its own (the formulas of one workbook know only their own sheet names) }
+procedure TMainForm.StartWindow(const fn: string);
+var
+  p: TProcess;
+begin
+  p := TProcess.Create(nil);
+  try
+    p.Executable := ParamStr(0);
+    if fn <> '' then p.Parameters.Add(fn);
+    p.Options := [poNoConsole];
+    try
+      p.Execute;
+    except
+      on E: Exception do MessageDlg('New Window', E.Message, mtError, [mbOK], 0);
+    end;
+  finally
+    p.Free;
+  end;
+end;
+
+procedure TMainForm.DoOpenWindow;
+var
+  d: TOpenDialog;
+begin
+  d := TOpenDialog.Create(Self);
+  try
+    d.Filter := 'Spreadsheets (*.ods;*.xlsx;*.csv;*.tsv;*.txt)|*.ods;*.xlsx;*.csv;*.tsv;*.txt|All files|*';
+    d.InitialDir := GetSetting('dir', GetUserDir);
+    if d.Execute then StartWindow(d.FileName);
+  finally
+    d.Free;
+  end;
+end;
+
 procedure TMainForm.DoPrint;
 var
   act: TPrintAction;
@@ -2540,6 +2578,8 @@ begin
   case Cmd of
     cmNew: if Confirm then NewDocument;
     cmOpen: DoOpen;
+    cmNewWindow: StartWindow('');
+    cmOpenWindow: DoOpenWindow;
     cmPrint: DoPrint;
     cmRecent1..cmRecent8: RecentOpen(Ord(Cmd) - Ord(cmRecent1));
     cmSave: SaveDoc(False);
