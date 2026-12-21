@@ -90,6 +90,40 @@ begin
   MainForm.Run(cmDeleteRow);
   Check(Shown(2, 0) = '42.00', 'deleting it puts things back');
 
+  { undo and redo }
+  Put(5, 5, '99');
+  Put(5, 5, '100');
+  MainForm.Run(cmUndo);
+  Check(Shown(5, 5) = '99', 'undo of a typed value: ' + Shown(5, 5));
+  MainForm.Run(cmRedo);
+  Check(Shown(5, 5) = '100', 'redo');
+  MainForm.Run(cmUndo);
+  MainForm.Run(cmUndo);
+  Check(Shown(5, 5) = '', 'undo twice: the cell is empty again');
+  g.SelectCell(0, 0); g.SelectCell(2, 0, True);
+  MainForm.Run(cmCopy);
+  g.SelectCell(0, 6);
+  MainForm.Run(cmPaste);
+  Check(Shown(2, 6) = '42.00', 'pasted');
+  MainForm.Run(cmUndo);
+  Check(Shown(2, 6) = '', 'undo of a paste');
+  g.SelectCell(1, 0);
+  MainForm.Run(cmInsertRow);
+  Check(Shown(3, 0) = '42.00', 'row inserted');
+  MainForm.Run(cmUndo);
+  Check((Shown(2, 0) = '42.00') and (MainForm.Workbook[0].Find(3, 1).Raw = '=A1*A2'), 'undo of an insert: ' + Shown(2, 0));
+  g.SelectCell(0, 0);
+  MainForm.Run(cmBold);
+  MainForm.Run(cmUndo);
+  Check(MainForm.Workbook[0].Layout.StyleOf(1, 1).Bold, 'undo of a second bold toggle leaves the first');
+  g.SelectCell(0, 0); g.SelectCell(2, 0, True);
+  MainForm.Run(cmCut);
+  g.SelectCell(0, 8);
+  MainForm.Run(cmPaste);
+  Check((Shown(2, 0) = '') and (Shown(2, 8) = '42.00'), 'cut and paste moves');
+  MainForm.Run(cmUndo);
+  Check((Shown(2, 0) = '42.00') and (Shown(2, 8) = ''), 'and undoes');
+
   { clear }
   g.SelectCell(0, 1);
   g.PressKey(VK_DELETE);

@@ -13,9 +13,11 @@ type
     FSheet: TSheet;
     FCalc: TCalc;
     FOnEdited: TNotifyEvent;
+    FOnBefore: TNotifyEvent;
   public
     constructor Create(ASheet: TSheet; ACalc: TCalc);
     property Sheet: TSheet read FSheet;
+    property OnBeforeEdit: TNotifyEvent read FOnBefore write FOnBefore;     { before the user's text is put into a cell: the program remembers the cell for undo }
     property OnEdited: TNotifyEvent read FOnEdited write FOnEdited;     { the user typed a value into a cell }
     function RowCount: Integer; override;
     function ColCount: Integer; override;
@@ -203,6 +205,7 @@ var
   raw, fmt: string;
   st: TCellStyle;
 begin
+  if Assigned(FOnBefore) then FOnBefore(Self);
   raw := EntryToRaw(text, True, True, fmt);
   FSheet.Put(r + 1, c + 1, raw);
   if fmt <> '' then

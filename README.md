@@ -27,5 +27,5 @@ reopening as ODS, XLSX and CSV, the tool strip) and can save a picture of it.
 
 ## Not there yet
 
-Undo, charts, printing, conditional formats, data connections, names of ranges in the UI, find and replace, sorting and
+Charts, printing, conditional formats, data connections, names of ranges in the UI, find and replace, sorting and
 filtering, the helper interface in the window. See docs/PLAN.md.

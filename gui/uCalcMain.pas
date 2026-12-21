@@ -6,11 +6,11 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uSheetModel;
+  uTheme, uFlat, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uSheetModel;
 
 type
   TCmd = (cmNone, cmNew, cmOpen, cmSave, cmSaveAs, cmQuit,
-          cmCut, cmCopy, cmPaste, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmCut, cmCopy, cmPaste, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -31,6 +31,8 @@ type
     FPalette: TFlatPalette;
     FPaletteFor: TCmd;
     FFuncs: TStringList;
+    FUndo: TUndoStack;
+    FEditR, FEditC: Integer;
     FBook: TWorkbook;
     FCalc: TCalc;
     FModels: TList;
@@ -56,6 +58,11 @@ type
     procedure ApplyBorders(box: Boolean);
     procedure ToggleWrap;
     procedure UpdateMode;
+    procedure Remember(const what: string; r1, c1, r2, c2: Integer);
+    procedure RememberSel(const what: string);
+    procedure RememberAll(const what: string);
+    procedure BeforeCellEdit(Sender: TObject);
+    procedure DoUndo(redo: Boolean);
     procedure ButtonClick(Sender: TObject);
     procedure FormKey(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure MenuCommand(Cmd: Integer);
@@ -103,7 +110,7 @@ type
 
 implementation
 
-uses uLimits, uFormula, uStyles, uEditOps, uCsv, uOds, uXlsx, uNumFmt;
+uses StrUtils, uLimits, uFormula, uStyles, uEditOps, uCsv, uOds, uXlsx, uNumFmt;
 
 const
   AppName_ = 'mkcalc';
@@ -170,6 +177,7 @@ begin
   for i := 0 to FModels.Count - 1 do TObject(FModels[i]).Free;
   FModels.Free;
   FFuncs.Free;
+  FUndo.Free;
   FCalc.Free;
   FBook.Free;
   inherited Destroy;
@@ -272,6 +280,9 @@ begin
   FMenu.AddSep;
   Item('Quit', cmQuit, VK_Q, [ssCtrl]);
   FMenu.AddMenu('Edit', 'E');
+  Item('Undo', cmUndo, VK_Z, [ssCtrl]);
+  Item('Redo', cmRedo, VK_Y, [ssCtrl]);
+  FMenu.AddSep;
   Item('Cut', cmCut, VK_X, [ssCtrl]);
   Item('Copy', cmCopy, VK_C, [ssCtrl]);
   Item('Paste', cmPaste, VK_V, [ssCtrl]);
@@ -382,6 +393,8 @@ begin
       end;
     1:
       begin
+        Add(Ctx('Undo', 'Undo (Ctrl+Z)', cmUndo, 58));
+        Add(Ctx('Redo', 'Redo (Ctrl+Y)', cmRedo, 58));
         Add(Ctx('Cut', 'Cut (Ctrl+X)', cmCut, 52));
         Add(Ctx('Copy', 'Copy (Ctrl+C)', cmCopy, 60));
         Add(Ctx('Paste', 'Paste (Ctrl+V)', cmPaste, 62));
@@ -532,6 +545,7 @@ var
 begin
   sel := FGrid.Selection;
   if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then Exit;
+  RememberSel('Colour');
   for r := sel.Top to sel.Bottom do
     for c := sel.Left to sel.Right do
     begin
@@ -554,6 +568,7 @@ var
 begin
   sel := FGrid.Selection;
   if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then Exit;
+  RememberSel('Borders');
   for r := sel.Top to sel.Bottom do
     for c := sel.Left to sel.Right do
     begin
@@ -582,6 +597,7 @@ var
 begin
   sel := FGrid.Selection;
   if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then Exit;
+  RememberSel('Wrap');
   want := not ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1).Wrap;
   for r := sel.Top to sel.Bottom do
     for c := sel.Left to sel.Right do
@@ -635,6 +651,7 @@ begin
     FBook[i].Layout.DefaultColWidth := 56;
     m := TSheetModel.Create(FBook[i], FCalc);
     m.OnEdited := @SheetEdited;
+    m.OnBeforeEdit := @BeforeCellEdit;
     FModels.Add(m);
     FTabs.Add(FBook.Names[i], False);
   end;
@@ -654,6 +671,8 @@ begin
   FBook := book;
   FCalc := TCalc.CreateBook(FBook);
   FCalc.Recalc;
+  FUndo.Free;
+  FUndo := TUndoStack.Create(FBook);
   FFile := fileName;
   FModified := False;
   FillSheets;
@@ -874,6 +893,7 @@ begin
   c := FGrid.Col + 1;
   h := FClipRange.R2 - FClipRange.R1 + 1;
   w := FClipRange.C2 - FClipRange.C1 + 1;
+  if FClipCut then RememberAll('Paste') else Remember('Paste', r - 1, c - 1, r - 2 + h, c - 2 + w);
   SetLength(st, h * w);
   for i := 0 to h - 1 do
     for j := 0 to w - 1 do st[i * w + j] := FClipSheet.Layout.StyleIndex(FClipRange.R1 + i, FClipRange.C1 + j);
@@ -903,7 +923,7 @@ procedure TMainForm.PasteClipboard;
 var
   txt: string;
   opt: TCsvOptions;
-  n: Integer;
+  n, nr, nc, i, j, k, p: Integer;
 begin
   if not Clipboard.HasFormat(CF_Text) then Exit;
   txt := Clipboard.AsText;
@@ -917,6 +937,22 @@ begin
   opt := DefaultCsvOptions;
   opt.Delimiter := #9;
   opt.Formulas := True;
+  nr := 1;
+  nc := 1;
+  for i := 1 to Length(txt) do
+    if txt[i] = #10 then Inc(nr);
+  p := 1;
+  while p <= Length(txt) do
+  begin
+    j := PosEx(#10, txt, p);
+    if j = 0 then j := Length(txt) + 1;
+    k := 1;
+    for i := p to j - 1 do
+      if txt[i] = #9 then Inc(k);
+    nc := Max(nc, k);
+    p := j + 1;
+  end;
+  Remember('Paste', FGrid.Row, FGrid.Col, FGrid.Row + nr - 1, FGrid.Col + nc - 1);
   n := PasteText(ActiveSheet, FGrid.Row + 1, FGrid.Col + 1, txt, opt);
   FCalc.RecalcChanged;
   Model.Changed;
@@ -946,6 +982,7 @@ var
   r, c: array of Integer;
 begin
   sel := FGrid.Selection;
+  RememberSel('Clear');
   ctx.R1 := sel.Top + 1; ctx.C1 := sel.Left + 1; ctx.R2 := sel.Bottom + 1; ctx.C2 := sel.Right + 1;
   ctx.List := TList.Create;
   try
@@ -962,6 +999,47 @@ begin
     ctx.List.Free;
   end;
   FCalc.RecalcChanged;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+end;
+
+procedure TMainForm.Remember(const what: string; r1, c1, r2, c2: Integer);
+begin
+  if FUndo <> nil then FUndo.Remember(what, ActiveSheet, NormRange(r1 + 1, c1 + 1, r2 + 1, c2 + 1));
+end;
+
+procedure TMainForm.RememberSel(const what: string);
+var
+  sel: TRect;
+begin
+  sel := FGrid.Selection;
+  Remember(what, sel.Top, sel.Left, sel.Bottom, sel.Right);
+end;
+
+procedure TMainForm.RememberAll(const what: string);
+begin
+  if FUndo <> nil then FUndo.RememberAll(what, ActiveSheet);
+end;
+
+procedure TMainForm.BeforeCellEdit(Sender: TObject);
+begin
+  { the cell being edited: the cursor, or the cell of the formula bar }
+  Remember('Edit cell', FGrid.Row, FGrid.Col, FGrid.Row, FGrid.Col);
+end;
+
+procedure TMainForm.DoUndo(redo: Boolean);
+var
+  sh: TSheet;
+  ok: Boolean;
+begin
+  if FUndo = nil then Exit;
+  if FGrid.Editing then FGrid.CancelEdit;
+  if redo then ok := FUndo.Redo(sh) else ok := FUndo.Undo(sh);
+  if not ok then Exit;
+  FCalc.Recalc;
+  if FBook.IndexOf(sh) <> FCurrent then SelectSheet(FBook.IndexOf(sh));
   Model.Changed;
   Touch;
   UpdateBar;
@@ -987,6 +1065,7 @@ begin
     MessageDlg('Format', 'That is too many cells to format in one go.', mtInformation, [mbOK], 0);
     Exit;
   end;
+  RememberSel('Format');
   first := ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1);
   case Cmd of
     cmBold: want := not first.Bold;
@@ -1026,6 +1105,7 @@ begin
     MessageDlg('Format', 'That is too many cells to format in one go.', mtInformation, [mbOK], 0);
     Exit;
   end;
+  RememberSel('Number format');
   for r := sel.Top to sel.Bottom do
     for c := sel.Left to sel.Right do
     begin
@@ -1043,13 +1123,14 @@ var
   msg: string;
 begin
   sel := FGrid.Selection;
+  RememberAll('Insert or delete');
   case Cmd of
     cmInsertRow: msg := InsertRows(ActiveSheet, sel.Top + 1, sel.Bottom - sel.Top + 1);
     cmInsertCol: msg := InsertCols(ActiveSheet, sel.Left + 1, sel.Right - sel.Left + 1);
     cmDeleteRow: msg := DeleteRows(ActiveSheet, sel.Top + 1, sel.Bottom + 1);
     cmDeleteCol: msg := DeleteCols(ActiveSheet, sel.Left + 1, sel.Right + 1);
   end;
-  if msg <> '' then begin MessageDlg('mkcalc', msg, mtInformation, [mbOK], 0); Exit; end;
+  if msg <> '' then begin MessageDlg('mkcalc', msg, mtInformation, [mbOK], 0); DoUndo(False); Exit; end;
   FCalc.Recalc;
   Model.Changed;
   Touch;
@@ -1218,6 +1299,8 @@ begin
     cmSave: SaveDoc(False);
     cmSaveAs: SaveDoc(True);
     cmQuit: Close;
+    cmUndo: DoUndo(False);
+    cmRedo: DoUndo(True);
     cmCut: CopySelection(True);
     cmCopy: CopySelection(False);
     cmPaste: PasteClipboard;
@@ -1229,6 +1312,7 @@ begin
         sh := FBook.Add('');
         if sh <> nil then
         begin
+          FUndo.Clear;
           FCalc.Free;
           FCalc := TCalc.CreateBook(FBook);
           FillSheets;
@@ -1243,6 +1327,7 @@ begin
         begin
           i := FCurrent;
           FGrid.Model := nil;
+          FUndo.Clear;
           FBook.Delete(FBook[i]);
           FCalc.Free;
           FCalc := TCalc.CreateBook(FBook);
@@ -1259,6 +1344,7 @@ begin
         begin
           if FBook.Rename(FBook[FCurrent], s) then
           begin
+            FUndo.Clear;
             FTabs.SetTab(FCurrent, s, False);
             Touch;
             UpdateStatus;
@@ -1280,6 +1366,7 @@ begin
     cmFmtTime: ApplyNumberFormat('hh:mm:ss');
     cmFreeze:
       begin
+        RememberAll('Freeze');
         ActiveSheet.Layout.FreezeRows := FGrid.Row;
         ActiveSheet.Layout.FreezeCols := FGrid.Col;
         Model.Changed;
@@ -1287,6 +1374,7 @@ begin
       end;
     cmUnfreeze:
       begin
+        RememberAll('Unfreeze');
         ActiveSheet.Layout.FreezeRows := 0;
         ActiveSheet.Layout.FreezeCols := 0;
         Model.Changed;
