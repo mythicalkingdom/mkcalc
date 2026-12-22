@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, BGRABitmap, BGRABitmapTypes;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -191,6 +191,82 @@ begin
   Check(MainForm.Grid.ObjectRect(0).Right > 200, 'and shown');
   MainForm.WriteFile(Dir + 'keep.ods');
   DeleteFile(fn);
+end;
+
+{ every kind of chart: drawn, printed and saved }
+procedure ChartKinds;
+var
+  g: TFlatGrid;
+  sh: TSheet;
+  d: TChartDef;
+  k: TChartKind;
+  B, one: TBGRABitmap;
+  n: Integer;
+  fn: string;
+
+  procedure Line(r, c: Integer; const cells: array of string);
+  var
+    i: Integer;
+  begin
+    for i := 0 to High(cells) do Put(r, c + i, cells[i]);
+  end;
+
+begin
+  MainForm.WriteFile(Dir + 'keep.ods');
+  MainForm.Run(cmNew);
+  g := MainForm.Grid;
+  Line(0, 0, ['Month', 'North', 'South', 'Target']);
+  Line(1, 0, ['Jan', '120', '90', '130']);
+  Line(2, 0, ['Feb', '150', '95', '140']);
+  Line(3, 0, ['Mar', '170', '130', '150']);
+  Line(4, 0, ['Apr', '160', '155', '170']);
+  Line(5, 0, ['May', '210', '160', '180']);
+  Line(7, 0, ['x', 'Apples', 'size', 'Pears', 'size']);
+  Line(8, 0, ['1', '10', '3', '20', '5']);
+  Line(9, 0, ['2', '25', '9', '12', '2']);
+  Line(10, 0, ['4', '18', '6', '30', '8']);
+  Line(12, 0, ['Day', 'Open', 'High', 'Low', 'Close']);
+  Line(13, 0, ['Mon', '50', '58', '47', '55']);
+  Line(14, 0, ['Tue', '55', '57', '49', '51']);
+  Line(15, 0, ['Wed', '51', '63', '50', '62']);
+  Line(16, 0, ['Thu', '62', '66', '58', '59']);
+  sh := MainForm.Workbook[0];
+  B := TBGRABitmap.Create(1500, 960, BGRAWhite);
+  n := 0;
+  for k := Low(TChartKind) to High(TChartKind) do
+  begin
+    d := NewChart(k);
+    case k of
+      ckBubble: ChartFromBlock(sh, NormRange(8, 1, 11, 5), False, True, False, d);
+      ckStock: ChartFromBlock(sh, NormRange(13, 1, 17, 5), False, True, True, d);
+    else ChartFromBlock(sh, NormRange(1, 1, 6, 4), False, True, True, d);
+    end;
+    d.Name := 'K' + IntToStr(n);
+    d.Title := ChartKindNames[k];
+    d.Row := 20 + n * 16; d.Col := 1;
+    sh.Layout.AddChart(d);
+    one := TBGRABitmap.Create(480, 288, BGRAWhite);
+    PaintChart(one, Rect(0, 0, 480, 288), 1.0, MainForm.Workbook, sh, d);
+    B.PutImage((n mod 3) * 500 + 10, (n div 3) * 240 + 0, one.Resample(360, 216), dmSet);
+    one.Free;
+    Inc(n);
+  end;
+  g.Model.Changed;
+  Application.ProcessMessages;
+  if Shot2 <> '' then B.SaveToFile(Shot2 + '.kinds.png');
+  B.Free;
+  Check(MainForm.PrintToPdf(Dir + 'kinds.pdf', DefaultSheetPageSetup, False) >= 2, 'every kind printed');
+  fn := Dir + 'kinds.ods';
+  MainForm.WriteFile(fn);
+  MainForm.Run(cmNew);
+  MainForm.OpenUser(fn);
+  sh := MainForm.Workbook[0];
+  Check(sh.Layout.ChartCount = n, 'every kind saved and opened again: ' + IntToStr(sh.Layout.ChartCount));
+  for k := Low(TChartKind) to High(TChartKind) do
+    Check((Ord(k) < sh.Layout.ChartCount) and (sh.Layout.Chart(Ord(k)).Kind = k), 'still a ' + ChartKindNames[k]);
+  MainForm.WriteFile(Dir + 'keep.ods');
+  DeleteFile(fn);
+  DeleteFile(Dir + 'kinds.pdf');
 end;
 
 procedure SelfTest;
@@ -1103,6 +1179,7 @@ begin
     Application.ProcessMessages;
     SelfTest;
     ChartChecks;
+    ChartKinds;
     if Shot <> '' then Snap(Shot);
     WriteLn(Total - Fails, '/', Total, ' checks passed');
     MainForm.Free;

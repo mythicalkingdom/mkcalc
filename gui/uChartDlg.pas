@@ -134,12 +134,12 @@ end;
 
 procedure TChartForm.ShowOptions;
 var
-  pie: Boolean;
+  round_: Boolean;
 begin
-  pie := Def.Kind = ckPie;
-  Stacked.Enabled := Def.Kind in [ckColumn, ckBar, ckArea];
-  EX.Enabled := not pie;
-  EY.Enabled := not pie;
+  round_ := Def.Kind in [ckPie, ckDoughnut, ckRadar];       { no axes to put a title by }
+  Stacked.Enabled := Def.Kind in [ckColumn, ckBar, ckArea, ckColumnLine];
+  EX.Enabled := not round_;
+  EY.Enabled := not round_;
   if Def.Kind = ckBar then
   begin
     LX.Caption := 'Side axis title';
@@ -150,18 +150,36 @@ begin
     LX.Caption := 'Bottom axis title';
     LY.Caption := 'Side axis title';
   end;
-  if pie and (Length(Def.Series) > 1) then Msg.Caption := 'A pie shows the first series only';
+  { what the cells have to hold, for the kinds that are particular }
+  case Def.Kind of
+    ckPie: if Length(Def.Series) > 1 then Msg.Caption := 'A pie shows the first series only';
+    ckBubble: Msg.Caption := 'Cells: x, then y and size for each series';
+    ckStock: Msg.Caption := 'Cells: date, then high, low, close (or open, high, low, close)';
+    ckColumnLine: Msg.Caption := 'The last series is drawn as the line';
+    ckRadar: if (Length(Def.Series) > 0) and (Def.Series[0].Values.R2 - Def.Series[0].Values.R1 + Def.Series[0].Values.C2 -
+      Def.Series[0].Values.C1 < 2) then Msg.Caption := 'A radar chart needs three points or more';
+  end;
 end;
 
 { the kind, or how the cells are read }
 procedure TChartForm.DataChanged(Sender: TObject);
 var
   k: TChartKind;
+
+  { how a kind reads its cells: categories and series, x and y, or x, y and size }
+  function Reading(kind: TChartKind): Integer;
+  begin
+    case kind of
+      ckScatter: Result := 1;
+      ckBubble: Result := 2;
+    else Result := 0;
+    end;
+  end;
 begin
   if Filling then exit;
   k := TChartKind(Max(0, Kind.ItemIndex));
-  { a scatter reads its cells differently (x values, not categories) }
-  if (Sender = Kind) and ((k = ckScatter) = (Def.Kind = ckScatter)) then
+  { a scatter and a bubble chart read their cells differently (x values, not categories) }
+  if (Sender = Kind) and (Reading(k) = Reading(Def.Kind)) then
   begin
     Def.Kind := k;
     Msg.Caption := '';

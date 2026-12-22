@@ -36,7 +36,8 @@ Data > Database Query... fills cells from an SQL query on PostgreSQL, MariaDB/My
 
 ## Charts
 
-Insert > Chart... makes a column, bar, line, area, pie or scatter chart from a block of cells. It floats on the sheet, follows its
+Insert > Chart... makes a chart from a block of cells: column, bar, line, area, pie, scatter, column and line, doughnut,
+radar, bubble or stock. It floats on the sheet, follows its
 cells, prints, and is saved in ODS and XLSX. See docs/CHARTS.md.
 
 ## Not there yet
