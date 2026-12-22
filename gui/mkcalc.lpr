@@ -124,6 +124,7 @@ var
   conns: TDbConnArray;
   once: Boolean;
   dbOut: string;
+  pg: TStringArray;
 begin
   g := MainForm.Grid;
   Dir := GetTempDir + 'mkcalc-test' + IntToStr(GetProcessID) + PathDelim;
@@ -521,6 +522,51 @@ begin
       SnapForm(MainForm, Shot2 + '.result.png');
     end;
     MainForm.WriteFile(Dir + 'db3.ods');
+    MainForm.Run(cmNew);
+    MainForm.QueryNoAsk := False;
+  end;
+
+  { database queries on PostgreSQL: MKSHEET_PGTEST=host|database|user|password, with tools/sample-db.sql loaded }
+  if GetEnvironmentVariable('MKSHEET_PGTEST') <> '' then
+  begin
+    pg := GetEnvironmentVariable('MKSHEET_PGTEST').Split('|');
+    MainForm.Run(cmNew);
+    SetLength(conns, 1);
+    conns[0] := Default(TDbConn);
+    conns[0].Name := 'sample'; conns[0].Kind := 'postgresql'; conns[0].Host := pg[0]; conns[0].Database := pg[1]; conns[0].User := pg[2];
+    conns[0].AskPassword := True;            { never the keyring of whoever runs the test }
+    SaveConnections(SettingsDir, conns);
+    KeepForSession(AccountOf(conns[0]), pg[3]);
+    MainForm.QueryNoAsk := True;
+    Put(0, 1, 'north');
+    dq := Default(TQueryDef);
+    dq.Name := 'orders'; dq.Conn := 'sample'; dq.Kind := 'postgresql';
+    dq.Sql := 'select o.id, c.name as customer, o.ordered, sum(i.quantity * p.price) as total, o.paid' + #10 +
+      'from sample.orders o' + #10 + 'join sample.customers c on c.id = o.customer_id' + #10 +
+      'join sample.order_items i on i.order_id = o.id' + #10 + 'join sample.products p on p.id = i.product_id' + #10 +
+      'where c.region = :region' + #10 + 'group by o.id, c.name order by o.id';
+    dq.R := 3; dq.C := 1;
+    SetLength(dq.Params, 1);
+    dq.Params[0].Name := 'region'; dq.Params[0].Source := 'B1';
+    once := True;
+    Check(MainForm.ApplyQuery(0, -1, dq, 'Database Query', once), 'a PostgreSQL query with joins: ' + MainForm.LastQueryError);
+    Check((g.Model.CellText(2, 1) = 'customer') and (Length(g.Model.CellText(3, 2)) = 10) and (Pos('-', g.Model.CellText(3, 2)) = 5),
+      'a date shows as a date: ' + g.Model.CellText(3, 2));
+    MainForm.WriteFile(Dir + 'pg.ods');
+    MainForm.OpenUser(Dir + 'pg.ods');
+    once := True;
+    Check(MainForm.RefreshQuery(0, 0, once), 'refresh after reopening: ' + MainForm.LastQueryError);
+    Check(Length(g.Model.CellText(3, 2)) = 10, 'the date format is saved: ' + g.Model.CellText(3, 2));
+    if Shot2 <> '' then
+    begin
+      SnapForm(MainForm, Shot2 + '.pg.png');
+      AboutShot.FileName := Shot2 + '.pgconn.png';
+      Application.QueueAsyncCall(@AboutShot.Take, 0);
+      MainForm.Run(cmDbConnections);
+      MainForm.ActiveControl := g;
+      g.SetFocus;
+    end;
+    MainForm.WriteFile(Dir + 'pg2.ods');
     MainForm.Run(cmNew);
     MainForm.QueryNoAsk := False;
   end;

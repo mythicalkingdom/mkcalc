@@ -5,15 +5,29 @@ unit uQueryDlg;
 interface
 
 uses
-  Classes, SysUtils, Forms, Controls, StdCtrls, ExtCtrls, Grids, Dialogs, LCLType, uTheme, uFlat,
+  Classes, SysUtils, Math, Forms, Controls, StdCtrls, ExtCtrls, Grids, Dialogs, LCLType, uTheme, uFlat,
   uSheet, uWorkbook, uStyles, uCellHelper, uQuery, uDbConn;
 
 type
   { the program runs a query for the preview: '' and the result, or why not }
   TPreviewEvent = function(const q: TQueryDef; out res: TQueryResult): string of object;
 
-{ the user's connections; suggest is the name of one that a workbook asks for and does not exist yet }
-procedure ConnectionsDialog(Owner: TComponent; const dir: string; const suggest: string = '');
+type
+  { told before and after the database is at work, so that the program can hold its window still }
+  TBusyEvent = procedure(busy: Boolean) of object;
+
+{ runs the query with the password from this session or the keyring, asking for it when the server wants one.
+  A typed password that works is kept for the session, and in the keyring unless the connection says to ask. }
+function RunWithPassword(Owner: TComponent; const conn: TDbConn; const sql: string; const values: TQueryValues;
+  limit: Integer; cancel: TCancelCheck; busy: TBusyEvent): TQueryResult;
+
+{ a password for as long as the program runs, as if it had been typed and had worked }
+procedure KeepForSession(const account, password: string);
+
+{ the user's connections; suggest is the name of one that a workbook asks for and does not exist yet, kind
+  and database what it says about it }
+procedure ConnectionsDialog(Owner: TComponent; const dir: string; const suggest: string = '';
+  const kind: string = ''; const database: string = '');
 
 { q is the query to start with; True with q changed when OK was pressed }
 function QueryDialog(Owner: TComponent; const dir: string; var q: TQueryDef; preview: TPreviewEvent): Boolean;
@@ -23,17 +37,22 @@ var
 
 implementation
 
-uses uLimits;
+uses uLimits, uKeyring;
 
 type
   TConnForm = class(TForm)
   public
     Dir: string;
     List: TDbConnArray;
+    Forgotten: TStringList;      { accounts of removed connections: their passwords go when OK is pressed }
     Cur: Integer;
     LB: TListBox;
-    EName, EPath: TEdit;
+    EName, EPath, EHost, EPort, EDatabase, EUser: TEdit;
+    CKind, CSsl, CSave: TFlatCombo;
+    PFile, PServer: TPanel;
     Msg: TLabel;
+    procedure KindChanged(Sender: TObject);
+    procedure Test(Sender: TObject);
     procedure ShowList;
     function Store: Boolean;
     procedure Pick(Sender: TObject);
@@ -43,23 +62,139 @@ type
     procedure Done(Sender: TObject);
   end;
 
+const
+  SslModes: array[0..3] of string = ('', 'require', 'verify-full', 'disable');
+
+var
+  SessionPasswords: TStringList = nil;       { account=password, kept while the program runs }
+
+type
+  TPasswordForm = class(TForm)
+  end;
+
+function AskForPassword(Owner: TComponent; const conn: TDbConn; var password: string): Boolean;
+var
+  f: TForm;
+  e: TEdit;
+begin
+  f := TForm.CreateNew(Owner);
+  try
+    f.Scaled := False;
+    f.Caption := 'Database Password';
+    f.BorderStyle := bsDialog;
+    f.Position := poOwnerFormCenter;
+    f.ClientWidth := S_(440);
+    f.ClientHeight := S_(160);
+    ThemeDialog(f);
+    FlatLabel(f, 'Password of ' + conn.User + ' for "' + conn.Name + '"', S_(20), S_(18));
+    e := FlatField(f, S_(20), S_(50), S_(400));
+    e.PasswordChar := '*';
+    FlatButton(f, 'OK', S_(230), S_(110), S_(90), True, mrOk);
+    FlatButton(f, 'Cancel', S_(330), S_(110), S_(90), False, mrCancel);
+    f.ActiveControl := e;
+    Result := f.ShowModal = mrOk;
+    if Result then password := e.Text;
+  finally
+    f.Free;
+  end;
+end;
+
+function RunWithPassword(Owner: TComponent; const conn: TDbConn; const sql: string; const values: TQueryValues;
+  limit: Integer; cancel: TCancelCheck; busy: TBusyEvent): TQueryResult;
+var
+  account, password: string;
+  need, typed: Boolean;
+  tries: Integer;
+begin
+  account := AccountOf(conn);
+  password := '';
+  if account <> '' then
+  begin
+    password := SessionPasswords.Values[account];
+    if (password = '') and not conn.AskPassword then password := KeyringLookup(account);
+  end;
+  typed := False;
+  tries := 0;
+  repeat
+    if Assigned(busy) then busy(True);
+    try
+      Result := RunOnConnection(conn, sql, values, limit, cancel, password, need);
+    finally
+      if Assigned(busy) then busy(False);
+    end;
+    if not need or (account = '') then break;
+    Inc(tries);
+    if tries > 3 then break;
+    if not AskForPassword(Owner, conn, password) then
+    begin
+      Result.Error := '';
+      Result.Cancelled := True;
+      exit;
+    end;
+    typed := True;
+  until False;
+  if (account <> '') and Result.Ok and typed then
+  begin
+    SessionPasswords.Values[account] := password;
+    if not conn.AskPassword and not KeyringStore(account, 'mkcalc: ' + conn.Name, password) then
+      MessageDlg('Database Password', 'The password could not be put into the keyring. It is kept until mkcalc is closed.',
+        mtInformation, [mbOK], 0);
+  end;
+end;
+
+procedure KeepForSession(const account, password: string);
+begin
+  SessionPasswords.Values[account] := password;
+end;
+
+procedure TConnForm.KindChanged(Sender: TObject);
+begin
+  PFile.Visible := CKind.ItemIndex = 0;
+  PServer.Visible := CKind.ItemIndex = 1;
+end;
+
 procedure TConnForm.ShowList;
 var
   i: Integer;
+  d: TDbConn;
 begin
   LB.Items.Clear;
   for i := 0 to High(List) do LB.Items.Add(List[i].Name);
   if Cur > High(List) then Cur := High(List);
   LB.ItemIndex := Cur;
-  if Cur >= 0 then
-  begin
-    EName.Text := List[Cur].Name;
-    EPath.Text := List[Cur].Path;
-  end
+  d := Default(TDbConn);
+  d.Kind := 'sqlite';
+  if Cur >= 0 then d := List[Cur];
+  EName.Text := d.Name;
+  EPath.Text := d.Path;
+  EHost.Text := d.Host;
+  if d.Port > 0 then EPort.Text := IntToStr(d.Port) else EPort.Text := '';
+  EDatabase.Text := d.Database;
+  EUser.Text := d.User;
+  CKind.ItemIndex := Ord(d.Kind = 'postgresql');
+  CSsl.ItemIndex := 0;
+  for i := 0 to High(SslModes) do
+    if SslModes[i] = d.SslMode then CSsl.ItemIndex := i;
+  CSave.ItemIndex := Ord(d.AskPassword or not KeyringAvailable);
+  KindChanged(nil);
+end;
+
+procedure TConnForm.Test(Sender: TObject);
+var
+  res: TQueryResult;
+  none: TQueryValues;
+begin
+  if (Cur < 0) or not Store then exit;
+  Msg.Caption := 'Trying...';
+  Application.ProcessMessages;
+  none := nil;
+  res := RunWithPassword(Self, List[Cur], 'select 1', none, 1, nil, nil);
+  if res.Ok then Msg.Caption := 'It works.'
+  else if res.Cancelled then Msg.Caption := ''
   else
   begin
-    EName.Text := '';
-    EPath.Text := '';
+    Msg.Caption := '';
+    MessageDlg('Database Connections', res.Error, mtError, [mbOK], 0);
   end;
 end;
 
@@ -77,8 +212,20 @@ begin
   if (nm = '') or (Pos(']', nm) > 0) or (Pos('[', nm) > 0) then Msg.Caption := 'The connection needs a name without [ or ]'
   else if (k >= 0) and (k <> Cur) then Msg.Caption := 'There is already a connection of that name';
   if Msg.Caption <> '' then exit(False);
+  if (Trim(EPort.Text) <> '') and ((StrToIntDef(Trim(EPort.Text), 0) < 1) or (StrToIntDef(Trim(EPort.Text), 0) > 65535)) then
+  begin
+    Msg.Caption := 'The port is a number, or empty';
+    exit(False);
+  end;
   List[Cur].Name := nm;
+  if CKind.ItemIndex = 1 then List[Cur].Kind := 'postgresql' else List[Cur].Kind := 'sqlite';
   List[Cur].Path := Trim(EPath.Text);
+  List[Cur].Host := Trim(EHost.Text);
+  List[Cur].Port := StrToIntDef(Trim(EPort.Text), 0);
+  List[Cur].Database := Trim(EDatabase.Text);
+  List[Cur].User := Trim(EUser.Text);
+  List[Cur].SslMode := SslModes[Max(0, CSsl.ItemIndex)];
+  List[Cur].AskPassword := CSave.ItemIndex = 1;
 end;
 
 procedure TConnForm.Pick(Sender: TObject);
@@ -104,9 +251,9 @@ begin
     Inc(i);
   until FindConnection(List, nm) < 0;
   SetLength(List, Length(List) + 1);
+  List[High(List)] := Default(TDbConn);
   List[High(List)].Name := nm;
-  List[High(List)].Kind := 'sqlite';
-  List[High(List)].Path := '';
+  List[High(List)].Kind := 'postgresql';
   Cur := High(List);
   ShowList;
 end;
@@ -116,6 +263,7 @@ var
   k: Integer;
 begin
   if Cur < 0 then exit;
+  if AccountOf(List[Cur]) <> '' then Forgotten.Add(AccountOf(List[Cur]));
   for k := Cur to High(List) - 1 do List[k] := List[k + 1];
   SetLength(List, Length(List) - 1);
   ShowList;
@@ -136,50 +284,102 @@ begin
 end;
 
 procedure TConnForm.Done(Sender: TObject);
+var
+  i, k: Integer;
+  used: Boolean;
 begin
   if not Store then exit;
   SaveConnections(Dir, List);
+  for k := 0 to Forgotten.Count - 1 do
+  begin
+    used := False;
+    for i := 0 to High(List) do
+      if AccountOf(List[i]) = Forgotten[k] then used := True;
+    if not used then KeyringForget(Forgotten[k]);
+  end;
   ModalResult := mrOk;
 end;
 
-procedure ConnectionsDialog(Owner: TComponent; const dir: string; const suggest: string);
+procedure ConnectionsDialog(Owner: TComponent; const dir: string; const suggest: string;
+  const kind: string; const database: string);
 var
   f: TConnForm;
+
+  function Field(parent: TWinControl; const cap: string; y, w: Integer): TEdit;
+  begin
+    FlatLabel(parent, cap, 0, S_(y + 6));
+    Result := FlatField(parent, S_(110), S_(y), S_(w));
+  end;
+
+  function Combo(parent: TWinControl; x, y, w: Integer; const items: array of string): TFlatCombo;
+  var
+    i: Integer;
+  begin
+    Result := TFlatCombo.Create(f);
+    Result.Parent := parent;
+    Result.SetBounds(S_(x), S_(y), S_(w), S_(32));
+    for i := 0 to High(items) do Result.Items.Add(items[i]);
+  end;
+
+  function Part: TPanel;
+  begin
+    Result := TPanel.Create(f);
+    Result.Parent := f;
+    Result.BevelOuter := bvNone;
+    Result.Color := f.Color;
+    Result.SetBounds(S_(220), S_(108), S_(420), S_(276));
+  end;
+
 begin
   f := TConnForm.CreateNew(Owner);
   try
     f.Dir := dir;
     f.List := LoadConnections(dir);
+    f.Forgotten := TStringList.Create;
     f.Scaled := False;
     f.Caption := 'Database Connections';
     f.BorderStyle := bsDialog;
     f.Position := poOwnerFormCenter;
     f.ClientWidth := S_(660);
-    f.ClientHeight := S_(330);
+    f.ClientHeight := S_(470);
     ThemeDialog(f);
     f.LB := TListBox.Create(f);
     f.LB.Parent := f;
-    f.LB.SetBounds(S_(20), S_(20), S_(180), S_(230));
+    f.LB.SetBounds(S_(20), S_(20), S_(180), S_(360));
     f.LB.Font.Height := -S_(15);
     f.LB.OnClick := @f.Pick;
-    FlatButton(f, 'Add', S_(20), S_(260), S_(85), False).OnClick := @f.AddNew;
-    FlatButton(f, 'Remove', S_(115), S_(260), S_(85), False).OnClick := @f.RemoveIt;
+    FlatButton(f, 'Add', S_(20), S_(390), S_(85), False).OnClick := @f.AddNew;
+    FlatButton(f, 'Remove', S_(115), S_(390), S_(85), False).OnClick := @f.RemoveIt;
     FlatLabel(f, 'Name', S_(220), S_(26));
     f.EName := FlatField(f, S_(330), S_(20), S_(310));
-    FlatLabel(f, 'Type', S_(220), S_(72));
-    FlatLabel(f, 'SQLite (a file on this computer)', S_(340), S_(72));
-    FlatLabel(f, 'File', S_(220), S_(118));
-    f.EPath := FlatField(f, S_(330), S_(112), S_(230));
-    FlatButton(f, 'Browse', S_(570), S_(112), S_(70), False).OnClick := @f.Browse;
-    f.Msg := FlatLabel(f, '', S_(220), S_(170));
-    FlatButton(f, 'OK', S_(450), S_(284), S_(90), True).OnClick := @f.Done;
-    FlatButton(f, 'Cancel', S_(550), S_(284), S_(90), False, mrCancel);
+    FlatLabel(f, 'Type', S_(220), S_(70));
+    f.CKind := Combo(f, 330, 64, 200, ['SQLite (a file)', 'PostgreSQL']);
+    f.CKind.OnSelect := @f.KindChanged;
+    f.PFile := Part;
+    f.EPath := Field(f.PFile, 'File', 4, 230);
+    FlatButton(f.PFile, 'Browse', S_(350), S_(4), S_(70), False).OnClick := @f.Browse;
+    f.PServer := Part;
+    f.EHost := Field(f.PServer, 'Server', 4, 310);
+    f.EPort := Field(f.PServer, 'Port', 44, 90);
+    f.EDatabase := Field(f.PServer, 'Database', 84, 310);
+    f.EUser := Field(f.PServer, 'User', 124, 310);
+    FlatLabel(f.PServer, 'Password', 0, S_(170));
+    f.CSave := Combo(f.PServer, 110, 164, 310, ['Keep it in the keyring', 'Ask each time mkcalc starts']);
+    FlatLabel(f.PServer, 'Encryption', 0, S_(214));
+    f.CSsl := Combo(f.PServer, 110, 208, 310, ['When the server offers it', 'Required', 'Required and verified', 'Off']);
+    f.Msg := FlatLabel(f, '', S_(220), S_(398));
+    FlatButton(f, 'Test', S_(220), S_(424), S_(90), False).OnClick := @f.Test;
+    FlatButton(f, 'OK', S_(450), S_(424), S_(90), True).OnClick := @f.Done;
+    FlatButton(f, 'Cancel', S_(550), S_(424), S_(90), False, mrCancel);
     f.Cur := FindConnection(f.List, suggest);
     if (f.Cur < 0) and (suggest <> '') then
     begin
       SetLength(f.List, Length(f.List) + 1);
+      f.List[High(f.List)] := Default(TDbConn);
       f.List[High(f.List)].Name := suggest;
-      f.List[High(f.List)].Kind := 'sqlite';
+      f.List[High(f.List)].Kind := kind;
+      if kind = '' then f.List[High(f.List)].Kind := 'postgresql';
+      f.List[High(f.List)].Database := database;
       f.Cur := High(f.List);
     end;
     if (f.Cur < 0) and (Length(f.List) > 0) then f.Cur := 0;
@@ -187,6 +387,7 @@ begin
     f.ShowModal;
     CloseFlatPopups;
   finally
+    f.Forgotten.Free;
     f.Free;
   end;
 end;
@@ -357,6 +558,7 @@ begin
   if Q.Name = '' then begin Msg.Caption := 'Give the query a name'; exit; end;
   Q.Conn := Conns[CConn.ItemIndex].Name;
   Q.Kind := Conns[CConn.ItemIndex].Kind;
+  Q.Database := Conns[CConn.ItemIndex].Database;
   Q.Sql := TrimRight(StringReplace(MSql.Text, #13, '', [rfReplaceAll]));
   Q.R := g.R1;
   Q.C := g.C1;
@@ -497,5 +699,11 @@ begin
     f.Free;
   end;
 end;
+
+initialization
+  SessionPasswords := TStringList.Create;
+
+finalization
+  SessionPasswords.Free;
 
 end.

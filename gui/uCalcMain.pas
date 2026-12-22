@@ -172,6 +172,7 @@ type
     function ParseAddress(const s: string; out r, c: Integer): Boolean;
     function QueryCancelCheck: Boolean;
     procedure QueryCancelClick(Sender: TObject);
+    procedure QueryBusy(busy: Boolean);
     function FetchQuery(const q: TQueryDef; const conn: TDbConn; out res: TQueryResult; out used: string): string;
     function PreviewQuery(const q: TQueryDef; out res: TQueryResult): string;
     function QueryConnection(const q: TQueryDef; out conn: TDbConn): Boolean;
@@ -3211,6 +3212,25 @@ begin
   Result := FQueryCancel;
 end;
 
+{ the window takes no input while the database is at work }
+procedure TMainForm.QueryBusy(busy: Boolean);
+begin
+  if busy then
+  begin
+    FQueryStart := GetTickCount64;
+    FHelperBusy := True;
+    Enabled := False;
+    Screen.Cursor := crHourGlass;
+  end
+  else
+  begin
+    Screen.Cursor := crDefault;
+    FreeAndNil(FQueryWait);
+    Enabled := True;
+    FHelperBusy := False;
+  end;
+end;
+
 { '' and the rows, or why not.  used: the parameter values, to tell later whether they changed }
 function TMainForm.FetchQuery(const q: TQueryDef; const conn: TDbConn; out res: TQueryResult; out used: string): string;
 var
@@ -3231,18 +3251,7 @@ begin
   end;
   used := ValuesText(values);
   FQueryCancel := False;
-  FQueryStart := GetTickCount64;
-  FHelperBusy := True;
-  Enabled := False;
-  Screen.Cursor := crHourGlass;
-  try
-    res := RunOnConnection(conn, native, values, DefaultRowLimit, @QueryCancelCheck);
-  finally
-    Screen.Cursor := crDefault;
-    FreeAndNil(FQueryWait);
-    Enabled := True;
-    FHelperBusy := False;
-  end;
+  res := RunWithPassword(Self, conn, native, values, DefaultRowLimit, @QueryCancelCheck, @QueryBusy);
   if res.Cancelled then Result := 'The query was cancelled.' else Result := res.Error;
 end;
 
@@ -3271,7 +3280,7 @@ begin
     if MessageDlg('Database Query', 'The query "' + q.Name + '" needs a database connection called "' + q.Conn +
       '", which you have not set up. Set it up now?', mtConfirmation, [mbYes, mbNo], 0) = mrYes then
     begin
-      ConnectionsDialog(Self, QueryDir, q.Conn);
+      ConnectionsDialog(Self, QueryDir, q.Conn, q.Kind, q.Database);
       list := LoadConnections(QueryDir);
       i := FindConnection(list, q.Conn);
     end;

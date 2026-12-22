@@ -1,26 +1,40 @@
 # Database queries
 
-A query fills a block of cells from a database, with a header row. SQLite files work in this version.
+A query fills a block of cells from a database, with a header row. PostgreSQL servers and SQLite files work.
 
 ## Set up
 
-1. Data > Database Connections...: give the connection a name (for example `sales`) and choose the file.
+1. Data > Database Connections...: give the connection a name (for example `sales`) and its type. For PostgreSQL fill in the
+   server (empty for the local socket), port (empty for the usual one), database and user; for SQLite choose the file.
+   Test tries it.
 2. Put the cursor where the result is to start, Data > Database Query..., write the SQL, Preview, OK.
 
 Data > Refresh Query runs it again; Refresh All Queries runs every query of the workbook; Edit Query changes it; Remove
 Query forgets it and leaves the cells. A refresh is one Undo step.
 
+## Passwords
+
+A PostgreSQL password is asked for when the server wants one. It is kept in the desktop's keyring, or only until mkcalc
+is closed ("Ask each time"), and belongs to that user, server and database, so it is not offered to any other. It is
+never written to the workbook or to mkcalc's settings. A password in `~/.pgpass` is used too. Without a keyring (as on
+Windows for now) it is kept only until mkcalc is closed.
+
+Use a database user that can only read: that protects the data whatever a query says.
+
 ## Values from cells
 
 Write `:name` in the SQL and say which cell supplies it (`B1`, `Sheet2!B1`, a range name of one cell, or `NULL`). The value
 is sent apart from the SQL, never pasted into it. An empty cell stops the query unless "Empty cell means NULL" is ticked.
-`column = NULL` matches nothing in SQL; for an optional filter write `(:region IS NULL OR region = :region)`.
+`column = NULL` matches nothing in SQL; for an optional filter write `(:region IS NULL OR region = :region)` (but see PostgreSQL below).
 
 ## Limits and safety
 
-* Only one statement, and only reading. The file is opened read-only.
+* Only one statement, and only reading. An SQLite file is opened read-only; on PostgreSQL the statement runs in a
+  read-only transaction that is rolled back.
 * 5,000 rows. When there are more you are asked whether to fill the first 5,000.
 * What a database returns is never taken as a formula.
+* Dates and times arrive as spreadsheet dates. A number with more than 15 digits stays text so that no digit is lost.
+* In PostgreSQL a parameter tested for NULL may need its type said: `(:region::text IS NULL OR region = :region)`.
 * The workbook holds the SQL, the connection's name and the results, but no file location or password. Someone else who
   opens it sets up a connection of that name, and is shown the SQL and asked before it runs.
 * Results are saved in the file: whoever gets the workbook sees the rows.
@@ -28,3 +42,17 @@ is sent apart from the SQL, never pasted into it. An empty cell stops the query 
 
 A file saved again by LibreOffice keeps the SQL and the connection name but not the parameter cells: choose them again
 with Edit Query.
+
+## Trying it
+
+`tools/sample-db.sql` makes a schema `sample` of made-up data (customers, products, orders, their lines, and 6,000
+readings to see the row limit). With B1 holding `north`:
+
+    select o.id, c.name as customer, o.ordered, sum(i.quantity * p.price) as total, o.paid
+    from sample.orders o
+    join sample.customers c on c.id = o.customer_id
+    join sample.order_items i on i.order_id = o.id
+    join sample.products p on p.id = i.product_id
+    where c.region = :region
+    group by o.id, c.name
+    order by o.id

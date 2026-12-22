@@ -11,8 +11,13 @@ uses
 
 type
   TDbConn = record
-    Name, Kind: string;           { Kind: 'sqlite' }
+    Name, Kind: string;           { Kind: 'sqlite' or 'postgresql' }
     Path: string;                 { the database file of SQLite }
+    Host: string;                 { PostgreSQL; '' the local socket }
+    Port: Integer;                { 0 the usual one }
+    Database, User: string;
+    SslMode: string;              { '' prefer }
+    AskPassword: Boolean;         { do not keep it in the keyring }
   end;
   TDbConnArray = array of TDbConn;
 
@@ -25,12 +30,16 @@ function QueryTrusted(const dir: string; const q: TQueryDef; const conn: TDbConn
 procedure TrustQuery(const dir: string; const q: TQueryDef; const conn: TDbConn);
 
 function DialectOf(const kind: string): TSqlDialect;
+{ who the password belongs to; '' for a database that has none }
+function AccountOf(const conn: TDbConn): string;
+
+{ needPassword: the server asked for one that was not given, or refused the one given }
 function RunOnConnection(const conn: TDbConn; const sql: string; const values: TQueryValues; limit: Integer;
-  cancel: TCancelCheck): TQueryResult;
+  cancel: TCancelCheck; const password: string; out needPassword: Boolean): TQueryResult;
 
 implementation
 
-uses IniFiles, md5, uQuerySqlite;
+uses IniFiles, md5, uQuerySqlite, uQueryPg;
 
 function ConnFile(const dir: string): string;
 begin
@@ -61,6 +70,12 @@ begin
       Result[n].Name := names[i];
       Result[n].Kind := ini.ReadString(names[i], 'kind', 'sqlite');
       Result[n].Path := ini.ReadString(names[i], 'path', '');
+      Result[n].Host := ini.ReadString(names[i], 'host', '');
+      Result[n].Port := ini.ReadInteger(names[i], 'port', 0);
+      Result[n].Database := ini.ReadString(names[i], 'database', '');
+      Result[n].User := ini.ReadString(names[i], 'user', '');
+      Result[n].SslMode := ini.ReadString(names[i], 'sslmode', '');
+      Result[n].AskPassword := ini.ReadString(names[i], 'password', 'keyring') = 'ask';
       Inc(n);
     end;
   finally
@@ -81,7 +96,17 @@ begin
     for i := 0 to High(list) do
     begin
       ini.WriteString(list[i].Name, 'kind', list[i].Kind);
-      ini.WriteString(list[i].Name, 'path', list[i].Path);
+      if list[i].Kind = 'sqlite' then ini.WriteString(list[i].Name, 'path', list[i].Path)
+      else
+      begin
+        ini.WriteString(list[i].Name, 'host', list[i].Host);
+        ini.WriteInteger(list[i].Name, 'port', list[i].Port);
+        ini.WriteString(list[i].Name, 'database', list[i].Database);
+        ini.WriteString(list[i].Name, 'user', list[i].User);
+        ini.WriteString(list[i].Name, 'sslmode', list[i].SslMode);
+        if list[i].AskPassword then ini.WriteString(list[i].Name, 'password', 'ask')
+        else ini.WriteString(list[i].Name, 'password', 'keyring');
+      end;
     end;
     ini.UpdateFile;
   finally
@@ -100,7 +125,7 @@ end;
 
 function Print(const q: TQueryDef; const conn: TDbConn): string;
 begin
-  Result := MD5Print(MD5String(q.Sql + #0 + conn.Name + #0 + conn.Kind + #0 + conn.Path));
+  Result := MD5Print(MD5String(q.Sql + #0 + conn.Name + #0 + conn.Kind + #0 + conn.Path + #0 + AccountOf(conn)));
 end;
 
 function QueryTrusted(const dir: string; const q: TQueryDef; const conn: TDbConn): Boolean;
@@ -138,10 +163,32 @@ begin
   if kind = 'postgresql' then Result := sdPostgres else Result := sdSqlite;
 end;
 
-function RunOnConnection(const conn: TDbConn; const sql: string; const values: TQueryValues; limit: Integer;
-  cancel: TCancelCheck): TQueryResult;
+function AccountOf(const conn: TDbConn): string;
 begin
+  if conn.Kind <> 'postgresql' then exit('');
+  Result := conn.User + '@' + conn.Host + ':' + IntToStr(conn.Port) + '/' + conn.Database;
+end;
+
+function RunOnConnection(const conn: TDbConn; const sql: string; const values: TQueryValues; limit: Integer;
+  cancel: TCancelCheck; const password: string; out needPassword: Boolean): TQueryResult;
+var
+  server: TPgServer;
+begin
+  needPassword := False;
   if conn.Kind = 'sqlite' then exit(RunSqlite(conn.Path, sql, values, limit, cancel));
+  if conn.Kind = 'postgresql' then
+  begin
+    server := Default(TPgServer);
+    server.Host := conn.Host;
+    server.Port := conn.Port;
+    server.Database := conn.Database;
+    server.User := conn.User;
+    server.Password := password;
+    server.SslMode := conn.SslMode;
+    Result := RunPostgres(server, sql, values, limit, cancel, needPassword);
+    if not Result.Ok and (Pos('password authentication failed', Result.Error) > 0) then needPassword := True;
+    exit;
+  end;
   Result := Default(TQueryResult);
   Result.Error := 'This version cannot use ' + conn.Kind + ' databases.';
 end;
