@@ -44,13 +44,15 @@ pages as they will come out. View sets the zoom: fixed steps, Custom Zoom... (25
 
 Format > Conditional Formatting... changes how cells look: by what they hold (equals, greater, between, contains, empty...),
 by a formula written for the first cell of the range (=$B2>100), or, for numbers, as a colour scale, data bars or a set of
-three icons (arrows, traffic lights, marks, flags). Screen and print show them. Saved in ODS; XLSX does not carry them yet.
+three icons (arrows, traffic lights, marks, flags). Screen and print show them. Saved in ODS and XLSX. From an XLSX file, rules
+of other kinds (top or bottom values, above average, duplicates, sets of four or five icons) are left out.
 
 ## Validation
 
 Data > Validation... limits what a cell takes: a whole or decimal number, a date (written 2026-12-31), a list, or a text
 length. It can show a message beside the cell while it is selected, also without any limit (Any value), and has its own
-message for an entry that is refused. Saved in ODS; XLSX does not carry validation yet.
+message for an entry that is refused. Saved in ODS and XLSX. From an XLSX file, rules mkcalc does not have are left out: custom
+formulas, times, limits taken from cells, and lists on another sheet or in a named range.
 
 ## Charts
 
