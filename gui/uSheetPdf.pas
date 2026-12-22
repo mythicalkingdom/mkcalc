@@ -302,6 +302,7 @@ constructor TSheetPrinter.Create(AM: TGridModel; const ARng: TRect; const APs: T
 begin
   inherited Create;
   FM := AM;
+  FM.BeginPaint;
   FRng := ARng;
   FPs := APs;
   if FPs.Paper < 0 then FPs.Paper := 0;
@@ -459,6 +460,18 @@ begin
   FOut.Line(x1, y1, x2, y2, w, col and $FFFFFF);
 end;
 
+{ a colour part of the way to white, so that black text reads on it }
+function Paler(c: Integer): Integer;
+
+  function Part(shift: Integer): Integer;
+  begin
+    Result := 255 - ((255 - ((c shr shift) and 255)) * 47) div 100;
+  end;
+
+begin
+  Result := (Part(16) shl 16) or (Part(8) shl 8) or Part(0);
+end;
+
 procedure TSheetPrinter.DrawCell(const pg: TPageInfo; r, c: Integer; x, y: Double; pass: Integer);
 var
   st: TGridCellStyle;
@@ -471,6 +484,9 @@ var
   lines: TStringList;
   merged: Boolean;
   nc: Integer;
+  iconW: Double;
+  shapes: TGridIconShapes;
+  pts: array of TXY;
 begin
   w := ColPt(c);
   h := RowPt(r);
@@ -496,7 +512,26 @@ begin
     begin
       FOut.FillRect(x, y, w, h, st.BackColor and $FFFFFF);
     end;
+    if st.BarPart >= 0 then
+      FOut.FillRect(x + FScale, y + FScale, (w - 2 * FScale) * st.BarPart, h - 2 * FScale, Paler(st.BarColor));
     Exit;
+  end;
+  iconW := 0;
+  if st.Icon >= 0 then
+  begin
+    iconW := Min(9 * FScale, h - 3 * FScale);
+    shapes := GridIconShapes(st.IconSet, st.Icon);
+    for i := 0 to High(shapes) do
+    begin
+      SetLength(pts, Length(shapes[i].Pts));
+      for nc := 0 to High(pts) do
+      begin
+        pts[nc].X := x + 2 * FScale + shapes[i].Pts[nc].x * iconW;
+        pts[nc].Y := y + (h - iconW) / 2 + shapes[i].Pts[nc].y * iconW;
+      end;
+      FOut.Poly(pts, shapes[i].Color);
+    end;
+    iconW := iconW + 3 * FScale;
   end;
   txt := FM.CellText(r, c);
   if txt <> '' then
@@ -553,7 +588,7 @@ begin
           ghCenter: tx := x + (w - it.TextWidth(line, size) * 0.75) / 2;
           ghRight: tx := x + w - 2 * FScale - it.TextWidth(line, size) * 0.75;
         else
-          tx := x + 2 * FScale + st.Indent * 0.75 * FScale;
+          tx := x + 2 * FScale + st.Indent * 0.75 * FScale + iconW;
         end;
         baseline := topY + i * lineH + size;
         FOut.Text(tx, baseline, line, it, size, ink, st.Underline, st.Strike, False);

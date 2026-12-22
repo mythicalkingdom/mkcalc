@@ -5,7 +5,7 @@ unit uSheetModel;
 interface
 
 uses
-  Classes, SysUtils, Types, BGRABitmap, uGrid, uSheet, uWorkbook, uCalc, uStyles;
+  Classes, SysUtils, Types, BGRABitmap, uGrid, uSheet, uWorkbook, uCalc, uStyles, uCondFmt;
 
 type
   { an entry that breaks a validation rule: True lets it through (a warning the user goes on from) }
@@ -15,6 +15,7 @@ type
   private
     FSheet: TSheet;
     FCalc: TCalc;
+    FCondCache: TCondCache;
     FOnEdited: TNotifyEvent;
     FOnBefore: TNotifyEvent;
     FOnValidate: TValidateEvent;
@@ -24,6 +25,7 @@ type
     ActiveR, ActiveC: Integer;     { the cell with the cursor: a list rule shows its drop-down button there }
     property OnValidate: TValidateEvent read FOnValidate write FOnValidate;
     constructor Create(ASheet: TSheet; ACalc: TCalc);
+    destructor Destroy; override;
     property Sheet: TSheet read FSheet;
     property OnBeforeEdit: TNotifyEvent read FOnBefore write FOnBefore;     { before the user's text is put into a cell: the program remembers the cell for undo }
     property OnEdited: TNotifyEvent read FOnEdited write FOnEdited;     { the user typed a value into a cell }
@@ -38,6 +40,7 @@ type
     function ColCount: Integer; override;
     function CellText(r, c: Integer): string; override;
     procedure CellStyle(r, c: Integer; var st: TGridCellStyle); override;
+    procedure BeginPaint; override;
     function CellIsEmpty(r, c: Integer): Boolean; override;
     function CellButton(r, c: Integer): Integer; override;
     function CellNote(r, c: Integer): string; override;
@@ -60,7 +63,7 @@ function EditTextOf(sh: TSheet; r, c: Integer): string;
 
 implementation
 
-uses Math, uLimits, uFormula, uCsv, uCondFmt, uValidate, uTheme, uChartPaint;
+uses Math, uLimits, uFormula, uCsv, uValidate, uTheme, uChartPaint;
 
 function EditTextOf(sh: TSheet; r, c: Integer): string;
 var
@@ -76,6 +79,12 @@ begin
   Result := cell.Raw;
 end;
 
+destructor TSheetModel.Destroy;
+begin
+  FCondCache.Free;
+  inherited;
+end;
+
 constructor TSheetModel.Create(ASheet: TSheet; ACalc: TCalc);
 begin
   inherited Create;
@@ -83,6 +92,7 @@ begin
   ActiveC := -1;
   FSheet := ASheet;
   FCalc := ACalc;
+  FCondCache := TCondCache.Create;
 end;
 
 function TSheetModel.ChartExtent(out lastRow, lastCol: Integer): Boolean;
@@ -218,6 +228,11 @@ begin
   end;
 end;
 
+procedure TSheetModel.BeginPaint;
+begin
+  FCondCache.Clear;
+end;
+
 procedure TSheetModel.CellStyle(r, c: Integer; var st: TGridCellStyle);
 var
   s: TCellStyle;
@@ -225,6 +240,7 @@ var
   cell: TCell;
   d: Double;
   isNum: Boolean;
+  vis: TCondVisual;
 begin
   s := FSheet.Layout.StyleOf(r + 1, c + 1);
   if (FSheet.Layout.QueryCount > 0) and (s.BackColor < 0) then
@@ -235,8 +251,15 @@ begin
   end;
   if FSheet.Layout.CondCount > 0 then
   begin
-    i := CondRuleAt(FSheet, r + 1, c + 1);
+    i := CondRuleAt(FSheet, r + 1, c + 1, FCalc);
     if i >= 0 then ApplyCondLook(FSheet.Layout.Cond(i), s);
+    vis := CondVisualAt(FSheet, r + 1, c + 1, FCondCache);
+    { a colour scale gives way to a rule that fills the cell }
+    if (vis.ScaleColor >= 0) and ((i < 0) or (FSheet.Layout.Cond(i).BackColor < 0)) then s.BackColor := vis.ScaleColor;
+    st.BarPart := vis.Bar;
+    st.BarColor := vis.BarColor;
+    st.IconSet := vis.IconSet;
+    st.Icon := vis.Icon;
   end;
   st.FontName := s.FontName;
   st.FontSize := s.FontSize;

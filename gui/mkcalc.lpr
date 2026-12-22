@@ -41,6 +41,7 @@ var
   vm: TSheetModel;
   ph, pt: string;
   vr: TValRule;
+  ci: Integer;
   AboutShot: TAboutShot;
   ValStub: TValStub;
 
@@ -1125,6 +1126,35 @@ begin
   cs := DefaultGridStyle;
   MainForm.Grid.Model.CellStyle(1, 0, cs);
   Check(cs.BackColor = $FFC7CE, 'and after saving and opening again');
+  Put(2, 0, '12'); Put(3, 0, '50'); Put(4, 0, '21');
+  for ci := 0 to 4 do begin Put(ci, 1, IntToStr(10 * (ci + 1))); Put(ci, 2, IntToStr(10 * (ci + 1))); Put(ci, 3, IntToStr(10 * (ci + 1))); end;
+  with MainForm.Workbook[MainForm.CurrentSheet].Layout do
+  begin
+    cq := NewCondRule(NormRange(1, 2, 5, 2), coScale, '', ''); AddCond(cq);
+    cq := NewCondRule(NormRange(1, 3, 5, 3), coBar, '', ''); cq.Low := $638EC6; AddCond(cq);
+    cq := NewCondRule(NormRange(1, 4, 5, 4), coIcons, '', ''); cq.IconSet := 0; AddCond(cq);
+    cq := NewCondRule(NormRange(1, 5, 5, 5), coFormula, '=$B1>25', ''); cq.BackColor := $C6EFCE; AddCond(cq);
+  end;
+  for ci := 0 to 4 do Put(ci, 4, 'row ' + IntToStr(ci + 1));
+  MainForm.Grid.Model.Changed;
+  MainForm.Grid.Model.BeginPaint;
+  cs := DefaultGridStyle; MainForm.Grid.Model.CellStyle(0, 1, cs);
+  Check(cs.BackColor = $F8696B, 'colour scale: the lowest number');
+  cs := DefaultGridStyle; MainForm.Grid.Model.CellStyle(4, 2, cs);
+  Check(Abs(cs.BarPart - 1) < 0.001, 'data bar: the highest fills the cell');
+  cs := DefaultGridStyle; MainForm.Grid.Model.CellStyle(4, 3, cs);
+  Check(cs.Icon = 2, 'icons: the highest');
+  cs := DefaultGridStyle; MainForm.Grid.Model.CellStyle(2, 4, cs);
+  Check(cs.BackColor = $C6EFCE, 'formula rule in the grid');
+  cs := DefaultGridStyle; MainForm.Grid.Model.CellStyle(1, 4, cs);
+  Check(cs.BackColor = -1, 'and not where it is false');
+  if Shot2 <> '' then
+  begin
+    AboutShot.FileName := Shot2 + '.visual.png';
+    Application.QueueAsyncCall(@AboutShot.Take, 0);
+    Application.ProcessMessages;
+  end;
+  MainForm.WriteFile(Dir + 'cf.ods');
   if Shot2 <> '' then
   begin
     AboutShot.FileName := Shot2 + '.cond.png';

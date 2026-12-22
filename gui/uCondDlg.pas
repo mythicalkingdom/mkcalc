@@ -12,7 +12,7 @@ function CondListDialog(Owner: TComponent; sh: TSheet; const Sel: TRange): Boole
 
 implementation
 
-uses uCondFmt, uHelper, uLimits;
+uses uCondFmt, uHelper, uLimits, uFormula;
 
 type
   TLook = record
@@ -32,6 +32,26 @@ const
     (Name: 'Green text'; Font: $007A33; Back: -1; Bold: False),
     (Name: 'Bold text'; Font: -1; Back: -1; Bold: True));
 
+type
+  TChoice = record
+    Name: string;
+    Low, Mid, High: Integer;
+  end;
+
+const
+  Scales: array[0..4] of TChoice = (
+    (Name: 'Red (low) - yellow - green (high)'; Low: $F8696B; Mid: $FFEB84; High: $63BE7B),
+    (Name: 'Green (low) - yellow - red (high)'; Low: $63BE7B; Mid: $FFEB84; High: $F8696B),
+    (Name: 'White (low) - green (high)'; Low: $FFFFFF; Mid: -1; High: $63BE7B),
+    (Name: 'White (low) - red (high)'; Low: $FFFFFF; Mid: -1; High: $F8696B),
+    (Name: 'White (low) - blue (high)'; Low: $FFFFFF; Mid: -1; High: $5A8AC6));
+  Bars: array[0..3] of TChoice = (
+    (Name: 'Blue bar'; Low: $638EC6; Mid: -1; High: -1),
+    (Name: 'Green bar'; Low: $63BE7B; Mid: -1; High: -1),
+    (Name: 'Red bar'; Low: $F8696B; Mid: -1; High: -1),
+    (Name: 'Orange bar'; Low: $FFB628; Mid: -1; High: -1));
+  IconNames: array[0..3] of string = ('Three arrows', 'Three traffic lights', 'Cross, exclamation, tick', 'Three flags');
+
 function RangeText(const q: TCondRule): string;
 begin
   Result := ColName(q.C1) + IntToStr(q.R1);
@@ -40,6 +60,16 @@ end;
 
 function RuleText(const q: TCondRule): string;
 begin
+  if q.Op >= coScale then
+  begin
+    case q.Op of
+      coScale: Result := RangeText(q) + '   colour scale';
+      coBar: Result := RangeText(q) + '   data bars';
+    else
+      Result := RangeText(q) + '   icons: ' + LowerCase(IconNames[q.IconSet]);
+    end;
+    Exit;
+  end;
   Result := RangeText(q) + '   ' + CondOpNames[q.Op];
   case q.Op of
     8, 9: ;
@@ -62,7 +92,9 @@ type
   TRuleForm = class(TForm)
   public
     ERange, EV1, EV2: TEdit;
-    Op, Look: TFlatCombo;
+    Op, Look, Style: TFlatCombo;
+    LValue, LAnd, LLook: TLabel;
+    StyleKind: Integer;           { which list Style holds: the rule type }
     Bold, Italic: TCheckBox;
     Sh: TSheet;
     Msg: TLabel;
@@ -71,15 +103,55 @@ type
   end;
 
 procedure TRuleForm.OpChanged(Sender: TObject);
+var
+  visual: Boolean;
+  i: Integer;
 begin
-  EV1.Parent.Visible := not (Op.ItemIndex in [8, 9]);
+  visual := Op.ItemIndex >= coScale;
+  EV1.Parent.Visible := not (visual or (Op.ItemIndex in [8, 9]));
+  LValue.Visible := EV1.Parent.Visible;
+  if Op.ItemIndex = coFormula then LValue.Caption := 'Formula' else LValue.Caption := 'Value';
+  if Op.ItemIndex = coFormula then EV1.Parent.Width := S_(370) else EV1.Parent.Width := S_(170);
   EV2.Parent.Visible := Op.ItemIndex in [10, 11];
+  LAnd.Visible := EV2.Parent.Visible;
+  Look.Visible := not visual;
+  Bold.Visible := not visual;
+  Italic.Visible := not visual;
+  Style.Visible := visual;
+  if visual then LLook.Caption := 'Show' else LLook.Caption := 'Look';
+  if visual and (StyleKind <> Op.ItemIndex) then
+  begin
+    StyleKind := Op.ItemIndex;
+    Style.Items.Clear;
+    case Op.ItemIndex of
+      coScale: for i := 0 to High(Scales) do Style.Items.Add(Scales[i].Name);
+      coBar: for i := 0 to High(Bars) do Style.Items.Add(Bars[i].Name);
+    else
+      for i := 0 to High(IconNames) do Style.Items.Add(IconNames[i]);
+    end;
+    Style.ItemIndex := 0;
+  end;
+  if Op.ItemIndex = coFormula then Msg.Caption := 'Written for the first cell, for example =$B2>100' else Msg.Caption := '';
 end;
 
 procedure TRuleForm.Check(Sender: TObject);
 var
   g: TRange;
+  f: TFormula;
+  s: string;
+  pos: Integer;
 begin
+  if Op.ItemIndex = coFormula then
+  begin
+    s := Trim(EV1.Text);
+    if Copy(s, 1, 1) <> '=' then s := '=' + s;
+    if not CompileFormula(s, f, pos) then
+    begin
+      Msg.Caption := 'That is not a formula this program can read';
+      Exit;
+    end;
+    f.Free;
+  end;
   if not ParseRangeText(Sh, StringReplace(Trim(ERange.Text), ':', '..', []), g) then
   begin
     Msg.Caption := 'The cells must be written like A1 or A1:C5';
@@ -113,15 +185,18 @@ begin
     f.Op.Parent := f;
     f.Op.SetBounds(S_(130), S_(66), S_(370), S_(32));
     for i := 0 to High(CondOpNames) do f.Op.Items.Add(CondOpNames[i]);
+    f.Op.Items.Add('any number: colour scale');
+    f.Op.Items.Add('any number: data bar');
+    f.Op.Items.Add('any number: icons');
     f.Op.ItemIndex := q.Op;
     f.Op.OnSelect := @f.OpChanged;
-    FlatLabel(f, 'Value', S_(20), S_(120));
+    f.LValue := FlatLabel(f, 'Value', S_(20), S_(120));
     f.EV1 := FlatField(f, S_(130), S_(114), S_(170));
     f.EV1.Text := q.V1;
-    FlatLabel(f, 'and', S_(310), S_(120));
+    f.LAnd := FlatLabel(f, 'and', S_(310), S_(120));
     f.EV2 := FlatField(f, S_(350), S_(114), S_(150));
     f.EV2.Text := q.V2;
-    FlatLabel(f, 'Look', S_(20), S_(176));
+    f.LLook := FlatLabel(f, 'Look', S_(20), S_(176));
     f.Look := TFlatCombo.Create(f);
     f.Look.Parent := f;
     f.Look.SetBounds(S_(130), S_(170), S_(370), S_(32));
@@ -139,19 +214,51 @@ begin
     f.Italic.Font.Height := -S_(15);
     f.Italic.SetBounds(S_(320), S_(220), S_(180), S_(24));
     f.Italic.Checked := q.Italic;
+    f.Style := TFlatCombo.Create(f);
+    f.Style.Parent := f;
+    f.Style.SetBounds(S_(130), S_(170), S_(370), S_(32));
     f.Msg := FlatLabel(f, '', S_(20), S_(280));
     FlatButton(f, 'OK', S_(310), S_(346), S_(90), True).OnClick := @f.Check;
     FlatButton(f, 'Cancel', S_(412), S_(346), S_(90), False, mrCancel);
+    f.StyleKind := -1;
     f.OpChanged(nil);
+    { the choice a rule being edited has }
+    case q.Op of
+      coScale: for i := 0 to High(Scales) do
+          if (Scales[i].Low = q.Low) and (Scales[i].High = q.High) then f.Style.ItemIndex := i;
+      coBar: for i := 0 to High(Bars) do
+          if Bars[i].Low = q.Low then f.Style.ItemIndex := i;
+      coIcons: f.Style.ItemIndex := q.IconSet;
+    end;
     if f.ShowModal = mrOk then
     begin
       CloseFlatPopups;
       ParseRangeText(sh, StringReplace(Trim(f.ERange.Text), ':', '..', []), g);
       q := NewCondRule(g, f.Op.ItemIndex, Trim(f.EV1.Text), Trim(f.EV2.Text));
-      q.FontColor := Looks[f.Look.ItemIndex].Font;
-      q.BackColor := Looks[f.Look.ItemIndex].Back;
-      q.Bold := Looks[f.Look.ItemIndex].Bold or f.Bold.Checked;
-      q.Italic := f.Italic.Checked;
+      if q.Op < coScale then
+      begin
+        if (q.Op = coFormula) and (Copy(q.V1, 1, 1) <> '=') then q.V1 := '=' + q.V1;
+        q.FontColor := Looks[f.Look.ItemIndex].Font;
+        q.BackColor := Looks[f.Look.ItemIndex].Back;
+        q.Bold := Looks[f.Look.ItemIndex].Bold or f.Bold.Checked;
+        q.Italic := f.Italic.Checked;
+      end
+      else
+      begin
+        q.V1 := '';
+        q.V2 := '';
+        case q.Op of
+          coScale:
+            begin
+              q.Low := Scales[f.Style.ItemIndex].Low;
+              q.Mid := Scales[f.Style.ItemIndex].Mid;
+              q.High := Scales[f.Style.ItemIndex].High;
+            end;
+          coBar: q.Low := Bars[f.Style.ItemIndex].Low;
+        else
+          q.IconSet := f.Style.ItemIndex;
+        end;
+      end;
       Result := True;
     end
     else CloseFlatPopups;
