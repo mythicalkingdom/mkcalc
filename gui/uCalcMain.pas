@@ -6,18 +6,18 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmOpen, cmPrint, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
+  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmOpen, cmPrint, cmPreview, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
           cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmChart, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
-          cmZoomIn, cmZoomOut, cmZoom50, cmZoom75, cmZoom100, cmZoom125, cmZoom150, cmZoom200, cmFreeze, cmUnfreeze, cmDark, cmAbout,
+          cmZoomIn, cmZoomOut, cmZoom50, cmZoom75, cmZoom100, cmZoom125, cmZoom150, cmZoom200, cmZoomCustom, cmFreeze, cmUnfreeze, cmDark, cmAbout,
           cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmBorderMenu, cmWrap, cmFunction);
 
   TMainForm = class(TForm)
@@ -129,6 +129,9 @@ type
     procedure DoPrint;
     procedure DoOpenWindow;
     function PrintRange(selection: Boolean): TRect;
+    function PrintTitle: string;
+    procedure PreviewSetup(const Ps: TSheetPageSetup; Selection: Boolean);
+    procedure DoPreview;
     function PrintCount(const Ps: TSheetPageSetup; Selection: Boolean): Integer;
     procedure RecentMenu;
     procedure DoFunctionWizard;
@@ -225,6 +228,8 @@ type
     { what the sheet commands do once their questions are answered }
     procedure DeleteSheetAt(i: Integer; ask: Boolean = True);
     procedure RenameSheetTo(const newName: string);
+    { a zoom typed by hand, with or without %; what is not a number changes nothing }
+    procedure SetZoomText(const s: string);
     procedure TestReplace(const find, repl: string; all, allSheets: Boolean);
     property FindDialog: TFindForm read FFindForm;
     procedure FormulaKey(k: Word);
@@ -459,6 +464,7 @@ begin
   Item('Save', cmSave, VK_S, [ssCtrl]);
   Item('Save As...', cmSaveAs, VK_S, [ssCtrl, ssShift]);
   FMenu.AddSep;
+  Item('Print Preview...', cmPreview);
   Item('Print...', cmPrint, VK_P, [ssCtrl]);
   FMenu.AddSep;
   Item('Quit', cmQuit, VK_Q, [ssCtrl]);
@@ -528,6 +534,7 @@ begin
   Item('125%', cmZoom125);
   Item('150%', cmZoom150);
   Item('200%', cmZoom200);
+  Item('Custom Zoom...', cmZoomCustom);
   FMenu.AddSep;
   Item('Freeze Rows and Columns Above and Left', cmFreeze);
   Item('Unfreeze', cmUnfreeze);
@@ -2363,6 +2370,44 @@ begin
   end;
 end;
 
+function TMainForm.PrintTitle: string;
+begin
+  Result := ChangeFileExt(ExtractFileName(FFile), '');
+  if Result = '' then Result := 'mkcalc';
+end;
+
+{ from the Print window: the pages with the choices made there }
+procedure TMainForm.PreviewSetup(const Ps: TSheetPageSetup; Selection: Boolean);
+begin
+  try
+    PreviewDialog(Self, Model, PrintRange(Selection), Ps, PrintTitle, False);
+  except
+    on E: Exception do MessageDlg('Print Preview', E.Message, mtError, [mbOK], 0);
+  end;
+end;
+
+{ File > Print Preview: with the paper and scale of last time }
+procedure TMainForm.DoPreview;
+var
+  wantPrint: Boolean;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  try
+    wantPrint := PreviewDialog(Self, Model, PrintRange(False), FPrintSetup, PrintTitle, True);
+  except
+    on E: Exception do begin MessageDlg('Print Preview', E.Message, mtError, [mbOK], 0); wantPrint := False; end;
+  end;
+  if wantPrint then DoPrint else FGrid.SetFocus;
+end;
+
+procedure TMainForm.SetZoomText(const s: string);
+var
+  v: Integer;
+begin
+  v := StrToIntDef(Trim(StringReplace(s, '%', '', [])), 0);
+  if v > 0 then FGrid.Zoom := Max(25, Min(400, v));
+end;
+
 procedure TMainForm.DoPrint;
 var
   act: TPrintAction;
@@ -2374,10 +2419,9 @@ var
 begin
   multi := (FGrid.Selection.Right > FGrid.Selection.Left) or (FGrid.Selection.Bottom > FGrid.Selection.Top);
   sel := multi;
-  act := PrintDialog(Self, FPrintSetup, sel, multi, printer, copies, @PrintCount);
+  act := PrintDialog(Self, FPrintSetup, sel, multi, printer, copies, @PrintCount, @PreviewSetup);
   if act = paCancel then begin FGrid.SetFocus; Exit; end;
-  title := ChangeFileExt(ExtractFileName(FFile), '');
-  if title = '' then title := 'mkcalc';
+  title := PrintTitle;
   try
     if act = paPdf then
     begin
@@ -3284,6 +3328,13 @@ begin
     cmNewWindow: StartWindow('');
     cmOpenWindow: DoOpenWindow;
     cmPrint: DoPrint;
+    cmPreview: DoPreview;
+    cmZoomCustom:
+      begin
+        s := IntToStr(FGrid.Zoom);
+        if InputQuery('Zoom', 'Percent (25 to 400):', s) then SetZoomText(s);
+        FGrid.SetFocus;
+      end;
     cmRecent1..cmRecent8: RecentOpen(Ord(Cmd) - Ord(cmRecent1));
     cmSave: SaveDoc(False);
     cmSaveAs: SaveDoc(True);

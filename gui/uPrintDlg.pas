@@ -11,11 +11,12 @@ type
   TPrintAction = (paCancel, paPrint, paPdf);
 
   TPrintCountEvent = function(const Ps: TSheetPageSetup; Selection: Boolean): Integer of object;
+  TPrintPreviewEvent = procedure(const Ps: TSheetPageSetup; Selection: Boolean) of object;
 
 { Ps comes in as the setup of last time and goes out as chosen; Printer and Copies are for the Print button;
   HasSelection says that there is more than one cell selected }
 function PrintDialog(Owner: TComponent; var Ps: TSheetPageSetup; var Selection: Boolean; HasSelection: Boolean;
-  out Printer: string; out Copies: Integer; Counter: TPrintCountEvent): TPrintAction;
+  out Printer: string; out Copies: Integer; Counter: TPrintCountEvent; Preview: TPrintPreviewEvent): TPrintAction;
 
 implementation
 
@@ -29,8 +30,10 @@ type
     Grid: TCheckBox;
     Info: TLabel;
     Counter: TPrintCountEvent;
+    Preview: TPrintPreviewEvent;
     Chosen: TPrintAction;
     NoPrinters: Boolean;
+    procedure DoPreview(Sender: TObject);
     function Current: TSheetPageSetup;
     procedure Changed(Sender: TObject);
     procedure DoPrint(Sender: TObject);
@@ -62,6 +65,12 @@ begin
   if n = 1 then Info.Caption := 'It comes to 1 page' else Info.Caption := 'It comes to ' + IntToStr(n) + ' pages';
 end;
 
+procedure TPrintForm.DoPreview(Sender: TObject);
+begin
+  CloseFlatPopups;
+  if Assigned(Preview) then Preview(Current, Part.ItemIndex = 1);
+end;
+
 procedure TPrintForm.DoPrint(Sender: TObject);
 begin
   if NoPrinters then
@@ -80,7 +89,7 @@ begin
 end;
 
 function PrintDialog(Owner: TComponent; var Ps: TSheetPageSetup; var Selection: Boolean; HasSelection: Boolean;
-  out Printer: string; out Copies: Integer; Counter: TPrintCountEvent): TPrintAction;
+  out Printer: string; out Copies: Integer; Counter: TPrintCountEvent; Preview: TPrintPreviewEvent): TPrintAction;
 var
   f: TPrintForm;
   names: TStringList;
@@ -92,6 +101,7 @@ begin
   names := TStringList.Create;
   try
     f.Counter := Counter;
+    f.Preview := Preview;
     f.Chosen := paCancel;
     f.Scaled := False;
     f.Caption := 'Print';
@@ -160,8 +170,9 @@ begin
     f.Footer := FlatField(f, S_(130), S_(300), S_(420));
     f.Footer.Text := Ps.Footer;
     f.Footer.OnChange := @f.Changed;
-    FlatLabel(f, '&&P page number   &&N number of pages   &&D date   &&T name of the file', S_(130), S_(346));
+    FlatLabel(f, '&&P page number   &&N number of pages   &&D date   &&T name of the file', S_(20), S_(346));
     f.Info := FlatLabel(f, '', S_(20), S_(400));
+    FlatButton(f, 'Preview', S_(20), S_(466), S_(100), False).OnClick := @f.DoPreview;
     FlatButton(f, 'Print', S_(250), S_(466), S_(90), True).OnClick := @f.DoPrint;
     FlatButton(f, 'Save PDF...', S_(348), S_(466), S_(110), False).OnClick := @f.DoPdf;
     FlatButton(f, 'Cancel', S_(466), S_(466), S_(84), False, mrCancel);

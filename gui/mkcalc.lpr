@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, BGRABitmap, BGRABitmapTypes;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, BGRABitmap, BGRABitmapTypes;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -346,6 +346,28 @@ begin
     B.Free;
     MainForm.WriteFile(Dir + 'keep.ods');
   end;
+end;
+
+var
+  PreviewSeen: Integer;
+
+procedure ProbePreview(f: TPreviewForm);
+var
+  i: Integer;
+begin
+  PreviewSeen := f.Count;
+  if Shot2 <> '' then
+  begin
+    SnapForm(f, Shot2 + '.preview.png');
+    if f.Count > 1 then
+    begin
+      f.ShowPage(f.Count - 1);
+      Application.ProcessMessages;
+      SnapForm(f, Shot2 + '.preview2.png');
+    end;
+  end;
+  for i := 0 to f.Count do f.ShowPage(i);
+  Check(f.Page = f.Count - 1, 'the preview does not go past the last page');
 end;
 
 procedure SelfTest;
@@ -965,6 +987,23 @@ begin
   MainForm.SelectSheet(0);
   MainForm.Run(cmUndo); MainForm.Run(cmUndo); MainForm.Run(cmUndo);        { the typing, the new sheet, the AutoFilter }
   Check((MainForm.Workbook.Count = 1) and not MainForm.Workbook[0].Layout.AutoOn, 'the steps from before the deletion are still there');
+
+  { print preview and a zoom typed by hand }
+  MainForm.WriteFile(Dir + 'pv.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, 'Preview'); Put(0, 1, '12'); Put(80, 0, 'on the second page');
+  PreviewProbe := @ProbePreview;
+  PreviewSeen := 0;
+  MainForm.Run(cmPreview);
+  PreviewProbe := nil;
+  Check(PreviewSeen = 2, 'the preview has the pages: ' + IntToStr(PreviewSeen));
+  MainForm.SetZoomText('137%');
+  Check(MainForm.Grid.Zoom = 137, 'a zoom of its own: ' + IntToStr(MainForm.Grid.Zoom));
+  MainForm.SetZoomText('9999');
+  Check(MainForm.Grid.Zoom = 400, 'kept within bounds');
+  MainForm.SetZoomText('big');
+  Check(MainForm.Grid.Zoom = 400, 'words change nothing');
+  MainForm.Run(cmZoom100);
 
   { sizing to the content }
   MainForm.WriteFile(Dir + 'fit.ods');

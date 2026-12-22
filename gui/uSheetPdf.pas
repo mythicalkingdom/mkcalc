@@ -7,7 +7,7 @@ unit uSheetPdf;
 interface
 
 uses
-  Classes, SysUtils, uGrid;
+  Classes, SysUtils, uGrid, BGRABitmap;
 
 type
   TSheetPageSetup = record
@@ -31,6 +31,12 @@ function ExportSheetPdf(M: TGridModel; const Rng: TRect; const Ps: TSheetPageSet
 { how many pages it comes to }
 function SheetPageCount(M: TGridModel; const Rng: TRect; const Ps: TSheetPageSetup): Integer;
 
+{ the size of the paper in points, as it is turned }
+procedure SheetPaperSize(const Ps: TSheetPageSetup; out W, H: Integer);
+
+{ page Index (from 0) as it will print, drawn over the whole of B, which has the shape of the paper }
+procedure PaintSheetPage(M: TGridModel; const Rng: TRect; const Ps: TSheetPageSetup; const Title: string; Index: Integer; B: TBGRABitmap);
+
 function ListPrinters(Names: TStrings; out Default: Integer): Boolean;
 { prints a PDF file with CUPS; False with Err filled in when it could not be done }
 function PrintPdfFile(const FileName, Printer, Title: string; Copies: Integer; out Err: string): Boolean;
@@ -38,7 +44,7 @@ function PrintPdfFile(const FileName, Printer, Title: string; Copies: Integer; o
 implementation
 
 uses
-  Math, Process, fppdf, fpttf, uStyles, uChart, uChartPaint, uSheetModel;
+  Math, Process, Graphics, fppdf, fpttf, BGRABitmapTypes, uStyles, uChart, uChartPaint, uSheetModel;
 
 function DefaultSheetPageSetup: TSheetPageSetup;
 begin
@@ -56,6 +62,48 @@ type
     C1, C2, R1, R2: Integer;     { what the page holds }
   end;
 
+  TXY = record X, Y: Double; end;
+
+  { what a page is drawn with: points from the top left corner of the paper, colours as $RRGGBB }
+  TSheetOut = class
+    procedure FillRect(x, y, w, h: Double; color: Integer); virtual; abstract;
+    procedure Line(x1, y1, x2, y2, width: Double; color: Integer); virtual; abstract;
+    procedure Stroke(const pts: array of TXY; closed: Boolean; width: Double; color: Integer); virtual; abstract;
+    procedure Poly(const pts: array of TXY; color: Integer); virtual; abstract;
+    { from the left end of the base line; upright: reading upwards }
+    procedure Text(x, y: Double; const s: string; it: TFPFontCacheItem; size, color: Integer; under, strike, upright: Boolean); virtual; abstract;
+    procedure ClipBegin(x, y, w, h: Double); virtual; abstract;
+    procedure ClipEnd; virtual; abstract;
+  end;
+
+  TPdfOut = class(TSheetOut)
+    Pdf: TPDFDocument;
+    Page: TPDFPage;
+    procedure FillRect(x, y, w, h: Double; color: Integer); override;
+    procedure Line(x1, y1, x2, y2, width: Double; color: Integer); override;
+    procedure Stroke(const pts: array of TXY; closed: Boolean; width: Double; color: Integer); override;
+    procedure Poly(const pts: array of TXY; color: Integer); override;
+    procedure Text(x, y: Double; const s: string; it: TFPFontCacheItem; size, color: Integer; under, strike, upright: Boolean); override;
+    procedure ClipBegin(x, y, w, h: Double); override;
+    procedure ClipEnd; override;
+  private
+    procedure Raw(const s: string);
+    function At(x, y: Double): string;
+    function Path(const pts: array of TXY): string;
+  end;
+
+  TScreenOut = class(TSheetOut)
+    B: TBGRABitmap;
+    K: Double;                   { pixels for a point }
+    procedure FillRect(x, y, w, h: Double; color: Integer); override;
+    procedure Line(x1, y1, x2, y2, width: Double; color: Integer); override;
+    procedure Stroke(const pts: array of TXY; closed: Boolean; width: Double; color: Integer); override;
+    procedure Poly(const pts: array of TXY; color: Integer); override;
+    procedure Text(x, y: Double; const s: string; it: TFPFontCacheItem; size, color: Integer; under, strike, upright: Boolean); override;
+    procedure ClipBegin(x, y, w, h: Double); override;
+    procedure ClipEnd; override;
+  end;
+
   TSheetPrinter = class
   private
     FM: TGridModel;
@@ -64,15 +112,12 @@ type
     FScale: Double;              { 96 dpi pixels -> points on paper }
     FPageW, FPageH, FMargin: Double;
     FPages: array of TPageInfo;
-    FPdf: TPDFDocument;
-    FPage: TPDFPage;
+    FOut: TSheetOut;
     FFontIdx: array[0..3] of Integer;
     function ColPt(c: Integer): Double;
     function RowPt(r: Integer): Double;
     function Font(const name: string; bold, italic: Boolean): TFPFontCacheItem;
     function Measure(const s: string; size: Integer; bold: Boolean): Double;
-    procedure Raw(const s: string);
-    function At(x, y: Double): string;
     procedure DrawChart(const d: TChartDef; x, y: Double);
     procedure DrawCharts(const pg: TPageInfo; x0, y0, w, h: Double);
     procedure Paginate;
@@ -85,6 +130,7 @@ type
     constructor Create(AM: TGridModel; const ARng: TRect; const APs: TSheetPageSetup);
     destructor Destroy; override;
     function Count: Integer;
+    procedure Paint(index: Integer; const title: string; B: TBGRABitmap);
     procedure Save(const title, fileName: string);
   end;
 
@@ -105,6 +151,153 @@ begin
   CacheReady := True;
 end;
 
+function XY(x, y: Double): TXY;
+begin
+  Result.X := x;
+  Result.Y := y;
+end;
+
+{ ---- to a PDF ---- }
+
+procedure TPdfOut.Raw(const s: string);
+begin
+  Page.AddObject(TPDFFreeFormString.Create(Pdf, s + #13#10));
+end;
+
+{ a place on the page as the file writes it }
+function TPdfOut.At(x, y: Double): string;
+var
+  p: TPDFCoord;
+begin
+  p := Page.Matrix.Transform(x, y);
+  Result := FormatFloat('0.###', p.X, Dots) + ' ' + FormatFloat('0.###', p.Y, Dots);
+end;
+
+function TPdfOut.Path(const pts: array of TXY): string;
+var
+  i: Integer;
+begin
+  Result := At(pts[0].X, pts[0].Y) + ' m';
+  for i := 1 to High(pts) do Result := Result + ' ' + At(pts[i].X, pts[i].Y) + ' l';
+end;
+
+procedure TPdfOut.FillRect(x, y, w, h: Double; color: Integer);
+begin
+  Page.SetColor(color, False);
+  Page.DrawRect(x, y + h, w, h, 0, True, False);
+end;
+
+procedure TPdfOut.Line(x1, y1, x2, y2, width: Double; color: Integer);
+begin
+  Page.SetColor(color, True);
+  Page.DrawLine(x1, y1, x2, y2, width);
+end;
+
+procedure TPdfOut.Stroke(const pts: array of TXY; closed: Boolean; width: Double; color: Integer);
+var
+  s: string;
+begin
+  Page.SetColor(color, True);
+  Raw(FormatFloat('0.###', width, Dots) + ' w');
+  s := Path(pts);
+  if closed then s := s + ' h';
+  Raw(s + ' S');
+end;
+
+procedure TPdfOut.Poly(const pts: array of TXY; color: Integer);
+begin
+  Page.SetColor(color, False);
+  Raw(Path(pts) + ' h f');
+end;
+
+procedure TPdfOut.Text(x, y: Double; const s: string; it: TFPFontCacheItem; size, color: Integer; under, strike, upright: Boolean);
+begin
+  Page.SetFont(Pdf.AddFont(it.FileName, it.PostScriptName), size);
+  Page.SetColor(color, False);
+  if upright then Page.WriteText(x, y, s, 90) else Page.WriteText(x, y, s, 0, under, strike);
+end;
+
+procedure TPdfOut.ClipBegin(x, y, w, h: Double);
+begin
+  Raw('q ' + At(x, y) + ' m ' + At(x + w, y) + ' l ' + At(x + w, y + h) + ' l ' + At(x, y + h) + ' l h W n');
+end;
+
+procedure TPdfOut.ClipEnd;
+begin
+  Raw('Q');
+end;
+
+{ ---- to the screen ---- }
+
+function Pixel(color: Integer): TBGRAPixel;
+begin
+  Result := BGRA((color shr 16) and $FF, (color shr 8) and $FF, color and $FF);
+end;
+
+procedure TScreenOut.FillRect(x, y, w, h: Double; color: Integer);
+begin
+  B.FillRect(Round(x * K), Round(y * K), Round((x + w) * K), Round((y + h) * K), Pixel(color), dmSet);
+end;
+
+procedure TScreenOut.Line(x1, y1, x2, y2, width: Double; color: Integer);
+begin
+  B.DrawLineAntialias(x1 * K, y1 * K, x2 * K, y2 * K, Pixel(color), Max(0.7, width * K), True);
+end;
+
+procedure TScreenOut.Stroke(const pts: array of TXY; closed: Boolean; width: Double; color: Integer);
+var
+  i, n: Integer;
+begin
+  n := Length(pts);
+  for i := 0 to n - 2 + Ord(closed) do Line(pts[i].X, pts[i].Y, pts[(i + 1) mod n].X, pts[(i + 1) mod n].Y, width, color);
+end;
+
+procedure TScreenOut.Poly(const pts: array of TXY; color: Integer);
+var
+  p: array of TPointF;
+  i: Integer;
+begin
+  SetLength(p, Length(pts));
+  for i := 0 to High(pts) do p[i] := PointF(pts[i].X * K - 0.5, pts[i].Y * K - 0.5);
+  B.FillPolyAntialias(p, Pixel(color));
+end;
+
+procedure TScreenOut.Text(x, y: Double; const s: string; it: TFPFontCacheItem; size, color: Integer; under, strike, upright: Boolean);
+const
+  Sample = 'The quick brown fox 0123456789';
+var
+  st: Graphics.TFontStyles;
+  w, base: Integer;
+begin
+  B.FontName := it.FamilyName;
+  st := [];
+  if it.IsBold then Include(st, Graphics.fsBold);
+  if it.IsItalic then Include(st, Graphics.fsItalic);
+  if under then Include(st, Graphics.fsUnderline);
+  if strike then Include(st, Graphics.fsStrikeOut);
+  B.FontStyle := st;
+  B.FontQuality := fqFineAntialiasing;
+  { the size that makes the text as wide on the screen as it is on paper }
+  B.FontHeight := 100;
+  w := B.TextSize(Sample).cx;
+  if w > 0 then B.FontHeight := Max(1, Round(100 * (it.TextWidth(Sample, size) * 0.75 * K) / w))
+  else B.FontHeight := Max(1, Round(size * K * 1.2));
+  base := B.FontPixelMetric.Baseline;
+  if base <= 0 then base := Round(B.FontHeight * 0.8);
+  if upright then B.TextOutAngle(x * K - base, y * K, 900, s, Pixel(color), taLeftJustify)
+  else B.TextOut(x * K, y * K - base, s, Pixel(color));
+end;
+
+procedure TScreenOut.ClipBegin(x, y, w, h: Double);
+begin
+  B.ClipRect := Rect(Round(x * K), Round(y * K), Round((x + w) * K), Round((y + h) * K));
+end;
+
+procedure TScreenOut.ClipEnd;
+begin
+  B.NoClip;
+end;
+
 constructor TSheetPrinter.Create(AM: TGridModel; const ARng: TRect; const APs: TSheetPageSetup);
 begin
   inherited Create;
@@ -122,7 +315,6 @@ end;
 
 destructor TSheetPrinter.Destroy;
 begin
-  FPdf.Free;
   inherited Destroy;
 end;
 
@@ -263,8 +455,8 @@ begin
     3: w := 1.8 * Max(0.5, FScale);          { thick }
     6: w := 1.4 * Max(0.5, FScale);          { double: drawn as one heavier line }
   end;
-  if col < 0 then FPage.SetColor($000000, True) else FPage.SetColor(col and $FFFFFF, True);
-  FPage.DrawLine(x1, y1, x2, y2, w);
+  if col < 0 then col := 0;
+  FOut.Line(x1, y1, x2, y2, w, col and $FFFFFF);
 end;
 
 procedure TSheetPrinter.DrawCell(const pg: TPageInfo; r, c: Integer; x, y: Double; pass: Integer);
@@ -275,7 +467,7 @@ var
   size: Integer;
   txt, line, word, rest: string;
   it: TFPFontCacheItem;
-  fi: Integer;
+  ink: Integer;
   lines: TStringList;
   merged: Boolean;
   nc: Integer;
@@ -302,8 +494,7 @@ begin
   begin
     if st.BackColor >= 0 then
     begin
-      FPage.SetColor(st.BackColor and $FFFFFF, False);
-      FPage.DrawRect(x, y + h, w, h, 0, True, False);
+      FOut.FillRect(x, y, w, h, st.BackColor and $FFFFFF);
     end;
     Exit;
   end;
@@ -312,9 +503,7 @@ begin
   begin
     size := Max(2, Round(IfThen(st.FontSize > 0, st.FontSize, 10) * FScale));
     it := Font(st.FontName, st.Bold, st.Italic);
-    fi := FPdf.AddFont(it.FileName, it.PostScriptName);
-    FPage.SetFont(fi, size);
-    if st.FontColor >= 0 then FPage.SetColor(st.FontColor and $FFFFFF, False) else FPage.SetColor($000000, False);
+    if st.FontColor >= 0 then ink := st.FontColor and $FFFFFF else ink := 0;
     lines := TStringList.Create;
     try
       if st.Wrap then
@@ -367,7 +556,7 @@ begin
           tx := x + 2 * FScale + st.Indent * 0.75 * FScale;
         end;
         baseline := topY + i * lineH + size;
-        FPage.WriteText(tx, baseline, line, 0, st.Underline, st.Strike);
+        FOut.Text(tx, baseline, line, it, size, ink, st.Underline, st.Strike, False);
       end;
     finally
       lines.Free;
@@ -388,20 +577,6 @@ begin
   Result := Font('', bold, False).TextWidth(s, size) * 0.75;
 end;
 
-procedure TSheetPrinter.Raw(const s: string);
-begin
-  FPage.AddObject(TPDFFreeFormString.Create(FPdf, s + #13#10));
-end;
-
-{ a place on the page as the file writes it }
-function TSheetPrinter.At(x, y: Double): string;
-var
-  p: TPDFCoord;
-begin
-  p := FPage.Matrix.Transform(x, y);
-  Result := FormatFloat('0.###', p.X, Dots) + ' ' + FormatFloat('0.###', p.Y, Dots);
-end;
-
 { d with its top left corner at (x, y) of the page }
 procedure TSheetPrinter.DrawChart(const d: TChartDef; x, y: Double);
 var
@@ -411,7 +586,7 @@ var
   sm: TSheetModel;
   f: TFPFontCacheItem;
   tx, rad, a: Double;
-  path: string;
+  ring: array of TXY;
 
   function Colour(c, alpha: Integer): Integer;
   var
@@ -442,9 +617,13 @@ var
     Result := y + v * (0.75 * FScale);
   end;
 
-  procedure Box(x1, y1, x2, y2: Double; const op: string);
+  function Corners(x1, y1, x2, y2: Double): specialize TArray<TXY>;
   begin
-    Raw(At(x1, y1) + ' m ' + At(x2, y1) + ' l ' + At(x2, y2) + ' l ' + At(x1, y2) + ' l h ' + op);
+    SetLength(Result, 4);
+    Result[0] := XY(x1, y1);
+    Result[1] := XY(x2, y1);
+    Result[2] := XY(x2, y2);
+    Result[3] := XY(x1, y2);
   end;
 
 begin
@@ -454,52 +633,34 @@ begin
   begin
     it := list[i];
     case it.Kind of
-      dkRect:
-        begin
-          FPage.SetColor(Colour(it.Color, it.Alpha), False);
-          Box(PX(it.X1), PY(it.Y1), PX(it.X2), PY(it.Y2), 'f');
-        end;
-      dkFrame:
-        begin
-          FPage.SetColor(Colour(it.Color, 255), True);
-          Raw('0.5 w');
-          Box(PX(it.X1), PY(it.Y1), PX(it.X2), PY(it.Y2), 'S');
-        end;
-      dkLine:
-        begin
-          FPage.SetColor(Colour(it.Color, 255), True);
-          Raw(FormatFloat('0.###', Max(0.4, it.Width * (0.75 * FScale)), Dots) + ' w');
-          Raw(At(PX(it.X1), PY(it.Y1)) + ' m ' + At(PX(it.X2), PY(it.Y2)) + ' l S');
-        end;
+      dkRect: FOut.Poly(Corners(PX(it.X1), PY(it.Y1), PX(it.X2), PY(it.Y2)), Colour(it.Color, it.Alpha));
+      dkFrame: FOut.Stroke(Corners(PX(it.X1), PY(it.Y1), PX(it.X2), PY(it.Y2)), True, 0.5, Colour(it.Color, 255));
+      dkLine: FOut.Stroke([XY(PX(it.X1), PY(it.Y1)), XY(PX(it.X2), PY(it.Y2))], False, Max(0.4, it.Width * (0.75 * FScale)), Colour(it.Color, 255));
       dkPoly:
         if Length(it.Pts) > 2 then
         begin
-          FPage.SetColor(Colour(it.Color, it.Alpha), False);
-          path := At(PX(it.Pts[0].X), PY(it.Pts[0].Y)) + ' m';
-          for k := 1 to High(it.Pts) do path := path + ' ' + At(PX(it.Pts[k].X), PY(it.Pts[k].Y)) + ' l';
-          Raw(path + ' h f');
+          SetLength(ring, Length(it.Pts));
+          for k := 0 to High(it.Pts) do ring[k] := XY(PX(it.Pts[k].X), PY(it.Pts[k].Y));
+          FOut.Poly(ring, Colour(it.Color, it.Alpha));
         end;
       dkDot:
         begin
-          FPage.SetColor(Colour(it.Color, 255), False);
           rad := it.X2;
-          path := At(PX(it.X1 + rad), PY(it.Y1)) + ' m';
-          for k := 1 to 11 do
+          SetLength(ring, 12);
+          for k := 0 to 11 do
           begin
             a := k * Pi / 6;
-            path := path + ' ' + At(PX(it.X1 + rad * Cos(a)), PY(it.Y1 + rad * Sin(a))) + ' l';
+            ring[k] := XY(PX(it.X1 + rad * Cos(a)), PY(it.Y1 + rad * Sin(a)));
           end;
-          Raw(path + ' h f');
+          FOut.Poly(ring, Colour(it.Color, 255));
         end;
       dkText:
         begin
           f := Font('', it.Bold, False);
           size := Max(2, Round(it.Size * (0.75 * FScale)));
-          FPage.SetFont(FPdf.AddFont(f.FileName, f.PostScriptName), size);
-          FPage.SetColor(Colour(it.Color, 255), False);
           tx := f.TextWidth(it.Text, size) * 0.75;
           if it.Upright then
-            FPage.WriteText(PX(it.X1) + size * 0.35, PY(it.Y1) + tx / 2, it.Text, 90)
+            FOut.Text(PX(it.X1) + size * 0.35, PY(it.Y1) + tx / 2, it.Text, f, size, Colour(it.Color, 255), False, False, True)
           else
           begin
             case it.HAlign of
@@ -508,7 +669,7 @@ begin
             else
               tx := PX(it.X1);
             end;
-            FPage.WriteText(tx, PY(it.Y1) + size * 0.35, it.Text);
+            FOut.Text(tx, PY(it.Y1) + size * 0.35, it.Text, f, size, Colour(it.Color, 255), False, False, False);
           end;
         end;
     end;
@@ -538,9 +699,9 @@ begin
     cw := ChartPx(d.W) * (0.75 * FScale);
     ch := ChartPx(d.H) * (0.75 * FScale);
     if (x >= x0 + w - 0.5) or (y >= y0 + h - 0.5) or (x + cw <= x0 + 0.5) or (y + ch <= y0 + 0.5) then continue;
-    Raw('q ' + At(x0, y0) + ' m ' + At(x0 + w, y0) + ' l ' + At(x0 + w, y0 + h) + ' l ' + At(x0, y0 + h) + ' l h W n');
+    FOut.ClipBegin(x0, y0, w, h);
     DrawChart(d, x, y);
-    Raw('Q');
+    FOut.ClipEnd;
   end;
 end;
 
@@ -551,9 +712,6 @@ var
   it: TFPFontCacheItem;
   s: string;
 begin
-  FPage := FPdf.Pages.AddPage;
-  FPage.UnitOfMeasure := uomPixels;
-  FPdf.Sections[0].AddPage(FPage);
   totalW := 0;
   for c := pg.C1 to pg.C2 do totalW := totalW + ColPt(c);
   totalH := 0;
@@ -574,24 +732,23 @@ begin
   end;
   if FPs.Gridlines then
   begin
-    FPage.SetColor($C8C8C8, True);
     y := FMargin;
     if FPs.Header <> '' then y := y + 14;
     for r := pg.R1 to pg.R2 do
     begin
-      FPage.DrawLine(x0, y, x0 + totalW, y, 0.25);
+      FOut.Line(x0, y, x0 + totalW, y, 0.25, $C8C8C8);
       y := y + RowPt(r);
     end;
-    FPage.DrawLine(x0, y, x0 + totalW, y, 0.25);
+    FOut.Line(x0, y, x0 + totalW, y, 0.25, $C8C8C8);
     x := x0;
     y := FMargin;
     if FPs.Header <> '' then y := y + 14;
     for c := pg.C1 to pg.C2 do
     begin
-      FPage.DrawLine(x, y, x, y + totalH, 0.25);
+      FOut.Line(x, y, x, y + totalH, 0.25, $C8C8C8);
       x := x + ColPt(c);
     end;
-    FPage.DrawLine(x, y, x, y + totalH, 0.25);
+    FOut.Line(x, y, x, y + totalH, 0.25, $C8C8C8);
   end;
   y := FMargin;
   if FPs.Header <> '' then y := y + 14;
@@ -610,19 +767,35 @@ begin
   DrawCharts(pg, x0, y, totalW, totalH);
   { header and footer, centred }
   it := Font('', False, False);
-  FPage.SetFont(FPdf.AddFont(it.FileName, it.PostScriptName), 9);
-  FPage.SetColor($555555, False);
   if FPs.Header <> '' then
   begin
     s := Expand(FPs.Header, title, no);
     w := it.TextWidth(s, 9) * 0.75;
-    FPage.WriteText((FPageW - w) / 2, FMargin * 0.6 + 9, s);
+    FOut.Text((FPageW - w) / 2, FMargin * 0.6 + 9, s, it, 9, $555555, False, False, False);
   end;
   if FPs.Footer <> '' then
   begin
     s := Expand(FPs.Footer, title, no);
     w := it.TextWidth(s, 9) * 0.75;
-    FPage.WriteText((FPageW - w) / 2, FPageH - FMargin * 0.6, s);
+    FOut.Text((FPageW - w) / 2, FPageH - FMargin * 0.6, s, it, 9, $555555, False, False, False);
+  end;
+end;
+
+procedure TSheetPrinter.Paint(index: Integer; const title: string; B: TBGRABitmap);
+var
+  o: TScreenOut;
+begin
+  B.Fill(BGRAWhite);
+  if (index < 0) or (index > High(FPages)) then exit;
+  o := TScreenOut.Create;
+  try
+    o.B := B;
+    o.K := B.Width / FPageW;
+    FOut := o;
+    DrawPage(FPages[index], index + 1, title);
+  finally
+    FOut := nil;
+    o.Free;
   end;
 end;
 
@@ -631,28 +804,63 @@ var
   i: Integer;
   pp: TPDFPaper;
   fs: TFileStream;
+  doc: TPDFDocument;
+  o: TPdfOut;
 begin
-  FPdf.Free;
-  FPdf := TPDFDocument.Create(nil);
-  FPdf.Options := [poPageOriginAtTop, poCompressText, poCompressFonts, poSubsetFont];
-  FPdf.Infos.Producer := 'mkcalc';
-  FPdf.Infos.Title := title;
-  FPdf.Infos.CreationDate := Now;
-  FPdf.StartDocument;
-  FPdf.Sections.AddSection;
-  for i := 0 to High(FPages) do
-  begin
-    DrawPage(FPages[i], i + 1, title);
-    pp.W := Round(FPageW);
-    pp.H := Round(FPageH);
-    FillChar(pp.Printable, SizeOf(pp.Printable), 0);
-    FPage.Paper := pp;
-  end;
-  fs := TFileStream.Create(fileName, fmCreate);
+  doc := TPDFDocument.Create(nil);
+  o := TPdfOut.Create;
   try
-    FPdf.SaveToStream(fs);
+    doc.Options := [poPageOriginAtTop, poCompressText, poCompressFonts, poSubsetFont];
+    doc.Infos.Producer := 'mkcalc';
+    doc.Infos.Title := title;
+    doc.Infos.CreationDate := Now;
+    doc.StartDocument;
+    doc.Sections.AddSection;
+    o.Pdf := doc;
+    FOut := o;
+    for i := 0 to High(FPages) do
+    begin
+      o.Page := doc.Pages.AddPage;
+      o.Page.UnitOfMeasure := uomPixels;
+      doc.Sections[0].AddPage(o.Page);
+      DrawPage(FPages[i], i + 1, title);
+      pp.W := Round(FPageW);
+      pp.H := Round(FPageH);
+      FillChar(pp.Printable, SizeOf(pp.Printable), 0);
+      o.Page.Paper := pp;
+    end;
+    fs := TFileStream.Create(fileName, fmCreate);
+    try
+      doc.SaveToStream(fs);
+    finally
+      fs.Free;
+    end;
   finally
-    fs.Free;
+    FOut := nil;
+    o.Free;
+    doc.Free;
+  end;
+end;
+
+procedure SheetPaperSize(const Ps: TSheetPageSetup; out W, H: Integer);
+var
+  i: Integer;
+begin
+  i := Ps.Paper;
+  if (i < 0) or (i > 3) then i := 0;
+  W := PaperPt[i, Ord(Ps.Landscape)];
+  H := PaperPt[i, 1 - Ord(Ps.Landscape)];
+end;
+
+procedure PaintSheetPage(M: TGridModel; const Rng: TRect; const Ps: TSheetPageSetup; const Title: string; Index: Integer; B: TBGRABitmap);
+var
+  p: TSheetPrinter;
+begin
+  p := TSheetPrinter.Create(M, Rng, Ps);
+  try
+    p.Paint(Index, Title, B);
+  finally
+    p.Free;
   end;
 end;
 
