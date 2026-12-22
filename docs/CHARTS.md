@@ -7,7 +7,8 @@ button of the Insert tools. The window shows the chart as you change it:
 * **Data cells** - a block such as `A1:D7`, or on another sheet `Sheet2.A1:D7`.
 * **Series are in** - columns or rows, and whether the first row and first column hold names or labels. These are guessed from
   the cells.
-* **Titles**, **Legend** (none, right, bottom, top), **Stacked** (column, bar, area, column and line) and **Show the values**.
+* **Titles**, **Legend** (none, right, bottom, top), **Stacked** (column, bar, area, column and line),
+  **As percentages** (stacked column, bar and area), **3D look** (column, bar, line, area, pie) and **Show the values**.
 
 A pie shows the first series only. A scatter chart takes its x values from the first column (or row). Cells without a number
 leave a gap.
@@ -19,6 +20,7 @@ leave a gap.
 | radar | as for columns; each category is a spoke (three or more) |
 | bubble | x values, then a pair for each series: y values and sizes (the area of a bubble follows its size) |
 | stock | dates or names, then high, low, close; or open, high, low, close (the order of the columns matters) |
+| stock with volume | dates or names, the volume, then the prices as above; tick **The first series is the volume** |
 
 ## On the sheet
 
@@ -46,5 +48,6 @@ separate ranges that are not one row or one column each is not kept.
 
 ## Not there yet
 
-Copying and pasting a chart, choosing series colours in the window, secondary axes, percent stacking, trend lines, 3D
-looks, stock charts with trading volume.
+Copying and pasting a chart, choosing series colours in the window, secondary axes, trend lines.
+
+The 3D look is a flat drawing with depth: it cannot be turned, and other programs draw it in their own perspective.

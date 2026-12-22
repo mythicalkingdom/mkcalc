@@ -267,6 +267,57 @@ begin
   MainForm.WriteFile(Dir + 'keep.ods');
   DeleteFile(fn);
   DeleteFile(Dir + 'kinds.pdf');
+
+  { the variations: percentages, 3D looks, volume }
+  if Shot2 <> '' then
+  begin
+    MainForm.Run(cmNew);
+    g := MainForm.Grid;
+    Line(0, 0, ['Month', 'North', 'South', 'East']);
+    Line(1, 0, ['Jan', '120', '90', '60']);
+    Line(2, 0, ['Feb', '150', '95', '75']);
+    Line(3, 0, ['Mar', '-40', '130', '90']);
+    Line(4, 0, ['Apr', '160', '155', '110']);
+    Line(6, 0, ['Day', 'Volume', 'Open', 'High', 'Low', 'Close']);
+    Line(7, 0, ['Mon', '1200', '50', '58', '47', '55']);
+    Line(8, 0, ['Tue', '900', '55', '57', '49', '51']);
+    Line(9, 0, ['Wed', '2100', '51', '63', '50', '62']);
+    Line(10, 0, ['Thu', '1500', '62', '66', '58', '59']);
+    sh := MainForm.Workbook[0];
+    B := TBGRABitmap.Create(1500, 960, BGRAWhite);
+    for n := 0 to 11 do
+    begin
+      case n of
+        0, 3: k := ckColumn;
+        1, 4: k := ckBar;
+        2, 7: k := ckArea;
+        5: k := ckColumnLine;
+        6: k := ckLine;
+        8, 9: k := ckPie;
+      else k := ckStock;
+      end;
+      d := NewChart(k);
+      if k = ckStock then ChartFromBlock(sh, NormRange(7, 1, 11, 6), False, True, True, d)
+      else ChartFromBlock(sh, NormRange(1, 1, 5, 4), False, True, True, d);
+      d.Stacked := n in [0, 1, 2, 5];
+      d.Percent := n in [0, 1, 2];
+      d.Depth := n in [3, 4, 6, 7, 8];
+      d.Volume := k = ckStock;
+      d.Labels := n in [0, 3, 9];
+      d.Title := ChartKindNames[k];
+      if d.Percent then d.Title := d.Title + ', percent';
+      if d.Depth then d.Title := d.Title + ', 3D';
+      if d.Volume then d.Title := 'Stock with volume';
+      if n = 11 then d.Depth := True;          { no such look: it stays flat }
+      one := TBGRABitmap.Create(480, 288, BGRAWhite);
+      PaintChart(one, Rect(0, 0, 480, 288), 1.0, MainForm.Workbook, sh, d);
+      B.PutImage((n mod 3) * 500 + 10, (n div 3) * 240, one.Resample(480, 232), dmSet);
+      one.Free;
+    end;
+    B.SaveToFile(Shot2 + '.vars.png');
+    B.Free;
+    MainForm.WriteFile(Dir + 'keep.ods');
+  end;
 end;
 
 procedure SelfTest;
