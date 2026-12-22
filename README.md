@@ -32,7 +32,7 @@ docs/HELPERS.md; an example is in tools/helpers/example.py (installed as /usr/sh
 
 ## Database queries
 
-Data > Database Query... fills cells from an SQL query on PostgreSQL or SQLite. See docs/DATABASE.md.
+Data > Database Query... fills cells from an SQL query on PostgreSQL, MariaDB/MySQL or SQLite. See docs/DATABASE.md.
 
 ## Not there yet
 

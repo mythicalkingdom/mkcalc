@@ -64,6 +64,7 @@ type
 
 const
   SslModes: array[0..3] of string = ('', 'require', 'verify-full', 'disable');
+  Kinds: array[0..2] of string = ('sqlite', 'postgresql', 'mysql');
 
 var
   SessionPasswords: TStringList = nil;       { account=password, kept while the program runs }
@@ -150,7 +151,7 @@ end;
 procedure TConnForm.KindChanged(Sender: TObject);
 begin
   PFile.Visible := CKind.ItemIndex = 0;
-  PServer.Visible := CKind.ItemIndex = 1;
+  PServer.Visible := CKind.ItemIndex > 0;
 end;
 
 procedure TConnForm.ShowList;
@@ -171,7 +172,9 @@ begin
   if d.Port > 0 then EPort.Text := IntToStr(d.Port) else EPort.Text := '';
   EDatabase.Text := d.Database;
   EUser.Text := d.User;
-  CKind.ItemIndex := Ord(d.Kind = 'postgresql');
+  CKind.ItemIndex := 0;
+  for i := 1 to High(Kinds) do
+    if Kinds[i] = d.Kind then CKind.ItemIndex := i;
   CSsl.ItemIndex := 0;
   for i := 0 to High(SslModes) do
     if SslModes[i] = d.SslMode then CSsl.ItemIndex := i;
@@ -218,7 +221,7 @@ begin
     exit(False);
   end;
   List[Cur].Name := nm;
-  if CKind.ItemIndex = 1 then List[Cur].Kind := 'postgresql' else List[Cur].Kind := 'sqlite';
+  List[Cur].Kind := Kinds[Max(0, CKind.ItemIndex)];
   List[Cur].Path := Trim(EPath.Text);
   List[Cur].Host := Trim(EHost.Text);
   List[Cur].Port := StrToIntDef(Trim(EPort.Text), 0);
@@ -353,7 +356,7 @@ begin
     FlatLabel(f, 'Name', S_(220), S_(26));
     f.EName := FlatField(f, S_(330), S_(20), S_(310));
     FlatLabel(f, 'Type', S_(220), S_(70));
-    f.CKind := Combo(f, 330, 64, 200, ['SQLite (a file)', 'PostgreSQL']);
+    f.CKind := Combo(f, 330, 64, 200, ['SQLite (a file)', 'PostgreSQL', 'MariaDB or MySQL']);
     f.CKind.OnSelect := @f.KindChanged;
     f.PFile := Part;
     f.EPath := Field(f.PFile, 'File', 4, 230);

@@ -11,7 +11,7 @@ uses
 
 type
   TDbConn = record
-    Name, Kind: string;           { Kind: 'sqlite' or 'postgresql' }
+    Name, Kind: string;           { Kind: 'sqlite', 'postgresql' or 'mysql' (MariaDB too) }
     Path: string;                 { the database file of SQLite }
     Host: string;                 { PostgreSQL; '' the local socket }
     Port: Integer;                { 0 the usual one }
@@ -39,7 +39,7 @@ function RunOnConnection(const conn: TDbConn; const sql: string; const values: T
 
 implementation
 
-uses IniFiles, md5, uQuerySqlite, uQueryPg;
+uses IniFiles, md5, uQuerySqlite, uQueryPg, uQueryMy;
 
 function ConnFile(const dir: string): string;
 begin
@@ -160,19 +160,23 @@ end;
 
 function DialectOf(const kind: string): TSqlDialect;
 begin
-  if kind = 'postgresql' then Result := sdPostgres else Result := sdSqlite;
+  if kind = 'postgresql' then Result := sdPostgres
+  else if kind = 'mysql' then Result := sdMysql
+  else Result := sdSqlite;
 end;
 
 function AccountOf(const conn: TDbConn): string;
 begin
-  if conn.Kind <> 'postgresql' then exit('');
+  if (conn.Kind <> 'postgresql') and (conn.Kind <> 'mysql') then exit('');
   Result := conn.User + '@' + conn.Host + ':' + IntToStr(conn.Port) + '/' + conn.Database;
+  if conn.Kind = 'mysql' then Result := 'mysql:' + Result;
 end;
 
 function RunOnConnection(const conn: TDbConn; const sql: string; const values: TQueryValues; limit: Integer;
   cancel: TCancelCheck; const password: string; out needPassword: Boolean): TQueryResult;
 var
   server: TPgServer;
+  my: TMyServer;
 begin
   needPassword := False;
   if conn.Kind = 'sqlite' then exit(RunSqlite(conn.Path, sql, values, limit, cancel));
@@ -188,6 +192,17 @@ begin
     Result := RunPostgres(server, sql, values, limit, cancel, needPassword);
     if not Result.Ok and (Pos('password authentication failed', Result.Error) > 0) then needPassword := True;
     exit;
+  end;
+  if conn.Kind = 'mysql' then
+  begin
+    my := Default(TMyServer);
+    my.Host := conn.Host;
+    my.Port := conn.Port;
+    my.Database := conn.Database;
+    my.User := conn.User;
+    my.Password := password;
+    my.SslMode := conn.SslMode;
+    exit(RunMysql(my, sql, values, limit, cancel, needPassword));
   end;
   Result := Default(TQueryResult);
   Result.Error := 'This version cannot use ' + conn.Kind + ' databases.';

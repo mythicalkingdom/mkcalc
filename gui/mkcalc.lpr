@@ -571,6 +571,49 @@ begin
     MainForm.QueryNoAsk := False;
   end;
 
+  { the same on MariaDB: MKSHEET_MYTEST=host|database|user|password, with tools/sample-db-mysql.sql loaded }
+  if GetEnvironmentVariable('MKSHEET_MYTEST') <> '' then
+  begin
+    pg := GetEnvironmentVariable('MKSHEET_MYTEST').Split('|');
+    MainForm.Run(cmNew);
+    SetLength(conns, 1);
+    conns[0] := Default(TDbConn);
+    conns[0].Name := 'samplemy'; conns[0].Kind := 'mysql'; conns[0].Host := pg[0]; conns[0].Database := pg[1]; conns[0].User := pg[2];
+    conns[0].AskPassword := True;
+    SaveConnections(SettingsDir, conns);
+    KeepForSession(AccountOf(conns[0]), pg[3]);
+    MainForm.QueryNoAsk := True;
+    Put(0, 1, 'north');
+    dq := Default(TQueryDef);
+    dq.Name := 'orders'; dq.Conn := 'samplemy'; dq.Kind := 'mysql';
+    dq.Sql := 'select o.id, c.name as customer, o.ordered, sum(i.quantity * p.price) as total, o.paid' + #10 +
+      'from sample_orders o' + #10 + 'join sample_customers c on c.id = o.customer_id' + #10 +
+      'join sample_order_items i on i.order_id = o.id' + #10 + 'join sample_products p on p.id = i.product_id' + #10 +
+      'where c.region = :region' + #10 + 'group by o.id, c.name, o.ordered, o.paid order by o.id';
+    dq.R := 3; dq.C := 1;
+    SetLength(dq.Params, 1);
+    dq.Params[0].Name := 'region'; dq.Params[0].Source := 'B1';
+    once := True;
+    Check(MainForm.ApplyQuery(0, -1, dq, 'Database Query', once), 'a MariaDB query with joins: ' + MainForm.LastQueryError);
+    Check((g.Model.CellText(2, 1) = 'customer') and (Length(g.Model.CellText(3, 2)) = 10) and (g.Model.CellText(3, 4) <> ''),
+      'MariaDB date and boolean: ' + g.Model.CellText(3, 2) + ' ' + g.Model.CellText(3, 4));
+    MainForm.WriteFile(Dir + 'my.ods');
+    MainForm.OpenUser(Dir + 'my.ods');
+    once := True;
+    Check(MainForm.RefreshQuery(0, 0, once), 'MariaDB refresh after reopening: ' + MainForm.LastQueryError);
+    if Shot2 <> '' then
+    begin
+      AboutShot.FileName := Shot2 + '.myconn.png';
+      Application.QueueAsyncCall(@AboutShot.Take, 0);
+      MainForm.Run(cmDbConnections);
+      MainForm.ActiveControl := g;
+      g.SetFocus;
+    end;
+    MainForm.WriteFile(Dir + 'my2.ods');
+    MainForm.Run(cmNew);
+    MainForm.QueryNoAsk := False;
+  end;
+
   { validation and notes }
   ValStub := TValStub.Create;
   MainForm.WriteFile(Dir + 'vn.ods');

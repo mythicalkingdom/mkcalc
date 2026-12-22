@@ -1,11 +1,11 @@
 # Database queries
 
-A query fills a block of cells from a database, with a header row. PostgreSQL servers and SQLite files work.
+A query fills a block of cells from a database, with a header row. PostgreSQL and MariaDB servers and SQLite files work (MySQL servers should too, but are not tested).
 
 ## Set up
 
-1. Data > Database Connections...: give the connection a name (for example `sales`) and its type. For PostgreSQL fill in the
-   server (empty for the local socket), port (empty for the usual one), database and user; for SQLite choose the file.
+1. Data > Database Connections...: give the connection a name (for example `sales`) and its type. For a server fill in the
+   server (empty for the local socket; with MariaDB `localhost` is the socket too), port (empty for the usual one), database and user; for SQLite choose the file.
    Test tries it.
 2. Put the cursor where the result is to start, Data > Database Query..., write the SQL, Preview, OK.
 
@@ -14,9 +14,9 @@ Query forgets it and leaves the cells. A refresh is one Undo step.
 
 ## Passwords
 
-A PostgreSQL password is asked for when the server wants one. It is kept in the desktop's keyring, or only until mkcalc
+A server's password is asked for when the server wants one. It is kept in the desktop's keyring, or only until mkcalc
 is closed ("Ask each time"), and belongs to that user, server and database, so it is not offered to any other. It is
-never written to the workbook or to mkcalc's settings. A password in `~/.pgpass` is used too. Without a keyring (as on
+never written to the workbook or to mkcalc's settings. A password in `~/.pgpass` is used too (PostgreSQL). Without a keyring (as on
 Windows for now) it is kept only until mkcalc is closed.
 
 Use a database user that can only read: that protects the data whatever a query says.
@@ -29,7 +29,7 @@ is sent apart from the SQL, never pasted into it. An empty cell stops the query 
 
 ## Limits and safety
 
-* Only one statement, and only reading. An SQLite file is opened read-only; on PostgreSQL the statement runs in a
+* Only one statement, and only reading. An SQLite file is opened read-only; on a server the statement runs in a
   read-only transaction that is rolled back.
 * 5,000 rows. When there are more you are asked whether to fill the first 5,000.
 * What a database returns is never taken as a formula.
@@ -56,3 +56,11 @@ readings to see the row limit). With B1 holding `north`:
     where c.region = :region
     group by o.id, c.name
     order by o.id
+
+For MariaDB, `tools/sample-db-mysql.sql` makes the same data in tables named `sample_customers`, `sample_orders` and so
+on. The query above works with those names in place of `sample.customers` and the rest.
+
+## MariaDB and MySQL
+
+* Only `SELECT`, `WITH`, `VALUES` and `SHOW` are sent, never `INTO OUTFILE` or `/*! */` comments.
+* A column of `BOOLEAN` (`TINYINT(1)`) shows TRUE or FALSE.
