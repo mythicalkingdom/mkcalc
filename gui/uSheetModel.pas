@@ -50,7 +50,7 @@ function EditTextOf(sh: TSheet; r, c: Integer): string;
 
 implementation
 
-uses Math, uLimits, uFormula, uCsv, uCondFmt, uValidate;
+uses Math, uLimits, uFormula, uCsv, uCondFmt, uValidate, uTheme;
 
 function EditTextOf(sh: TSheet; r, c: Integer): string;
 var
@@ -112,8 +112,16 @@ begin
 end;
 
 function TSheetModel.CellNote(r, c: Integer): string;
+var
+  i: Integer;
+  q: TQueryDef;
 begin
   Result := FSheet.Layout.NoteAt(r + 1, c + 1);
+  if Result <> '' then exit;
+  i := FSheet.Layout.QueryAt(r + 1, c + 1);
+  if i < 0 then exit;
+  q := FSheet.Layout.Query(i);
+  if (q.R = r + 1) and (q.C = c + 1) then Result := 'Database query "' + q.Name + '" (' + q.Conn + ')';
 end;
 
 procedure TSheetModel.CellStyle(r, c: Integer; var st: TGridCellStyle);
@@ -125,6 +133,12 @@ var
   isNum: Boolean;
 begin
   s := FSheet.Layout.StyleOf(r + 1, c + 1);
+  if (FSheet.Layout.QueryCount > 0) and (s.BackColor < 0) then
+  begin
+    i := FSheet.Layout.QueryAt(r + 1, c + 1);
+    if (i >= 0) and (FSheet.Layout.Query(i).R = r + 1) and (FSheet.Layout.Query(i).Rows > 0) then
+      if Dark then s.BackColor := $2A3550 else s.BackColor := $E4EBF7;
+  end;
   if FSheet.Layout.CondCount > 0 then
   begin
     i := CondRuleAt(FSheet, r + 1, c + 1);

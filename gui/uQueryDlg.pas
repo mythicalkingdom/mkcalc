@@ -1,0 +1,501 @@
+unit uQueryDlg;
+{$mode objfpc}{$H+}
+{ Database queries: the window of the connections and the window of a query (SQL, parameter cells, preview). }
+
+interface
+
+uses
+  Classes, SysUtils, Forms, Controls, StdCtrls, ExtCtrls, Grids, Dialogs, LCLType, uTheme, uFlat,
+  uSheet, uWorkbook, uStyles, uCellHelper, uQuery, uDbConn;
+
+type
+  { the program runs a query for the preview: '' and the result, or why not }
+  TPreviewEvent = function(const q: TQueryDef; out res: TQueryResult): string of object;
+
+{ the user's connections; suggest is the name of one that a workbook asks for and does not exist yet }
+procedure ConnectionsDialog(Owner: TComponent; const dir: string; const suggest: string = '');
+
+{ q is the query to start with; True with q changed when OK was pressed }
+function QueryDialog(Owner: TComponent; const dir: string; var q: TQueryDef; preview: TPreviewEvent): Boolean;
+
+var
+  QueryPreviewOnOpen: Boolean = False;      { the self test: the dialog opens with its preview filled }
+
+implementation
+
+uses uLimits;
+
+type
+  TConnForm = class(TForm)
+  public
+    Dir: string;
+    List: TDbConnArray;
+    Cur: Integer;
+    LB: TListBox;
+    EName, EPath: TEdit;
+    Msg: TLabel;
+    procedure ShowList;
+    function Store: Boolean;
+    procedure Pick(Sender: TObject);
+    procedure AddNew(Sender: TObject);
+    procedure RemoveIt(Sender: TObject);
+    procedure Browse(Sender: TObject);
+    procedure Done(Sender: TObject);
+  end;
+
+procedure TConnForm.ShowList;
+var
+  i: Integer;
+begin
+  LB.Items.Clear;
+  for i := 0 to High(List) do LB.Items.Add(List[i].Name);
+  if Cur > High(List) then Cur := High(List);
+  LB.ItemIndex := Cur;
+  if Cur >= 0 then
+  begin
+    EName.Text := List[Cur].Name;
+    EPath.Text := List[Cur].Path;
+  end
+  else
+  begin
+    EName.Text := '';
+    EPath.Text := '';
+  end;
+end;
+
+{ what the fields hold goes into the list; False (with a message) when it cannot }
+function TConnForm.Store: Boolean;
+var
+  nm: string;
+  k: Integer;
+begin
+  Result := True;
+  Msg.Caption := '';
+  if Cur < 0 then exit;
+  nm := Trim(EName.Text);
+  k := FindConnection(List, nm);
+  if (nm = '') or (Pos(']', nm) > 0) or (Pos('[', nm) > 0) then Msg.Caption := 'The connection needs a name without [ or ]'
+  else if (k >= 0) and (k <> Cur) then Msg.Caption := 'There is already a connection of that name';
+  if Msg.Caption <> '' then exit(False);
+  List[Cur].Name := nm;
+  List[Cur].Path := Trim(EPath.Text);
+end;
+
+procedure TConnForm.Pick(Sender: TObject);
+var
+  want: Integer;
+begin
+  want := LB.ItemIndex;
+  if (want = Cur) or (want < 0) then exit;
+  if Store then Cur := want;
+  ShowList;
+end;
+
+procedure TConnForm.AddNew(Sender: TObject);
+var
+  i: Integer;
+  nm: string;
+begin
+  if not Store then exit;
+  i := 1;
+  repeat
+    nm := 'database';
+    if i > 1 then nm := nm + IntToStr(i);
+    Inc(i);
+  until FindConnection(List, nm) < 0;
+  SetLength(List, Length(List) + 1);
+  List[High(List)].Name := nm;
+  List[High(List)].Kind := 'sqlite';
+  List[High(List)].Path := '';
+  Cur := High(List);
+  ShowList;
+end;
+
+procedure TConnForm.RemoveIt(Sender: TObject);
+var
+  k: Integer;
+begin
+  if Cur < 0 then exit;
+  for k := Cur to High(List) - 1 do List[k] := List[k + 1];
+  SetLength(List, Length(List) - 1);
+  ShowList;
+end;
+
+procedure TConnForm.Browse(Sender: TObject);
+var
+  d: TOpenDialog;
+begin
+  d := TOpenDialog.Create(Self);
+  try
+    d.Title := 'SQLite database file';
+    d.Filter := 'SQLite databases|*.db;*.sqlite;*.sqlite3|All files|*';
+    if d.Execute then EPath.Text := d.FileName;
+  finally
+    d.Free;
+  end;
+end;
+
+procedure TConnForm.Done(Sender: TObject);
+begin
+  if not Store then exit;
+  SaveConnections(Dir, List);
+  ModalResult := mrOk;
+end;
+
+procedure ConnectionsDialog(Owner: TComponent; const dir: string; const suggest: string);
+var
+  f: TConnForm;
+begin
+  f := TConnForm.CreateNew(Owner);
+  try
+    f.Dir := dir;
+    f.List := LoadConnections(dir);
+    f.Scaled := False;
+    f.Caption := 'Database Connections';
+    f.BorderStyle := bsDialog;
+    f.Position := poOwnerFormCenter;
+    f.ClientWidth := S_(660);
+    f.ClientHeight := S_(330);
+    ThemeDialog(f);
+    f.LB := TListBox.Create(f);
+    f.LB.Parent := f;
+    f.LB.SetBounds(S_(20), S_(20), S_(180), S_(230));
+    f.LB.Font.Height := -S_(15);
+    f.LB.OnClick := @f.Pick;
+    FlatButton(f, 'Add', S_(20), S_(260), S_(85), False).OnClick := @f.AddNew;
+    FlatButton(f, 'Remove', S_(115), S_(260), S_(85), False).OnClick := @f.RemoveIt;
+    FlatLabel(f, 'Name', S_(220), S_(26));
+    f.EName := FlatField(f, S_(330), S_(20), S_(310));
+    FlatLabel(f, 'Type', S_(220), S_(72));
+    FlatLabel(f, 'SQLite (a file on this computer)', S_(340), S_(72));
+    FlatLabel(f, 'File', S_(220), S_(118));
+    f.EPath := FlatField(f, S_(330), S_(112), S_(230));
+    FlatButton(f, 'Browse', S_(570), S_(112), S_(70), False).OnClick := @f.Browse;
+    f.Msg := FlatLabel(f, '', S_(220), S_(170));
+    FlatButton(f, 'OK', S_(450), S_(284), S_(90), True).OnClick := @f.Done;
+    FlatButton(f, 'Cancel', S_(550), S_(284), S_(90), False, mrCancel);
+    f.Cur := FindConnection(f.List, suggest);
+    if (f.Cur < 0) and (suggest <> '') then
+    begin
+      SetLength(f.List, Length(f.List) + 1);
+      f.List[High(f.List)].Name := suggest;
+      f.List[High(f.List)].Kind := 'sqlite';
+      f.Cur := High(f.List);
+    end;
+    if (f.Cur < 0) and (Length(f.List) > 0) then f.Cur := 0;
+    f.ShowList;
+    f.ShowModal;
+    CloseFlatPopups;
+  finally
+    f.Free;
+  end;
+end;
+
+type
+  TParamRow = record
+    Name: string;
+    Panel: TPanel;
+    Cell: TEdit;
+    Nul: TCheckBox;
+  end;
+
+  TQueryForm = class(TForm)
+  public
+    Dir: string;
+    Q: TQueryDef;
+    Conns: TDbConnArray;
+    Preview: TPreviewEvent;
+    EName, EAnchor: TEdit;
+    CConn: TFlatCombo;
+    MSql: TMemo;
+    Box: TScrollBox;
+    Rows: array of TParamRow;
+    Gone: array of TQueryParam;       { what was chosen for names the SQL no longer shows, in case they come back }
+    Grid: TStringGrid;
+    Msg: TLabel;
+    Timer: TTimer;
+    procedure FillConns(const pick: string);
+    function Dialect: TSqlDialect;
+    procedure SqlChanged(Sender: TObject);
+    procedure ShowParams(Sender: TObject);
+    function Collect: Boolean;
+    procedure DoPreview(Sender: TObject);
+    procedure Connections(Sender: TObject);
+    procedure Done(Sender: TObject);
+  end;
+
+procedure TQueryForm.FillConns(const pick: string);
+var
+  i: Integer;
+begin
+  Conns := LoadConnections(Dir);
+  CConn.Items.Clear;
+  for i := 0 to High(Conns) do CConn.Items.Add(Conns[i].Name);
+  i := FindConnection(Conns, pick);
+  if (i < 0) and (pick = '') and (Length(Conns) > 0) then i := 0;
+  CConn.ItemIndex := i;
+end;
+
+function TQueryForm.Dialect: TSqlDialect;
+begin
+  if (CConn.ItemIndex >= 0) and (CConn.ItemIndex <= High(Conns)) then Result := DialectOf(Conns[CConn.ItemIndex].Kind)
+  else Result := DialectOf(Q.Kind);
+end;
+
+{ the parameters are looked for again a little after the typing stops }
+procedure TQueryForm.SqlChanged(Sender: TObject);
+begin
+  Timer.Enabled := False;
+  Timer.Enabled := True;
+end;
+
+procedure TQueryForm.ShowParams(Sender: TObject);
+var
+  names: TStringList;
+  native, err: string;
+  i, k, j, w: Integer;
+  row: TParamRow;
+  old: array of TQueryParam;
+
+  procedure Keep(const name, source: string; nul: Boolean);
+  var
+    n: Integer;
+  begin
+    for n := 0 to High(Gone) do
+      if SameText(Gone[n].Name, name) then
+      begin
+        Gone[n].Source := source;
+        Gone[n].EmptyNull := nul;
+        exit;
+      end;
+    SetLength(Gone, Length(Gone) + 1);
+    Gone[High(Gone)].Name := name;
+    Gone[High(Gone)].Source := source;
+    Gone[High(Gone)].EmptyNull := nul;
+  end;
+
+begin
+  Timer.Enabled := False;
+  names := TStringList.Create;
+  try
+    if not PrepareSql(MSql.Text, Dialect, native, names, err) then exit;       { half typed: leave the rows }
+    k := 0;
+    if names.Count = Length(Rows) then
+      while (k < names.Count) and SameText(names[k], Rows[k].Name) do Inc(k);
+    if (names.Count = Length(Rows)) and (k = names.Count) then exit;
+    for i := 0 to High(Rows) do
+    begin
+      Keep(Rows[i].Name, Rows[i].Cell.Text, Rows[i].Nul.Checked);
+      Rows[i].Panel.Free;
+    end;
+    SetLength(Rows, names.Count);
+    w := Box.Width;
+    for i := 0 to names.Count - 1 do
+    begin
+      row.Name := names[i];
+      row.Panel := TPanel.Create(Box);
+      row.Panel.Parent := Box;
+      row.Panel.BevelOuter := bvNone;
+      row.Panel.Color := Color;
+      row.Panel.SetBounds(0, i * S_(36), w - S_(20), S_(36));
+      FlatLabel(row.Panel, ':' + names[i], 0, S_(8));
+      FlatLabel(row.Panel, 'cell', S_(150), S_(8));
+      row.Cell := FlatField(row.Panel, S_(190), S_(2), S_(130));
+      row.Nul := TCheckBox.Create(row.Panel);
+      row.Nul.Parent := row.Panel;
+      row.Nul.Caption := 'Empty cell means NULL';
+      row.Nul.Font.Height := -S_(14);
+      row.Nul.SetBounds(S_(340), S_(6), S_(240), S_(24));
+      for j := 0 to High(Gone) do
+        if SameText(Gone[j].Name, names[i]) then
+        begin
+          row.Cell.Text := Gone[j].Source;
+          row.Nul.Checked := Gone[j].EmptyNull;
+        end;
+      Rows[i] := row;
+    end;
+  finally
+    names.Free;
+  end;
+end;
+
+{ the fields into Q; False (with a message) when something is missing }
+function TQueryForm.Collect: Boolean;
+var
+  g: TRange;
+  i: Integer;
+  native, err, at: string;
+  names: TStringList;
+  sh: TSheet;
+begin
+  Result := False;
+  Msg.Caption := '';
+  ShowParams(nil);
+  if (CConn.ItemIndex < 0) or (CConn.ItemIndex > High(Conns)) then
+  begin
+    Msg.Caption := 'Choose a connection (Connections... sets one up)';
+    exit;
+  end;
+  names := TStringList.Create;
+  try
+    if not PrepareSql(MSql.Text, Dialect, native, names, err) then begin Msg.Caption := err; exit; end;
+  finally
+    names.Free;
+  end;
+  at := Trim(EAnchor.Text);
+  sh := TSheet.Create;
+  try
+    if not ParseRangeText(sh, at, g) then
+    begin
+      Msg.Caption := 'The first cell must be written like A1';
+      exit;
+    end;
+  finally
+    sh.Free;
+  end;
+  Q.Name := Trim(EName.Text);
+  if Q.Name = '' then begin Msg.Caption := 'Give the query a name'; exit; end;
+  Q.Conn := Conns[CConn.ItemIndex].Name;
+  Q.Kind := Conns[CConn.ItemIndex].Kind;
+  Q.Sql := TrimRight(StringReplace(MSql.Text, #13, '', [rfReplaceAll]));
+  Q.R := g.R1;
+  Q.C := g.C1;
+  SetLength(Q.Params, Length(Rows));
+  for i := 0 to High(Rows) do
+  begin
+    Q.Params[i].Name := Rows[i].Name;
+    Q.Params[i].Source := Trim(Rows[i].Cell.Text);
+    Q.Params[i].EmptyNull := Rows[i].Nul.Checked;
+  end;
+  Result := True;
+end;
+
+procedure TQueryForm.DoPreview(Sender: TObject);
+const
+  Shown = 100;
+var
+  res: TQueryResult;
+  why: string;
+  i, j, n: Integer;
+  v: THelperValue;
+begin
+  if not Collect then exit;
+  why := Preview(Q, res);
+  Grid.RowCount := 1;
+  Grid.ColCount := 1;
+  Grid.Cells[0, 0] := '';
+  if why <> '' then begin Msg.Caption := why; exit; end;
+  n := Length(res.Rows);
+  if n > Shown then n := Shown;
+  Grid.ColCount := Length(res.Columns);
+  if Grid.ColCount = 0 then exit;
+  Grid.RowCount := n + 1;
+  Grid.FixedRows := 0;
+  for j := 0 to High(res.Columns) do Grid.Cells[j, 0] := res.Columns[j];
+  if Grid.RowCount > 1 then Grid.FixedRows := 1;
+  for i := 0 to n - 1 do
+    for j := 0 to High(res.Columns) do
+    begin
+      v := res.Rows[i][j];
+      case v.Kind of
+        hvEmpty: Grid.Cells[j, i + 1] := '';
+        hvNumber, hvBool: Grid.Cells[j, i + 1] := FloatToStr(v.Num);
+      else
+        Grid.Cells[j, i + 1] := v.Text;
+      end;
+    end;
+  if res.Truncated then Msg.Caption := 'More rows than the limit of ' + IntToStr(DefaultRowLimit)
+  else if Length(res.Rows) > Shown then Msg.Caption := IntToStr(Length(res.Rows)) + ' rows (the first ' + IntToStr(Shown) + ' shown)'
+  else Msg.Caption := IntToStr(Length(res.Rows)) + ' rows';
+end;
+
+procedure TQueryForm.Connections(Sender: TObject);
+var
+  was: string;
+begin
+  was := '';
+  if (CConn.ItemIndex >= 0) and (CConn.ItemIndex <= High(Conns)) then was := Conns[CConn.ItemIndex].Name;
+  ConnectionsDialog(Self, Dir);
+  FillConns(was);
+end;
+
+procedure TQueryForm.Done(Sender: TObject);
+begin
+  if Collect then ModalResult := mrOk;
+end;
+
+function QueryDialog(Owner: TComponent; const dir: string; var q: TQueryDef; preview: TPreviewEvent): Boolean;
+var
+  f: TQueryForm;
+  i: Integer;
+begin
+  Result := False;
+  f := TQueryForm.CreateNew(Owner);
+  try
+    f.Dir := dir;
+    f.Q := q;
+    f.Preview := preview;
+    f.Scaled := False;
+    f.Caption := 'Database Query';
+    f.BorderStyle := bsDialog;
+    f.Position := poOwnerFormCenter;
+    f.ClientWidth := S_(720);
+    f.ClientHeight := S_(660);
+    ThemeDialog(f);
+    FlatLabel(f, 'Name', S_(20), S_(24));
+    f.EName := FlatField(f, S_(120), S_(18), S_(200));
+    f.EName.Text := q.Name;
+    FlatLabel(f, 'First cell', S_(360), S_(24));
+    f.EAnchor := FlatField(f, S_(450), S_(18), S_(100));
+    f.EAnchor.Text := ColName(q.C) + IntToStr(q.R);
+    FlatLabel(f, 'Connection', S_(20), S_(68));
+    f.CConn := TFlatCombo.Create(f);
+    f.CConn.Parent := f;
+    f.CConn.SetBounds(S_(120), S_(62), S_(300), S_(32));
+    f.FillConns(q.Conn);
+    FlatButton(f, 'Connections...', S_(440), S_(62), S_(130), False).OnClick := @f.Connections;
+    FlatLabel(f, 'SQL (write a value from a cell as :name)', S_(20), S_(106));
+    f.MSql := FlatMemo(f, S_(20), S_(132), S_(680), S_(160));
+    f.MSql.Font.Name := 'Monospace';
+    f.MSql.ScrollBars := ssAutoVertical;
+    f.MSql.Text := q.Sql;
+    f.Box := TScrollBox.Create(f);
+    f.Box.Parent := f;
+    f.Box.BorderStyle := bsNone;
+    f.Box.SetBounds(S_(20), S_(302), S_(680), S_(112));
+    f.Timer := TTimer.Create(f);
+    f.Timer.Enabled := False;
+    f.Timer.Interval := 400;
+    f.Timer.OnTimer := @f.ShowParams;
+    SetLength(f.Gone, Length(q.Params));
+    for i := 0 to High(q.Params) do f.Gone[i] := q.Params[i];
+    FlatButton(f, 'Preview', S_(20), S_(422), S_(100), False).OnClick := @f.DoPreview;
+    f.Msg := FlatLabel(f, '', S_(136), S_(430));
+    f.Grid := TStringGrid.Create(f);
+    f.Grid.Parent := f;
+    f.Grid.SetBounds(S_(20), S_(462), S_(680), S_(140));
+    f.Grid.FixedCols := 0;
+    f.Grid.FixedRows := 0;
+    f.Grid.RowCount := 1;
+    f.Grid.ColCount := 1;
+    f.Grid.DefaultColWidth := S_(120);
+    f.Grid.Font.Height := -S_(14);
+    f.Grid.Options := f.Grid.Options - [goRangeSelect] + [goColSizing];
+    FlatButton(f, 'OK', S_(510), S_(614), S_(90), True).OnClick := @f.Done;
+    FlatButton(f, 'Cancel', S_(610), S_(614), S_(90), False, mrCancel);
+    f.MSql.OnChange := @f.SqlChanged;
+    f.ShowParams(nil);
+    f.ActiveControl := f.MSql;
+    if QueryPreviewOnOpen then f.DoPreview(nil);
+    if f.ShowModal = mrOk then
+    begin
+      q := f.Q;
+      Result := True;
+    end;
+    CloseFlatPopups;
+  finally
+    f.Free;
+  end;
+end;
+
+end.

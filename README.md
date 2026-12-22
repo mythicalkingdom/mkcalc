@@ -30,6 +30,10 @@ reopening as ODS, XLSX and CSV, the tool strip) and can save a picture of it.
 Helpers > Helper Programs... adds commands from your own programs, which return one value or a block of cells. See
 docs/HELPERS.md; an example is in tools/helpers/example.py (installed as /usr/share/mkcalc/helpers/example.py).
 
+## Database queries
+
+Data > Database Query... fills cells from an SQL query (SQLite in this version). See docs/DATABASE.md.
+
 ## Not there yet
 
-Charts and data connections. See docs/PLAN.md.
+Charts, and PostgreSQL connections. See docs/PLAN.md.

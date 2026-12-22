@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFilter, uValidate, uSheetModel;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -120,6 +120,10 @@ var
   ps: TSheetPageSetup;
   cq: TCondRule;
   cs: TGridCellStyle;
+  dq: TQueryDef;
+  conns: TDbConnArray;
+  once: Boolean;
+  dbOut: string;
 begin
   g := MainForm.Grid;
   Dir := GetTempDir + 'mkcalc-test' + IntToStr(GetProcessID) + PathDelim;
@@ -458,6 +462,68 @@ begin
   DeleteFile(IncludeTrailingPathDelimiter(SettingsDir) + 'helpers.txt');
   MainForm.LoadHelpers;
   MainForm.WriteFile(Dir + 'hp.ods');
+
+  { database queries }
+  MainForm.WriteFile(Dir + 'db.ods');
+  MainForm.Run(cmNew);
+  ForceDirectories(SettingsDir);
+  DeleteFile(Dir + 'q.db');
+  DeleteFile(IncludeTrailingPathDelimiter(SettingsDir) + 'connections.ini');
+  DeleteFile(IncludeTrailingPathDelimiter(SettingsDir) + 'trusted-queries.txt');
+  if RunCommand('sqlite3', [Dir + 'q.db', 'create table o(id integer, region text, amount real);' +
+    'insert into o values(1,''north'',10),(2,''south'',20),(3,''north'',30);'], dbOut) then
+  begin
+    SetLength(conns, 1);
+    conns[0].Name := 'shop'; conns[0].Kind := 'sqlite'; conns[0].Path := Dir + 'q.db';
+    SaveConnections(SettingsDir, conns);
+    MainForm.QueryNoAsk := True;
+    Put(0, 1, 'north');
+    dq := Default(TQueryDef);
+    dq.Name := 'orders'; dq.Conn := 'shop'; dq.Kind := 'sqlite';
+    dq.Sql := 'select id, amount from o where region = :region order by id';
+    dq.R := 3; dq.C := 1;
+    SetLength(dq.Params, 1);
+    dq.Params[0].Name := 'region'; dq.Params[0].Source := 'B1';
+    once := True;
+    Check(MainForm.ApplyQuery(0, -1, dq, 'Database Query', once), 'a query fills cells: ' + MainForm.LastQueryError);
+    Check((g.Model.CellText(2, 0) = 'id') and (g.Model.CellText(3, 1) = '10') and (g.Model.CellText(4, 0) = '3'), 'header and rows');
+    Check(Pos('orders', g.Model.CellNote(2, 0)) > 0, 'the first cell is marked');
+    Put(0, 1, 'south');
+    once := True;
+    Check(MainForm.RefreshQuery(0, 0, once), 'refresh: ' + MainForm.LastQueryError);
+    Check((g.Model.CellText(3, 0) = '2') and (g.Model.CellText(4, 0) = ''), 'a shorter result leaves no old rows');
+    MainForm.Run(cmUndo);
+    Check((g.Model.CellText(3, 0) = '1') and (g.Model.CellText(4, 0) = '3'), 'one Undo brings the old result back');
+    Put(0, 1, '');
+    once := True;
+    Check(not MainForm.RefreshQuery(0, 0, once) and (Pos('empty', MainForm.LastQueryError) > 0), 'an empty parameter stops: ' + MainForm.LastQueryError);
+    Check(g.Model.CellText(3, 0) = '1', 'and leaves the result alone');
+    Put(0, 1, 'north');
+    g.SelectCell(3, 0);
+    Put(0, 4, 'beside');
+    MainForm.WriteFile(Dir + 'db2.ods');
+    MainForm.OpenUser(Dir + 'db2.ods');
+    once := True;
+    Check(MainForm.RefreshQuery(0, 0, once), 'the query is kept in the file: ' + MainForm.LastQueryError);
+    if Shot2 <> '' then
+    begin
+      g.SelectCell(3, 0);
+      QueryPreviewOnOpen := True;
+      AboutShot.FileName := Shot2 + '.query.png';
+      Application.QueueAsyncCall(@AboutShot.Take, 0);
+      MainForm.Run(cmQueryEdit);
+      QueryPreviewOnOpen := False;
+      AboutShot.FileName := Shot2 + '.conn.png';
+      Application.QueueAsyncCall(@AboutShot.Take, 0);
+      MainForm.Run(cmDbConnections);
+      MainForm.ActiveControl := g;
+      g.SetFocus;
+      SnapForm(MainForm, Shot2 + '.result.png');
+    end;
+    MainForm.WriteFile(Dir + 'db3.ods');
+    MainForm.Run(cmNew);
+    MainForm.QueryNoAsk := False;
+  end;
 
   { validation and notes }
   ValStub := TValStub.Create;

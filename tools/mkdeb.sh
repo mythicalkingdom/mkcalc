@@ -45,6 +45,7 @@ Section: math
 Priority: optional
 Architecture: $ARCH
 Depends: libc6, libgtk2.0-0t64 | libgtk2.0-0
+Recommends: libsqlite3-0
 Suggests: python3, fonts-crosextra-carlito, fonts-liberation, fonts-noto-core, fonts-dejavu-core
 Installed-Size: $SIZE
 Maintainer: $MAINT

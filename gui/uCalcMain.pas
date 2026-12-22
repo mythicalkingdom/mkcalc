@@ -6,14 +6,14 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
 
 type
   TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmOpen, cmPrint, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -42,6 +42,11 @@ type
     FHelperCmds, FHelperKeys: TStringList;    { the helpers file: command lines, and 'combo|helper/action' }
     FHelperBusy: Boolean;                     { a helper is running: nothing else is taken from the keys or menus }
     FHelperNoAsk: Boolean;
+    FQueryNoAsk: Boolean;          { the self test: no questions before a query runs or replaces cells }
+    FQueryCancel: Boolean;
+    FQueryStart: QWord;
+    FQueryWait: TForm;
+    FQueryError: string;
     FListCell: Boolean;      { the pop-up list under the cursor is the list of a validation rule, not an AutoFilter }
     FBorderItems: TStringList;
     FFuncs: TStringList;
@@ -165,12 +170,31 @@ type
     procedure ApplyNumberFormat(const code: string);
     procedure InsertDelete(Cmd: TCmd);
     function ParseAddress(const s: string; out r, c: Integer): Boolean;
+    function QueryCancelCheck: Boolean;
+    procedure QueryCancelClick(Sender: TObject);
+    function FetchQuery(const q: TQueryDef; const conn: TDbConn; out res: TQueryResult; out used: string): string;
+    function PreviewQuery(const q: TQueryDef; out res: TQueryResult): string;
+    function QueryConnection(const q: TQueryDef; out conn: TDbConn): Boolean;
+    function QueryAtCursor(out idx: Integer): Boolean;
+    procedure DoQueryNew;
+    procedure DoQueryEdit;
+    procedure DoQueryRemove;
+    procedure DoQueryRefresh;
+    procedure DoQueryRefreshAll;
+    function QueryNotes(sheetNo, idx: Integer): string;
   public
     { reads the helpers file again and fills the Helpers menu; runs an action of a helper on the selection }
     procedure LoadHelpers;
     procedure RunHelperAction(HelperIdx, ActionIdx: Integer);
     { set by a test: do not ask before a helper's block replaces cells }
     property HelperNoAsk: Boolean read FHelperNoAsk write FHelperNoAsk;
+    { runs q and puts the result on a sheet: idx is the query it replaces, -1 a new one.  True when cells were filled;
+      otherwise LastQueryError says why ('' when the user said no) }
+    function ApplyQuery(sheetNo, idx: Integer; const q: TQueryDef; const what: string; var firstUndo: Boolean): Boolean;
+    function RefreshQuery(sheetNo, idx: Integer; var firstUndo: Boolean): Boolean;
+    function QueryDir: string;
+    property QueryNoAsk: Boolean read FQueryNoAsk write FQueryNoAsk;
+    property LastQueryError: string read FQueryError;
     procedure StartWindow(const fn: string);
     function PrintToPdf(const fn: string; const Ps: TSheetPageSetup; Selection: Boolean): Integer;
     procedure RecentAdd(const fn: string);
@@ -505,6 +529,13 @@ begin
   Item('Hide Rows', cmHideRows);
   Item('Hide Columns', cmHideCols);
   Item('Unhide', cmUnhide);
+  FMenu.AddSep;
+  Item('Database Query...', cmQuery);
+  Item('Edit Query...', cmQueryEdit);
+  Item('Refresh Query', cmQueryRefresh);
+  Item('Refresh All Queries', cmQueryRefreshAll);
+  Item('Remove Query', cmQueryRemove);
+  Item('Database Connections...', cmDbConnections);
   FMenu.AddMenu('Helpers', 'P');
   Item('Helper Programs...', cmHelpers);
   FMenu.AddMenu('Help', 'H');
@@ -1448,6 +1479,11 @@ begin
   FStatus.LeftText := FBook.Names[FCurrent];
   if FGrid.Zoom <> 100 then FStatus.LeftText := FStatus.LeftText + '    ' + IntToStr(FGrid.Zoom) + '%';
   FStatus.RightText := s;
+  if (s = '') and (ActiveSheet.Layout.QueryCount > 0) then
+  begin
+    ctx.Count := ActiveSheet.Layout.QueryAt(FGrid.Row + 1, FGrid.Col + 1);
+    if ctx.Count >= 0 then FStatus.RightText := QueryNotes(FCurrent, ctx.Count);
+  end;
 end;
 
 procedure TMainForm.GridSelect(Sender: TObject);
@@ -3005,6 +3041,12 @@ begin
     cmValidation: DoValidation;
     cmHelpers: ManageHelpers;
     cmNote: DoNote;
+    cmQuery: DoQueryNew;
+    cmQueryEdit: DoQueryEdit;
+    cmQueryRefresh: DoQueryRefresh;
+    cmQueryRefreshAll: DoQueryRefreshAll;
+    cmQueryRemove: DoQueryRemove;
+    cmDbConnections: begin ConnectionsDialog(Self, QueryDir); FGrid.SetFocus; end;
     cmNames: DoNames;
     cmCondFormat: DoCondFormat;
     cmFunction2: DoFunctionWizard;
@@ -3110,6 +3152,370 @@ begin
       end;
   end;
   if (Cmd in [cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight, cmFreeze, cmUnfreeze, cmWrap, cmBorderBox, cmBorderNone, cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtMoney, cmFmtDate, cmFmtTime, cmCopy, cmPaste, cmPasteSpecial, cmCut, cmClear]) and not FGrid.Editing then FGrid.SetFocus;
+end;
+
+{ ---------------------------------------------------------------- database queries }
+
+function TMainForm.QueryDir: string;
+begin
+  if SettingsDir <> '' then Result := SettingsDir else Result := GetAppConfigDir(False);
+end;
+
+{ what the status line says about a query }
+function TMainForm.QueryNotes(sheetNo, idx: Integer): string;
+var
+  q: TQueryDef;
+  names: TStringList;
+  values: TQueryValues;
+  native, err: string;
+begin
+  q := FBook[sheetNo].Layout.Query(idx);
+  Result := 'Query "' + q.Name + '"';
+  if q.Rows = 0 then exit(Result + ' has not been run: Data > Refresh Query');
+  names := TStringList.Create;
+  try
+    if PrepareSql(q.Sql, DialectOf(q.Kind), native, names, err) then
+      if not ParamValues(FBook, FBook.Names[sheetNo], q, names, values, err) or (ValuesText(values) <> q.Used) then
+        Result := Result + ' is out of date';
+  finally
+    names.Free;
+  end;
+  if q.Incomplete then Result := Result + ' is incomplete (row limit)';
+  Result := Result + ': changes typed into it are lost on refresh';
+end;
+
+procedure TMainForm.QueryCancelClick(Sender: TObject);
+begin
+  FQueryCancel := True;
+end;
+
+{ asked while a query runs: the window stays painted, and after a moment there is a Cancel button }
+function TMainForm.QueryCancelCheck: Boolean;
+begin
+  if (FQueryWait = nil) and (GetTickCount64 - FQueryStart > 700) then
+  begin
+    FQueryWait := TForm.CreateNew(Self);
+    FQueryWait.Scaled := False;
+    FQueryWait.Caption := 'Database Query';
+    FQueryWait.BorderStyle := bsDialog;
+    FQueryWait.Position := poOwnerFormCenter;
+    FQueryWait.FormStyle := fsStayOnTop;
+    FQueryWait.ClientWidth := S_(300);
+    FQueryWait.ClientHeight := S_(110);
+    ThemeDialog(FQueryWait);
+    FlatLabel(FQueryWait, 'Running the query...', S_(20), S_(20));
+    FlatButton(FQueryWait, 'Cancel', S_(190), S_(60), S_(90), False).OnClick := @QueryCancelClick;
+    FQueryWait.Show;
+  end;
+  Application.ProcessMessages;
+  Result := FQueryCancel;
+end;
+
+{ '' and the rows, or why not.  used: the parameter values, to tell later whether they changed }
+function TMainForm.FetchQuery(const q: TQueryDef; const conn: TDbConn; out res: TQueryResult; out used: string): string;
+var
+  names: TStringList;
+  values: TQueryValues;
+  native: string;
+  sheetName: string;
+begin
+  res := Default(TQueryResult);
+  used := '';
+  sheetName := FBook.Names[FCurrent];
+  names := TStringList.Create;
+  try
+    if not PrepareSql(q.Sql, DialectOf(conn.Kind), native, names, Result) then exit;
+    if not ParamValues(FBook, sheetName, q, names, values, Result) then exit;
+  finally
+    names.Free;
+  end;
+  used := ValuesText(values);
+  FQueryCancel := False;
+  FQueryStart := GetTickCount64;
+  FHelperBusy := True;
+  Enabled := False;
+  Screen.Cursor := crHourGlass;
+  try
+    res := RunOnConnection(conn, native, values, DefaultRowLimit, @QueryCancelCheck);
+  finally
+    Screen.Cursor := crDefault;
+    FreeAndNil(FQueryWait);
+    Enabled := True;
+    FHelperBusy := False;
+  end;
+  if res.Cancelled then Result := 'The query was cancelled.' else Result := res.Error;
+end;
+
+function TMainForm.PreviewQuery(const q: TQueryDef; out res: TQueryResult): string;
+var
+  list: TDbConnArray;
+  used: string;
+  i: Integer;
+begin
+  list := LoadConnections(QueryDir);
+  i := FindConnection(list, q.Conn);
+  if i < 0 then exit('There is no connection ' + q.Conn);
+  Result := FetchQuery(q, list[i], res, used);
+end;
+
+{ the connection a query asks for; offers to set it up when the user has none of that name }
+function TMainForm.QueryConnection(const q: TQueryDef; out conn: TDbConn): Boolean;
+var
+  list: TDbConnArray;
+  i: Integer;
+begin
+  Result := False;
+  list := LoadConnections(QueryDir);
+  i := FindConnection(list, q.Conn);
+  if (i < 0) and not FQueryNoAsk then
+    if MessageDlg('Database Query', 'The query "' + q.Name + '" needs a database connection called "' + q.Conn +
+      '", which you have not set up. Set it up now?', mtConfirmation, [mbYes, mbNo], 0) = mrYes then
+    begin
+      ConnectionsDialog(Self, QueryDir, q.Conn);
+      list := LoadConnections(QueryDir);
+      i := FindConnection(list, q.Conn);
+    end;
+  if i < 0 then
+  begin
+    FQueryError := 'There is no connection called "' + q.Conn + '".';
+    exit;
+  end;
+  if (q.Kind <> '') and (list[i].Kind <> q.Kind) then
+  begin
+    FQueryError := 'The query is written for ' + q.Kind + ', but the connection "' + q.Conn + '" is ' + list[i].Kind + '.';
+    exit;
+  end;
+  conn := list[i];
+  Result := True;
+end;
+
+function TMainForm.ApplyQuery(sheetNo, idx: Integer; const q: TQueryDef; const what: string; var firstUndo: Boolean): Boolean;
+var
+  sh: TSheet;
+  conn: TDbConn;
+  res: TQueryResult;
+  old, def: TQueryDef;
+  used, err: string;
+  moved: Boolean;
+  over, i, j: Integer;
+  area: TRange;
+
+  procedure RememberArea(const g: TRange);
+  begin
+    if firstUndo then FUndo.Remember(what, sh, g) else FUndo.RememberAlso(what, sh, g);
+    firstUndo := False;
+  end;
+
+  { the definition is kept although nothing was filled, so that it can be put right }
+  procedure KeepDefinition;
+  var
+    d: TQueryDef;
+  begin
+    if what = 'Refresh Query' then exit;
+    d := q;
+    if idx >= 0 then
+    begin
+      d.R := old.R; d.C := old.C; d.Rows := old.Rows; d.Cols := old.Cols;
+      d.Used := old.Used; d.Incomplete := old.Incomplete;
+    end;
+    RememberArea(NormRange(d.R, d.C, d.R, d.C));
+    if idx >= 0 then sh.Layout.SetQuery(idx, d) else sh.Layout.AddQuery(d);
+    Model.Changed;
+    Touch;
+  end;
+
+begin
+  Result := False;
+  FQueryError := '';
+  sh := FBook[sheetNo];
+  old := Default(TQueryDef);
+  if idx >= 0 then old := sh.Layout.Query(idx);
+  if not QueryConnection(q, conn) then begin KeepDefinition; exit; end;
+  { FetchQuery reads parameter cells without a sheet name from the current sheet }
+  if sheetNo <> FCurrent then SelectSheet(sheetNo);
+  err := FetchQuery(q, conn, res, used);
+  if err <> '' then
+  begin
+    FQueryError := err;
+    KeepDefinition;
+    exit;
+  end;
+  if res.Truncated and not FQueryNoAsk then
+    if MessageDlg('Database Query', 'The query "' + q.Name + '" returns more than ' + IntToStr(DefaultRowLimit) +
+      ' rows. A part of a result gives wrong totals. Fill the first ' + IntToStr(DefaultRowLimit) + ' anyway?',
+      mtWarning, [mbYes, mbNo], 0) <> mrYes then
+    begin
+      KeepDefinition;
+      exit;
+    end;
+  moved := (idx >= 0) and ((old.R <> q.R) or (old.C <> q.C));
+  def := q;
+  def.Rows := 0;
+  def.Cols := 0;
+  if (idx >= 0) and not moved then begin def.Rows := old.Rows; def.Cols := old.Cols; end;
+  over := QueryOverwrites(sh, def, res);
+  if (over > 0) and not FQueryNoAsk then
+    if MessageDlg('Database Query', 'The result fills ' + IntToStr(Length(res.Rows) + 1) + ' rows by ' + IntToStr(Length(res.Columns)) +
+      ' columns and replaces ' + IntToStr(over) + ' cells that hold something. Continue?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then
+    begin
+      KeepDefinition;
+      exit;
+    end;
+  area := NormRange(def.R, def.C, Min(MaxRow, def.R + Max(Length(res.Rows), def.Rows - 1)),
+    Min(MaxCol, def.C + Max(Length(res.Columns), def.Cols) - 1));
+  RememberArea(area);
+  if moved and (old.Rows > 0) then
+  begin
+    RememberArea(NormRange(old.R, old.C, old.R + old.Rows - 1, old.C + old.Cols - 1));
+    for i := old.R to old.R + old.Rows - 1 do
+      for j := old.C to old.C + old.Cols - 1 do
+        if sh.Find(i, j) <> nil then sh.Put(i, j, '');
+  end;
+  err := PutQueryResult(sh, def, res);
+  if err <> '' then
+  begin
+    FQueryError := err;
+    exit;
+  end;
+  def.Used := used;
+  if idx >= 0 then sh.Layout.SetQuery(idx, def) else sh.Layout.AddQuery(def);
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+  Result := True;
+end;
+
+{ runs a query again as it is, asking first when it is one the user has not agreed to run }
+function TMainForm.RefreshQuery(sheetNo, idx: Integer; var firstUndo: Boolean): Boolean;
+var
+  q: TQueryDef;
+  conn: TDbConn;
+begin
+  Result := False;
+  FQueryError := '';
+  q := FBook[sheetNo].Layout.Query(idx);
+  if not QueryConnection(q, conn) then exit;
+  if not FQueryNoAsk and not QueryTrusted(QueryDir, q, conn) then
+  begin
+    if MessageDlg('Run this query?', 'This workbook wants to run this query on your connection "' + conn.Name +
+      '". Run it only if you trust where the file came from.' + LineEnding + LineEnding + Copy(q.Sql, 1, 1500),
+      mtWarning, [mbYes, mbNo], 0) <> mrYes then exit;
+    TrustQuery(QueryDir, q, conn);
+  end;
+  Result := ApplyQuery(sheetNo, idx, q, 'Refresh Query', firstUndo);
+end;
+
+function TMainForm.QueryAtCursor(out idx: Integer): Boolean;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  idx := ActiveSheet.Layout.QueryAt(FGrid.Row + 1, FGrid.Col + 1);
+  Result := idx >= 0;
+  if not Result then
+    MessageDlg('Database Query', 'Put the cursor in the result of a query first.', mtInformation, [mbOK], 0);
+end;
+
+procedure TMainForm.DoQueryNew;
+var
+  q: TQueryDef;
+  conn: TDbConn;
+  n, i: Integer;
+  taken, first: Boolean;
+begin
+  CloseFlatPopups;
+  if FGrid.Editing then FGrid.CommitEdit;
+  if ActiveSheet.Layout.QueryAt(FGrid.Row + 1, FGrid.Col + 1) >= 0 then
+  begin
+    DoQueryEdit;
+    Exit;
+  end;
+  q := Default(TQueryDef);
+  q.R := FGrid.Row + 1;
+  q.C := FGrid.Col + 1;
+  n := 0;
+  repeat
+    Inc(n);
+    q.Name := 'query' + IntToStr(n);
+    taken := False;
+    for i := 0 to ActiveSheet.Layout.QueryCount - 1 do
+      if SameText(ActiveSheet.Layout.Query(i).Name, q.Name) then taken := True;
+  until not taken;
+  if QueryDialog(Self, QueryDir, q, @PreviewQuery) then
+  begin
+    if QueryConnection(q, conn) then TrustQuery(QueryDir, q, conn);
+    first := True;
+    if not ApplyQuery(FCurrent, -1, q, 'Database Query', first) and (FQueryError <> '') then
+      MessageDlg('Database Query', FQueryError, mtError, [mbOK], 0);
+  end;
+  FGrid.SetFocus;
+end;
+
+procedure TMainForm.DoQueryEdit;
+var
+  q: TQueryDef;
+  conn: TDbConn;
+  idx: Integer;
+  first: Boolean;
+begin
+  CloseFlatPopups;
+  if not QueryAtCursor(idx) then Exit;
+  q := ActiveSheet.Layout.Query(idx);
+  if QueryDialog(Self, QueryDir, q, @PreviewQuery) then
+  begin
+    if QueryConnection(q, conn) then TrustQuery(QueryDir, q, conn);
+    first := True;
+    if not ApplyQuery(FCurrent, idx, q, 'Edit Query', first) and (FQueryError <> '') then
+      MessageDlg('Database Query', FQueryError, mtError, [mbOK], 0);
+  end;
+  FGrid.SetFocus;
+end;
+
+procedure TMainForm.DoQueryRefresh;
+var
+  idx: Integer;
+  first: Boolean;
+begin
+  if not QueryAtCursor(idx) then Exit;
+  first := True;
+  if not RefreshQuery(FCurrent, idx, first) and (FQueryError <> '') then
+    MessageDlg('Database Query', FQueryError, mtError, [mbOK], 0);
+  FGrid.SetFocus;
+end;
+
+procedure TMainForm.DoQueryRefreshAll;
+var
+  s, i, home: Integer;
+  first: Boolean;
+  failed: string;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  home := FCurrent;
+  first := True;           { all of them are one step to undo }
+  failed := '';
+  for s := 0 to FBook.Count - 1 do
+    for i := 0 to FBook[s].Layout.QueryCount - 1 do
+      if not RefreshQuery(s, i, first) and (FQueryError <> '') then
+        failed := failed + FBook[s].Layout.Query(i).Name + ': ' + FQueryError + LineEnding;
+  if home <> FCurrent then SelectSheet(home);
+  if failed <> '' then MessageDlg('Database Query', failed, mtError, [mbOK], 0);
+  FGrid.SetFocus;
+end;
+
+{ the query goes; what it filled stays as ordinary cells }
+procedure TMainForm.DoQueryRemove;
+var
+  idx: Integer;
+  q: TQueryDef;
+begin
+  if not QueryAtCursor(idx) then Exit;
+  q := ActiveSheet.Layout.Query(idx);
+  FUndo.Remember('Remove Query', ActiveSheet, NormRange(q.R, q.C, q.R, q.C));
+  ActiveSheet.Layout.DeleteQuery(idx);
+  Model.Changed;
+  Touch;
+  UpdateStatus;
+  FGrid.SetFocus;
 end;
 
 end.
