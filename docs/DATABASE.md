@@ -54,9 +54,12 @@ button moves between them, and Remove query drops the one on show.
 - Rows that are the same are shown once. Tick "keep rows that are the same" to have all of them (`union all`), for example
   when the rows are to be added up.
 
-Use this SQL puts the result into the query window, where it can be changed. The builder writes SQL but never reads it: its
-choices last while the query window is open, and it replaces SQL that was typed or changed (it asks first). Edit such
-a query by hand. Calculated columns, such as quantity times price, are added by hand too.
+Use this SQL puts the result into the query window. The builder writes SQL but never reads it. Instead, its choices are
+saved in the workbook with the query, so Build opens them again, also after closing the file. Once the SQL is changed by
+hand, Build is greyed out: the builder would not know about the change. Back to built SQL drops the hand edits (it asks
+first); undoing them in the SQL box does the same. SQL that never came from the builder has to be cleared before Build can
+be used. Calculated columns, such as quantity times price, are such hand edits. The choices are saved in ODS files only,
+like the query itself. If a table or column they name is gone, the builder says so and offers to start afresh.
 
 ## Values from cells
 

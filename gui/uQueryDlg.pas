@@ -443,9 +443,14 @@ type
     TreeMsg: TLabel;
     Tables: TDbTables;
     TablesOf: string;                { the connection they are of; '' none read }
-    { the builder: its choices are kept while the window is open }
-    Made: TBuildUnion;
-    MadeFor, MadeSql: string;        { the connection they are about, and the SQL they gave }
+    { the builder: its choices and the SQL they gave go with the query.  SQL that differs is edited by hand,
+      and the builder is then not to be used over it }
+    Made, MadeSql: string;
+    BBuild, BBack: TBCButton;
+    BuildNote: TLabel;
+    function ByHand: Boolean;
+    procedure ShowBuildState;
+    procedure BackToBuilt(Sender: TObject);
     procedure Build(Sender: TObject);
     function OwnQuery(const conn: TDbConn; const sql: string; out res: TQueryResult): Boolean;
     function LoadCatalog: Boolean;
@@ -489,6 +494,33 @@ procedure TQueryForm.SqlChanged(Sender: TObject);
 begin
   Timer.Enabled := False;
   Timer.Enabled := True;
+  ShowBuildState;
+end;
+
+function TQueryForm.ByHand: Boolean;
+begin
+  Result := (Trim(MSql.Text) <> '') and ((Made = '') or not SameSql(MSql.Text, MadeSql));
+end;
+
+procedure TQueryForm.ShowBuildState;
+var
+  hand: Boolean;
+begin
+  hand := ByHand;
+  BBuild.Enabled := not hand;
+  BBack.Visible := hand and (Made <> '');
+  if not hand then BuildNote.Caption := ''
+  else if Made <> '' then BuildNote.Caption := 'SQL edited by hand: the builder is off'
+  else BuildNote.Caption := 'SQL written by hand: clear it to use the builder';
+end;
+
+procedure TQueryForm.BackToBuilt(Sender: TObject);
+begin
+  if MessageDlg('Database Query', 'Drop what was changed by hand and go back to the SQL the builder made?',
+    mtConfirmation, [mbYes, mbNo], 0) <> mrYes then exit;
+  MSql.Text := MadeSql;
+  ShowParams(nil);
+  ShowBuildState;
 end;
 
 procedure TQueryForm.ShowParams(Sender: TObject);
@@ -603,6 +635,8 @@ begin
   Q.Sql := TrimRight(StringReplace(MSql.Text, #13, '', [rfReplaceAll]));
   Q.R := g.R1;
   Q.C := g.C1;
+  Q.Built := Made;
+  Q.BuiltSql := MadeSql;
   SetLength(Q.Params, Length(Rows));
   for i := 0 to High(Rows) do
   begin
@@ -729,7 +763,6 @@ begin
   if not OwnQuery(conn, CatalogSql(DialectOf(conn.Kind)), res) then exit;
   Tables := CatalogTables(res);
   TablesOf := conn.Name;
-  MadeFor := '';                     { the builder's choices are numbered by the list }
   Result := True;
 end;
 
@@ -753,6 +786,9 @@ var
   sql: string;
   i: Integer;
   conn: TDbConn;
+  u: TBuildUnion;
+  cells: array of TQueryParam;
+  why: string;
 begin
   Msg.Caption := '';
   if (CConn.ItemIndex < 0) or (CConn.ItemIndex > High(Conns)) then
@@ -767,14 +803,33 @@ begin
     Msg.Caption := 'There are no tables this login can read';
     exit;
   end;
-  if (Trim(MSql.Text) <> '') and ((MadeFor <> conn.Name) or (Trim(MSql.Text) <> Trim(MadeSql))) then
-    if MessageDlg('Query Builder', 'The builder does not read SQL. What it makes will replace the SQL in this window. Go on?',
-      mtConfirmation, [mbYes, mbNo], 0) <> mrYes then exit;
+  if ByHand then exit;
   if not OwnQuery(conn, KeysSql(DialectOf(conn.Kind)), res) then exit;
   keys := CatalogKeys(res, Tables);
-  if MadeFor <> conn.Name then Made := Default(TBuildUnion);
-  if not BuildDialog(Self, DialectOf(conn.Kind), Tables, keys, Made, sql, params) then exit;
-  MadeFor := conn.Name;
+  u := Default(TBuildUnion);
+  if Made <> '' then
+  begin
+    why := BuildFromText(Made, Tables, u);
+    if why <> '' then
+    begin
+      if MessageDlg('Query Builder', why + LineEnding + 'Start the builder afresh? What it makes will replace the SQL.',
+        mtConfirmation, [mbYes, mbNo], 0) <> mrYes then exit;
+    end
+    else
+    begin
+      { a cell changed in this window since stays changed }
+      SetLength(cells, Length(Rows));
+      for i := 0 to High(Rows) do
+      begin
+        cells[i] := Default(TQueryParam);
+        cells[i].Name := Rows[i].Name;
+        cells[i].Source := Rows[i].Cell.Text;
+      end;
+      TakeCells(DialectOf(conn.Kind), Tables, u, cells);
+    end;
+  end;
+  if not BuildDialog(Self, DialectOf(conn.Kind), Tables, keys, u, sql, params) then exit;
+  Made := BuildToText(Tables, u);
   MadeSql := sql;
   { the parameter rows are made again, with the cells chosen in the builder }
   for i := 0 to High(Rows) do Rows[i].Panel.Free;
@@ -783,6 +838,7 @@ begin
   for i := 0 to High(params) do Gone[i] := params[i];
   MSql.Text := sql;
   ShowParams(nil);
+  ShowBuildState;
   if MSql.CanFocus then MSql.SetFocus;
 end;
 
@@ -898,7 +954,10 @@ begin
     f.FillConns(q.Conn);
     FlatButton(f, 'Connections...', S_(440), S_(62), S_(130), False).OnClick := @f.Connections;
     FlatLabel(f, 'SQL (write a value from a cell as :name)', S_(20), S_(106));
-    FlatButton(f, 'Build...', S_(470), S_(97), S_(110), False).OnClick := @f.Build;
+    f.BBuild := FlatButton(f, 'Build...', S_(470), S_(97), S_(110), False);
+    f.BBuild.OnClick := @f.Build;
+    f.Made := q.Built;
+    f.MadeSql := q.BuiltSql;
     f.BTables := FlatButton(f, 'Tables', S_(590), S_(97), S_(110), False);
     f.BTables.OnClick := @f.ToggleTables;
     f.Browser := TPanel.Create(f);
@@ -942,6 +1001,10 @@ begin
     for i := 0 to High(q.Params) do f.Gone[i] := q.Params[i];
     FlatButton(f, 'Preview', S_(20), S_(422), S_(100), False).OnClick := @f.DoPreview;
     f.Msg := FlatLabel(f, '', S_(136), S_(430));
+    f.BuildNote := FlatLabel(f, '', S_(20), S_(622));
+    f.BuildNote.Font.Color := Theme.Muted;
+    f.BBack := FlatButton(f, 'Back to built SQL', S_(330), S_(614), S_(170), False);
+    f.BBack.OnClick := @f.BackToBuilt;
     f.Grid := TStringGrid.Create(f);
     f.Grid.Parent := f;
     f.Grid.SetBounds(S_(20), S_(462), S_(680), S_(140));
@@ -956,6 +1019,7 @@ begin
     FlatButton(f, 'Cancel', S_(610), S_(614), S_(90), False, mrCancel);
     f.MSql.OnChange := @f.SqlChanged;
     f.ShowParams(nil);
+    f.ShowBuildState;
     f.ActiveControl := f.MSql;
     if QueryPreviewOnOpen then f.DoPreview(nil);
     if QueryTablesOpen then
