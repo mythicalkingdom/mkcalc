@@ -71,15 +71,26 @@ var
 
 type
   TPasswordForm = class(TForm)
+    procedure Keys(Sender: TObject; var Key: Word; Shift: TShiftState);
   end;
+
+procedure TPasswordForm.Keys(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if Key = VK_RETURN then ModalResult := mrOk
+  else if Key = VK_ESCAPE then ModalResult := mrCancel
+  else exit;
+  Key := 0;
+end;
 
 function AskForPassword(Owner: TComponent; const conn: TDbConn; var password: string): Boolean;
 var
-  f: TForm;
+  f: TPasswordForm;
   e: TEdit;
 begin
-  f := TForm.CreateNew(Owner);
+  f := TPasswordForm.CreateNew(Owner);
   try
+    f.KeyPreview := True;
+    f.OnKeyDown := @f.Keys;
     f.Scaled := False;
     f.Caption := 'Database Password';
     f.BorderStyle := bsDialog;
@@ -103,7 +114,7 @@ end;
 function RunWithPassword(Owner: TComponent; const conn: TDbConn; const sql: string; const values: TQueryValues;
   limit: Integer; cancel: TCancelCheck; busy: TBusyEvent): TQueryResult;
 var
-  account, password: string;
+  account, password, why: string;
   need, typed: Boolean;
   tries: Integer;
 begin
@@ -112,7 +123,12 @@ begin
   if account <> '' then
   begin
     password := SessionPasswords.Values[account];
-    if (password = '') and not conn.AskPassword then password := KeyringLookup(account);
+    if (password = '') and not conn.AskPassword then
+    begin
+      { the keyring can take its time, to be unlocked for one: the dialog before this must not stay painted }
+      Application.ProcessMessages;
+      password := KeyringLookup(account);
+    end;
   end;
   typed := False;
   tries := 0;
@@ -137,9 +153,9 @@ begin
   if (account <> '') and Result.Ok and typed then
   begin
     SessionPasswords.Values[account] := password;
-    if not conn.AskPassword and not KeyringStore(account, 'mkcalc: ' + conn.Name, password) then
-      MessageDlg('Database Password', 'The password could not be put into the keyring. It is kept until mkcalc is closed.',
-        mtInformation, [mbOK], 0);
+    if not conn.AskPassword and not KeyringStore(account, 'mkcalc: ' + conn.Name, password, why) then
+      MessageDlg('Database Password', 'The password could not be put into the keyring (' + why +
+        '). It is kept until mkcalc is closed.', mtInformation, [mbOK], 0);
   end;
 end;
 

@@ -173,6 +173,7 @@ type
     function QueryCancelCheck: Boolean;
     procedure QueryCancelClick(Sender: TObject);
     procedure QueryBusy(busy: Boolean);
+    procedure TakeKeyboardBack;
     function FetchQuery(const q: TQueryDef; const conn: TDbConn; out res: TQueryResult; out used: string): string;
     function PreviewQuery(const q: TQueryDef; out res: TQueryResult): string;
     function QueryConnection(const q: TQueryDef; out conn: TDbConn): Boolean;
@@ -2534,6 +2535,7 @@ begin
     Screen.Cursor := crDefault;
     Enabled := True;
     FHelperBusy := False;
+    TakeKeyboardBack;
   end;
   UpdateStatus;
   if not ok then
@@ -3212,6 +3214,14 @@ begin
   Result := FQueryCancel;
 end;
 
+{ gtk2 takes the keyboard from the sheet when its window is disabled, and the LCL does not notice: asking for
+  it again does nothing until something else has had it }
+procedure TMainForm.TakeKeyboardBack;
+begin
+  ActiveControl := nil;
+  if FGrid.CanFocus then FGrid.SetFocus;
+end;
+
 { the window takes no input while the database is at work }
 procedure TMainForm.QueryBusy(busy: Boolean);
 begin
@@ -3228,6 +3238,7 @@ begin
     FreeAndNil(FQueryWait);
     Enabled := True;
     FHelperBusy := False;
+    TakeKeyboardBack;
   end;
 end;
 

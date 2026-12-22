@@ -10,7 +10,8 @@ interface
 function KeyringAvailable: Boolean;
 { '' when there is none, or no keyring }
 function KeyringLookup(const account: string): string;
-function KeyringStore(const account, labelText, password: string): Boolean;
+{ why: what the keyring said when it did not take it }
+function KeyringStore(const account, labelText, password: string; out why: string): Boolean;
 procedure KeyringForget(const account: string);
 
 implementation
@@ -116,18 +117,32 @@ begin
   g_hash_table_unref(t);
 end;
 
-function KeyringStore(const account, labelText, password: string): Boolean;
+type
+  PGError = ^TGError;
+  TGError = record
+    Domain: LongWord;
+    Code: LongInt;
+    Message: PAnsiChar;
+  end;
+
+function KeyringStore(const account, labelText, password: string; out why: string): Boolean;
 var
   t, err: Pointer;
   key: AnsiString;
 begin
   Result := False;
+  why := 'libsecret is not installed';
   if not KeyringAvailable then exit;
+  why := '';
   key := account;
   t := Attributes(key);
   err := nil;
   Result := (secret_store(@Schema, t, nil, PAnsiChar(AnsiString(labelText)), PAnsiChar(AnsiString(password)), nil, @err) <> 0) and (err = nil);
-  if err <> nil then g_error_free(err);
+  if err <> nil then
+  begin
+    why := StrPas(PGError(err)^.Message);
+    g_error_free(err);
+  end;
   g_hash_table_unref(t);
 end;
 
@@ -157,8 +172,9 @@ begin
   Result := '';
 end;
 
-function KeyringStore(const account, labelText, password: string): Boolean;
+function KeyringStore(const account, labelText, password: string; out why: string): Boolean;
 begin
+  why := 'there is no keyring on this system yet';
   Result := False;
 end;
 
