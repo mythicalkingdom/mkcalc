@@ -61,5 +61,9 @@ find "$STAGE/usr/share" -type f -exec chmod 644 {} +
 chmod 755 "$STAGE/usr/share/mkcalc/helpers/example.py"
 fakeroot dpkg-deb --build --root-owner-group "$STAGE" "$OUT" > /dev/null
 rm -r "$STAGE"
+# keep the packages of the last 3 versions here (of this architecture), remove older ones
+ls build/mkcalc_*_"$ARCH".deb | sort -V | head -n -3 | while read -r old; do
+  [ "$old" = "$OUT" ] || { rm -f -- "$old"; echo "removed $old"; }
+done
 echo "$OUT"
 dpkg-deb --info "$OUT" | grep -E "Package|Version|Architecture|Depends|Installed"

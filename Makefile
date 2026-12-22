@@ -17,8 +17,8 @@ test: gui
 	$(MAKE) -C $(MKSHEET) test
 	xvfb-run -a -s "-screen 0 1400x900x24" ./build/mkcalc --selftest
 
-clean:
-	rm -rf build/*
+clean:          # the packages stay (tools/mkdeb.sh keeps the last 3)
+	find build -mindepth 1 -maxdepth 1 ! -name '*.deb' -exec rm -rf {} +
 
 PREFIX ?= /usr/local
 DESTDIR ?=
