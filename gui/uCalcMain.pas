@@ -3336,7 +3336,7 @@ var
     if idx >= 0 then
     begin
       d.R := old.R; d.C := old.C; d.Rows := old.Rows; d.Cols := old.Cols;
-      d.Used := old.Used; d.Incomplete := old.Incomplete;
+      d.Used := old.Used; d.Incomplete := old.Incomplete; d.ColNames := old.ColNames;
     end;
     RememberArea(NormRange(d.R, d.C, d.R, d.C));
     if idx >= 0 then sh.Layout.SetQuery(idx, d) else sh.Layout.AddQuery(d);

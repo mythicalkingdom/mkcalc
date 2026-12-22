@@ -71,7 +71,7 @@ begin
   nm := Trim(EName.Text);
   if not IsValidName(nm) then
   begin
-    Say('A name has up to 15 letters, digits and underscores, starts with a letter, and is not a cell address');
+    Say('A name has up to 64 letters, digits and underscores, starts with a letter, and is not a cell address');
     Exit;
   end;
   if not ParseRangeText(Sh, StringReplace(Trim(ERange.Text), ':', '..', []), g) then

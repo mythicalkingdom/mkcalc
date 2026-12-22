@@ -27,6 +27,18 @@ Write `:name` in the SQL and say which cell supplies it (`B1`, `Sheet2!B1`, a ra
 is sent apart from the SQL, never pasted into it. An empty cell stops the query unless "Empty cell means NULL" is ticked.
 `column = NULL` matches nothing in SQL; for an optional filter write `(:region IS NULL OR region = :region)` (but see PostgreSQL below).
 
+## Formulas over a result
+
+Every column of a result gets a range name made of the query's name and the column's heading: the column `amount` of the
+query `orders` is `orders_amount`. A refresh makes the name cover as many rows as there are now, so
+`=SUM(orders_amount)` stays right. The names are listed in the hint on the result's first cell.
+
+* Give the query and its computed columns names that read well (`sum(x) AS total`).
+* A name works in formulas on the sheet the result is on, not on other sheets.
+* Renaming a query or a column renames the range name; formulas that used the old one have to be changed.
+* Remove Query keeps the cells and their names.
+* A name you defined yourself is never taken over; the column's name gets a number behind it instead.
+
 ## Limits and safety
 
 * Only one statement, and only reading. An SQLite file is opened read-only; on a server the statement runs in a

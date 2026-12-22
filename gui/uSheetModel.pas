@@ -121,7 +121,12 @@ begin
   i := FSheet.Layout.QueryAt(r + 1, c + 1);
   if i < 0 then exit;
   q := FSheet.Layout.Query(i);
-  if (q.R = r + 1) and (q.C = c + 1) then Result := 'Database query "' + q.Name + '" (' + q.Conn + ')';
+  if (q.R = r + 1) and (q.C = c + 1) then
+  begin
+    Result := 'Database query "' + q.Name + '" (' + q.Conn + ')';
+    if q.ColNames <> '' then Result := Result + LineEnding + 'Column names:' + LineEnding +
+      '  ' + StringReplace(q.ColNames, ';', LineEnding + '  ', [rfReplaceAll]);
+  end;
 end;
 
 procedure TSheetModel.CellStyle(r, c: Integer; var st: TGridCellStyle);

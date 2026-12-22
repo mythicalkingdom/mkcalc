@@ -489,12 +489,17 @@ begin
     Check(MainForm.ApplyQuery(0, -1, dq, 'Database Query', once), 'a query fills cells: ' + MainForm.LastQueryError);
     Check((g.Model.CellText(2, 0) = 'id') and (g.Model.CellText(3, 1) = '10') and (g.Model.CellText(4, 0) = '3'), 'header and rows');
     Check(Pos('orders', g.Model.CellNote(2, 0)) > 0, 'the first cell is marked');
+    Put(5, 5, '=SUM(orders_amount)');
+    Check(g.Model.CellText(5, 5) = '40', 'a formula names a column of the result: ' + g.Model.CellText(5, 5));
+    Check(Pos('ORDERS_AMOUNT', g.Model.CellNote(2, 0)) > 0, 'the names are shown on the first cell');
     Put(0, 1, 'south');
     once := True;
     Check(MainForm.RefreshQuery(0, 0, once), 'refresh: ' + MainForm.LastQueryError);
+    Check(g.Model.CellText(5, 5) = '20', 'the formula follows the result: ' + g.Model.CellText(5, 5));
     Check((g.Model.CellText(3, 0) = '2') and (g.Model.CellText(4, 0) = ''), 'a shorter result leaves no old rows');
     MainForm.Run(cmUndo);
     Check((g.Model.CellText(3, 0) = '1') and (g.Model.CellText(4, 0) = '3'), 'one Undo brings the old result back');
+    Check(g.Model.CellText(5, 5) = '40', 'and the range the name stands for');
     Put(0, 1, '');
     once := True;
     Check(not MainForm.RefreshQuery(0, 0, once) and (Pos('empty', MainForm.LastQueryError) > 0), 'an empty parameter stops: ' + MainForm.LastQueryError);
