@@ -34,6 +34,11 @@ docs/HELPERS.md; an example is in tools/helpers/example.py (installed as /usr/sh
 
 Data > Database Query... fills cells from an SQL query on PostgreSQL, MariaDB/MySQL or SQLite, with a list of the tables and columns to pick from and a query builder. See docs/DATABASE.md.
 
+## Charts
+
+Insert > Chart... makes a column, bar, line, area, pie or scatter chart from a block of cells. It floats on the sheet, follows its
+cells, prints, and is saved in ODS and XLSX. See docs/CHARTS.md.
+
 ## Not there yet
 
-Charts, and unions in the query builder. See docs/PLAN.md.
+Unions in the query builder. See docs/PLAN.md.

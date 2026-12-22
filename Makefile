@@ -29,7 +29,7 @@ install: gui
 	install -m 644 icons/mkcalc.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/mkcalc.svg
 	for n in 16 32 48 64 128 256; do install -d $(DESTDIR)$(PREFIX)/share/icons/hicolor/$${n}x$${n}/apps; \
 	  install -m 644 icons/mkcalc-$$n.png $(DESTDIR)$(PREFIX)/share/icons/hicolor/$${n}x$${n}/apps/mkcalc.png; done
-	install -m 644 README.md LICENSE docs/HELPERS.md docs/DATABASE.md $(DESTDIR)$(PREFIX)/share/doc/mkcalc/
+	install -m 644 README.md LICENSE docs/HELPERS.md docs/DATABASE.md docs/CHARTS.md $(DESTDIR)$(PREFIX)/share/doc/mkcalc/
 	install -d $(DESTDIR)$(PREFIX)/share/mkcalc/helpers
 	install -m 755 tools/helpers/example.py $(DESTDIR)$(PREFIX)/share/mkcalc/helpers/example.py
 
