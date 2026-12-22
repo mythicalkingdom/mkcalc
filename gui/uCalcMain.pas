@@ -6,11 +6,14 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uCondDlg, uValDlg, uValidate;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate;
+
+const
+  HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
 
 type
   TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmOpen, cmPrint, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -35,6 +38,10 @@ type
     FAutoList: TFlatList;
     FAutoItems: TStringList;
     FAutoCol: Integer;
+    FHelpers: array of THelperInfo;
+    FHelperCmds, FHelperKeys: TStringList;    { the helpers file: command lines, and 'combo|helper/action' }
+    FHelperBusy: Boolean;                     { a helper is running: nothing else is taken from the keys or menus }
+    FHelperNoAsk: Boolean;
     FListCell: Boolean;      { the pop-up list under the cursor is the list of a validation rule, not an AutoFilter }
     FBorderItems: TStringList;
     FFuncs: TStringList;
@@ -76,6 +83,9 @@ type
     procedure GridCellButton(Sender: TObject; r, c: Integer);
     procedure DoAutoFilter;
     procedure DoValidation;
+    procedure HelperWait;
+    procedure ManageHelpers;
+    function HelperKeyCheck(const Combo, Who: string): string;
     procedure DoNote;
     function EntryRefused(const Rule: TValRule; const Msg: string): Boolean;
     procedure ToggleWrap;
@@ -156,6 +166,11 @@ type
     procedure InsertDelete(Cmd: TCmd);
     function ParseAddress(const s: string; out r, c: Integer): Boolean;
   public
+    { reads the helpers file again and fills the Helpers menu; runs an action of a helper on the selection }
+    procedure LoadHelpers;
+    procedure RunHelperAction(HelperIdx, ActionIdx: Integer);
+    { set by a test: do not ask before a helper's block replaces cells }
+    property HelperNoAsk: Boolean read FHelperNoAsk write FHelperNoAsk;
     procedure StartWindow(const fn: string);
     function PrintToPdf(const fn: string; const Ps: TSheetPageSetup; Selection: Boolean): Integer;
     procedure RecentAdd(const fn: string);
@@ -278,6 +293,9 @@ begin
   FCtxGroup := -1;
   ShowGroup(1);
   BuildMenus;
+  FHelperCmds := TStringList.Create;
+  FHelperKeys := TStringList.Create;
+  LoadHelpers;
   NewDocument;
   if (ParamCount >= 1) and FileExists(ParamStr(1)) then OpenUser(ParamStr(1));
   ActiveControl := FGrid;
@@ -287,6 +305,8 @@ destructor TMainForm.Destroy;
 var
   i: Integer;
 begin
+  FHelperCmds.Free;
+  FHelperKeys.Free;
   FGrid.Model := nil;
   for i := 0 to FModels.Count - 1 do TObject(FModels[i]).Free;
   FModels.Free;
@@ -485,6 +505,8 @@ begin
   Item('Hide Rows', cmHideRows);
   Item('Hide Columns', cmHideCols);
   Item('Unhide', cmUnhide);
+  FMenu.AddMenu('Helpers', 'P');
+  Item('Helper Programs...', cmHelpers);
   FMenu.AddMenu('Help', 'H');
   Item('About mkcalc', cmAbout);
 end;
@@ -734,7 +756,7 @@ end;
 procedure TMainForm.MenuOpened(Sender: TObject; Index: Integer);
 begin
   if Index = 0 then RecentMenu;
-  if Index <= 5 then FMenuGroup := Index       { Help has no strip of its own: the last one stays }
+  if Index <= 5 then FMenuGroup := Index       { Helpers and Help have no strip of its own: the last one stays }
   else if Index = 6 then FMenuGroup := 7;
   UpdateMode;
 end;
@@ -924,6 +946,12 @@ end;
 
 procedure TMainForm.MenuCommand(Cmd: Integer);
 begin
+  if FHelperBusy then Exit;
+  if Cmd >= HelperCmdBase then
+  begin
+    RunHelperAction((Cmd - HelperCmdBase) div 100, (Cmd - HelperCmdBase) mod 100);
+    Exit;
+  end;
   Run(TCmd(Cmd));
 end;
 
@@ -2382,6 +2410,170 @@ begin
   FGrid.SetFocus;
 end;
 
+{ ---------------------------------------------------------------- helper programs (docs/HELPERS.md) }
+
+function HelpersPath: string;
+begin
+  if SettingsDir <> '' then Result := IncludeTrailingPathDelimiter(SettingsDir) + 'helpers.txt'
+  else Result := GetAppConfigDir(False) + 'helpers.txt';
+end;
+
+{ reads the helpers file, asks each program what it offers, and puts the actions into the Helpers menu }
+procedure TMainForm.LoadHelpers;
+var
+  info: THelperInfo;
+  err, combo, own: string;
+  i, h, a, k, prev: Integer;
+  vk: Word;
+  sh: TShiftState;
+begin
+  FMenu.RemoveItems(HelperCmdBase, HelperCmdBase + 9999);
+  FMenu.RemoveItems(Ord(cmHelperSep), Ord(cmHelperSep));
+  SetLength(FHelpers, 0);
+  ReadHelperConfig(HelpersPath, FHelperCmds, FHelperKeys);
+  for i := 0 to FHelperCmds.Count - 1 do
+    if DescribeHelper(FHelperCmds[i], info, err) and (Length(info.Actions) > 0) and (Length(FHelpers) < 20) then
+    begin
+      SetLength(FHelpers, Length(FHelpers) + 1);
+      FHelpers[High(FHelpers)] := info;
+    end;
+  if Length(FHelpers) = 0 then Exit;
+  FMenu.InsertItemAfter(Ord(cmHelpers), '', Ord(cmHelperSep), True);
+  prev := Ord(cmHelperSep);
+  for h := 0 to High(FHelpers) do
+    for a := 0 to Min(99, High(FHelpers[h].Actions)) do
+    begin
+      own := FHelpers[h].Name + '/' + FHelpers[h].Actions[a].Id;
+      combo := '';
+      for k := 0 to FHelperKeys.Count - 1 do
+        if SameText(Copy(FHelperKeys[k], Pos('|', FHelperKeys[k]) + 1, MaxInt), own) then
+          combo := Copy(FHelperKeys[k], 1, Pos('|', FHelperKeys[k]) - 1);
+      if combo = '' then combo := FHelpers[h].Actions[a].Key;
+      { a key that something else has is left off }
+      if not (ParseShortcut(combo, vk, sh) and not FMenu.FindShortcut(vk, sh, k)) then begin vk := 0; sh := []; end;
+      FMenu.InsertItemAfter(prev, FHelpers[h].Actions[a].Caption, HelperCmdBase + h * 100 + a, False, vk, sh);
+      prev := HelperCmdBase + h * 100 + a;
+    end;
+end;
+
+procedure TMainForm.HelperWait;
+begin
+  Application.ProcessMessages;
+end;
+
+{ a helper is run with the selection; what it answers goes into the cells from the top left corner of the selection }
+procedure TMainForm.RunHelperAction(HelperIdx, ActionIdx: Integer);
+var
+  info: THelperInfo;
+  res: TCellReply;
+  sel: TRect;
+  g: TRange;
+  request, err, id: string;
+  sheetNo, r, c, over: Integer;
+  ok: Boolean;
+  sh: TSheet;
+begin
+  if (HelperIdx < 0) or (HelperIdx > High(FHelpers)) then Exit;
+  info := FHelpers[HelperIdx];
+  if (ActionIdx < 0) or (ActionIdx > High(info.Actions)) then Exit;
+  CloseFlatPopups;
+  if FGrid.Editing then FGrid.CommitEdit;
+  sel := FGrid.Selection;
+  g := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
+  sheetNo := FCurrent;
+  sh := ActiveSheet;
+  r := g.R1;
+  c := g.C1;
+  id := info.Actions[ActionIdx].Id;
+  request := HelperRequest(sh, FBook.Names[FCurrent], g, id);
+  { the helper may have a window of its own and take long: this window goes on painting, but takes no input }
+  FHelperBusy := True;
+  Enabled := False;
+  Screen.Cursor := crHourGlass;
+  FStatus.RightText := 'Waiting for ' + info.Name + '...';
+  try
+    ok := RunCellHelper(info, request, id, @HelperWait, res);
+  finally
+    Screen.Cursor := crDefault;
+    Enabled := True;
+    FHelperBusy := False;
+  end;
+  UpdateStatus;
+  if not ok then
+  begin
+    MessageDlg(info.Name, res.Error, mtError, [mbOK], 0);
+    Exit;
+  end;
+  if res.Cancelled or (sheetNo <> FCurrent) then Exit;
+  if (r + res.Height - 1 <= MaxRow) and (c + res.Width - 1 <= MaxCol) then
+  begin
+    { one cell over one cell is what was asked for; a block that would cover other things asks first }
+    over := HelperOverwrites(sh, r, c, res);
+    if ((res.Height > 1) or (res.Width > 1)) and (over > 0) and not FHelperNoAsk then
+      if MessageDlg(info.Name, 'The result fills ' + IntToStr(res.Height) + ' rows by ' + IntToStr(res.Width) + ' columns and replaces ' +
+        IntToStr(over) + ' cells that hold something. Continue?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then Exit;
+    Remember(info.Actions[ActionIdx].Caption, r - 1, c - 1, r + res.Height - 2, c + res.Width - 2);
+  end;
+  err := PutHelperReply(sh, r, c, res);
+  if err <> '' then
+  begin
+    MessageDlg(info.Name, err, mtError, [mbOK], 0);
+    Exit;
+  end;
+  FCalc.Recalc;
+  { the block that was filled is selected, the cursor on its first cell }
+  FGrid.SelectCell(r + res.Height - 2, c + res.Width - 2);
+  FGrid.SelectCell(r - 1, c - 1, True);
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+  if res.Notice <> '' then FStatus.RightText := res.Notice;
+  FGrid.SetFocus;
+end;
+
+{ '' when the key can be used for the action Who }
+function TMainForm.HelperKeyCheck(const Combo, Who: string): string;
+var
+  vk: Word;
+  sh: TShiftState;
+  cmd, h, a: Integer;
+begin
+  Result := '';
+  if not ParseShortcut(Combo, vk, sh) then Exit('not a key; use Ctrl, Alt or Shift with a letter, digit or F1-F12');
+  if FMenu.FindShortcut(vk, sh, cmd) then
+  begin
+    { the key the action has now is not a conflict with itself }
+    for h := 0 to High(FHelpers) do
+      for a := 0 to High(FHelpers[h].Actions) do
+        if (cmd = HelperCmdBase + h * 100 + a) and (FHelpers[h].Name + '/' + FHelpers[h].Actions[a].Id = Who) then Exit;
+    Exit('already used by a menu item');
+  end;
+  if (sh = [ssCtrl]) and (vk in [VK_C, VK_V, VK_X, VK_Z, VK_Y, VK_A]) then Exit('a standard editing key');
+end;
+
+procedure TMainForm.ManageHelpers;
+var
+  cmds, keys: TStringList;
+begin
+  cmds := TStringList.Create;
+  keys := TStringList.Create;
+  try
+    cmds.Assign(FHelperCmds);
+    keys.Assign(FHelperKeys);
+    if HelperDialog(Self, cmds, keys, @HelperKeyCheck) then
+    begin
+      WriteHelperConfig(HelpersPath, cmds, keys);
+      LoadHelpers;
+      FStatus.RightText := IntToStr(Length(FHelpers)) + ' helper(s) in the Helpers menu';
+    end;
+  finally
+    cmds.Free;
+    keys.Free;
+  end;
+  FGrid.SetFocus;
+end;
+
 { an entry that breaks a validation rule: the message; True when the user goes on anyway }
 function TMainForm.EntryRefused(const Rule: TValRule; const Msg: string): Boolean;
 var
@@ -2811,6 +3003,7 @@ begin
     cmSort, cmSortAsc, cmSortDesc: DoSort(TCmd(Cmd));
     cmAutoFilter: DoAutoFilter;
     cmValidation: DoValidation;
+    cmHelpers: ManageHelpers;
     cmNote: DoNote;
     cmNames: DoNames;
     cmCondFormat: DoCondFormat;

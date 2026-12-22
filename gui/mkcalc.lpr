@@ -416,6 +416,49 @@ begin
   Check(not MainForm.Workbook[MainForm.CurrentSheet].Layout.RowHidden(3), 'switching it off shows the rows again');
   MainForm.WriteFile(Dir + 'af.ods');
 
+  { helper programs }
+  MainForm.WriteFile(Dir + 'hp.ods');
+  MainForm.Run(cmNew);
+  ForceDirectories(SettingsDir);
+  with TStringList.Create do
+  try
+    Add('command = python3 "' + ExpandFileName(ExtractFilePath(ParamStr(0)) + '../tools/helpers/example.py') + '"');
+    SaveToFile(IncludeTrailingPathDelimiter(SettingsDir) + 'helpers.txt');
+  finally
+    Free;
+  end;
+  MainForm.LoadHelpers;
+  MainForm.HelperNoAsk := True;
+  Put(0, 0, '4'); Put(1, 0, '10');
+  g.SelectCell(0, 0);
+  MainForm.RunHelperAction(0, 0);
+  Check(Length(g.Model.CellText(0, 0)) = 19, 'a helper''s single value goes into the cell: ' + g.Model.CellText(0, 0));
+  Check(g.Model.CellText(1, 0) = '10', 'and only there');
+  g.SelectCell(0, 2);
+  g.SelectCell(2, 5, True);
+  MainForm.RunHelperAction(0, 1);
+  Check((g.Model.CellText(0, 2) = '1') and (g.Model.CellText(2, 5) = '12'), 'a block fills the selection: ' + g.Model.CellText(2, 5));
+  Put(0, 0, '4');
+  g.SelectCell(0, 0);
+  g.SelectCell(1, 0, True);
+  g.SelectCell(0, 0);
+  g.SelectCell(1, 0, True);
+  MainForm.RunHelperAction(0, 2);
+  Check((g.Model.CellText(1, 0) = 'Total') and (g.Model.CellText(1, 1) = '14') and (g.Model.CellText(4, 1) = '10'), 'a summary of the selection is a block of labels and numbers');
+  MainForm.Run(cmUndo);
+  Check((g.Model.CellText(1, 0) = '10') and (g.Model.CellText(4, 1) = ''), 'one Undo takes the whole result back');
+  if Shot2 <> '' then
+  begin
+    AboutShot.FileName := Shot2 + '.helpers.png';
+    Application.QueueAsyncCall(@AboutShot.Take, 0);
+    MainForm.Run(cmHelpers);
+    MainForm.ActiveControl := g;
+    g.SetFocus;
+  end;
+  DeleteFile(IncludeTrailingPathDelimiter(SettingsDir) + 'helpers.txt');
+  MainForm.LoadHelpers;
+  MainForm.WriteFile(Dir + 'hp.ods');
+
   { validation and notes }
   ValStub := TValStub.Create;
   MainForm.WriteFile(Dir + 'vn.ods');

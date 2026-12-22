@@ -25,7 +25,11 @@ selection).
 `mkcalc --selftest [--shot file.png]` drives the window (typing, formulas, copy and paste, insert and delete, sheets, saving and
 reopening as ODS, XLSX and CSV, the tool strip) and can save a picture of it.
 
+## Helper programs
+
+Helpers > Helper Programs... adds commands from your own programs, which return one value or a block of cells. See
+docs/HELPERS.md; an example is in tools/helpers/example.py (installed as /usr/share/mkcalc/helpers/example.py).
+
 ## Not there yet
 
-Charts, printing, conditional formats, data connections, names of ranges in the UI, find and replace, sorting and
-filtering, the helper interface in the window. See docs/PLAN.md.
+Charts and data connections. See docs/PLAN.md.

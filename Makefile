@@ -29,12 +29,14 @@ install: gui
 	install -m 644 icons/mkcalc.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/mkcalc.svg
 	for n in 16 32 48 64 128 256; do install -d $(DESTDIR)$(PREFIX)/share/icons/hicolor/$${n}x$${n}/apps; \
 	  install -m 644 icons/mkcalc-$$n.png $(DESTDIR)$(PREFIX)/share/icons/hicolor/$${n}x$${n}/apps/mkcalc.png; done
-	install -m 644 README.md LICENSE $(DESTDIR)$(PREFIX)/share/doc/mkcalc/
+	install -m 644 README.md LICENSE docs/HELPERS.md $(DESTDIR)$(PREFIX)/share/doc/mkcalc/
+	install -d $(DESTDIR)$(PREFIX)/share/mkcalc/helpers
+	install -m 755 tools/helpers/example.py $(DESTDIR)$(PREFIX)/share/mkcalc/helpers/example.py
 
 uninstall:
 	rm -f $(PREFIX)/bin/mkcalc $(PREFIX)/share/applications/mkcalc.desktop $(PREFIX)/share/icons/hicolor/scalable/apps/mkcalc.svg
 	rm -f $(foreach n,16 32 48 64 128 256,$(PREFIX)/share/icons/hicolor/$(n)x$(n)/apps/mkcalc.png)
-	rm -rf $(PREFIX)/share/doc/mkcalc
+	rm -rf $(PREFIX)/share/doc/mkcalc $(PREFIX)/share/mkcalc
 
 # Debian package build/mkcalc_<version>_<arch>.deb (tools/mkdeb.sh)
 deb: gui

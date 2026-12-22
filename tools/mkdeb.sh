@@ -45,7 +45,7 @@ Section: math
 Priority: optional
 Architecture: $ARCH
 Depends: libc6, libgtk2.0-0t64 | libgtk2.0-0
-Suggests: fonts-crosextra-carlito, fonts-liberation, fonts-noto-core, fonts-dejavu-core
+Suggests: python3, fonts-crosextra-carlito, fonts-liberation, fonts-noto-core, fonts-dejavu-core
 Installed-Size: $SIZE
 Maintainer: $MAINT
 Homepage: https://github.com/mythicalkingdom/mkcalc
@@ -57,6 +57,7 @@ Description: Spreadsheet in OpenDocument format
 EOT
 find "$STAGE" -type d -exec chmod 755 {} +
 find "$STAGE/usr/share" -type f -exec chmod 644 {} +
+chmod 755 "$STAGE/usr/share/mkcalc/helpers/example.py"
 fakeroot dpkg-deb --build --root-owner-group "$STAGE" "$OUT" > /dev/null
 rm -r "$STAGE"
 echo "$OUT"
