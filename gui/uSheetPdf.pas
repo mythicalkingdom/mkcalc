@@ -38,7 +38,7 @@ function PrintPdfFile(const FileName, Printer, Title: string; Copies: Integer; o
 implementation
 
 uses
-  Math, Process, fppdf, fpttf;
+  Math, Process, fppdf, fpttf, uStyles, uChart, uChartPaint, uSheetModel;
 
 function DefaultSheetPageSetup: TSheetPageSetup;
 begin
@@ -70,6 +70,11 @@ type
     function ColPt(c: Integer): Double;
     function RowPt(r: Integer): Double;
     function Font(const name: string; bold, italic: Boolean): TFPFontCacheItem;
+    function Measure(const s: string; size: Integer; bold: Boolean): Double;
+    procedure Raw(const s: string);
+    function At(x, y: Double): string;
+    procedure DrawChart(const d: TChartDef; x, y: Double);
+    procedure DrawCharts(const pg: TPageInfo; x0, y0, w, h: Double);
     procedure Paginate;
     procedure DrawPage(const pg: TPageInfo; no: Integer; const title: string);
     procedure DrawCell(const pg: TPageInfo; r, c: Integer; x, y: Double; pass: Integer);
@@ -85,6 +90,7 @@ type
 
 var
   CacheReady: Boolean = False;
+  Dots: TFormatSettings;          { numbers as a PDF writes them }
 
 const
   PaperPt: array[0..3, 0..1] of Integer = ((595, 842), (612, 792), (612, 1008), (842, 1191));
@@ -374,6 +380,170 @@ begin
   Edge(Ord(st.Borders[3].Line), st.Borders[3].Color, x, y + h, x + w, y + h);
 end;
 
+{ ---- charts: the drawing list of uChart, in the units of the page ---- }
+
+{ the width of a text in pixels at 96 dpi and 100 % }
+function TSheetPrinter.Measure(const s: string; size: Integer; bold: Boolean): Double;
+begin
+  Result := Font('', bold, False).TextWidth(s, size) * 0.75;
+end;
+
+procedure TSheetPrinter.Raw(const s: string);
+begin
+  FPage.AddObject(TPDFFreeFormString.Create(FPdf, s + #13#10));
+end;
+
+{ a place on the page as the file writes it }
+function TSheetPrinter.At(x, y: Double): string;
+var
+  p: TPDFCoord;
+begin
+  p := FPage.Matrix.Transform(x, y);
+  Result := FormatFloat('0.###', p.X, Dots) + ' ' + FormatFloat('0.###', p.Y, Dots);
+end;
+
+{ d with its top left corner at (x, y) of the page }
+procedure TSheetPrinter.DrawChart(const d: TChartDef; x, y: Double);
+var
+  list: TDrawList;
+  it: TDrawItem;
+  i, k, size: Integer;
+  sm: TSheetModel;
+  f: TFPFontCacheItem;
+  tx, rad, a: Double;
+  path: string;
+
+  function Colour(c, alpha: Integer): Integer;
+  var
+    n: Integer;
+    r: Integer;
+  begin
+    case c of
+      ccText: r := $000000;
+      ccBack: r := $FFFFFF;
+      ccGrid: r := $D0D0D0;
+      ccAxis: r := $777777;
+    else
+      r := c and $FFFFFF;
+    end;
+    { no see-through fills on paper: mixed with white instead }
+    Result := 0;
+    for n := 2 downto 0 do
+      Result := Result shl 8 or (((r shr (n * 8) and $FF) * alpha + 255 * (255 - alpha)) div 255);
+  end;
+
+  function PX(v: Double): Double;
+  begin
+    Result := x + v * (0.75 * FScale);
+  end;
+
+  function PY(v: Double): Double;
+  begin
+    Result := y + v * (0.75 * FScale);
+  end;
+
+  procedure Box(x1, y1, x2, y2: Double; const op: string);
+  begin
+    Raw(At(x1, y1) + ' m ' + At(x2, y1) + ' l ' + At(x2, y2) + ' l ' + At(x1, y2) + ' l h ' + op);
+  end;
+
+begin
+  sm := TSheetModel(FM);
+  list := LayoutChart(ReadChartData(sm.Book, sm.Sheet, d), d, ChartPx(d.W), ChartPx(d.H), @Measure);
+  for i := 0 to High(list) do
+  begin
+    it := list[i];
+    case it.Kind of
+      dkRect:
+        begin
+          FPage.SetColor(Colour(it.Color, it.Alpha), False);
+          Box(PX(it.X1), PY(it.Y1), PX(it.X2), PY(it.Y2), 'f');
+        end;
+      dkFrame:
+        begin
+          FPage.SetColor(Colour(it.Color, 255), True);
+          Raw('0.5 w');
+          Box(PX(it.X1), PY(it.Y1), PX(it.X2), PY(it.Y2), 'S');
+        end;
+      dkLine:
+        begin
+          FPage.SetColor(Colour(it.Color, 255), True);
+          Raw(FormatFloat('0.###', Max(0.4, it.Width * (0.75 * FScale)), Dots) + ' w');
+          Raw(At(PX(it.X1), PY(it.Y1)) + ' m ' + At(PX(it.X2), PY(it.Y2)) + ' l S');
+        end;
+      dkPoly:
+        if Length(it.Pts) > 2 then
+        begin
+          FPage.SetColor(Colour(it.Color, it.Alpha), False);
+          path := At(PX(it.Pts[0].X), PY(it.Pts[0].Y)) + ' m';
+          for k := 1 to High(it.Pts) do path := path + ' ' + At(PX(it.Pts[k].X), PY(it.Pts[k].Y)) + ' l';
+          Raw(path + ' h f');
+        end;
+      dkDot:
+        begin
+          FPage.SetColor(Colour(it.Color, 255), False);
+          rad := it.X2;
+          path := At(PX(it.X1 + rad), PY(it.Y1)) + ' m';
+          for k := 1 to 11 do
+          begin
+            a := k * Pi / 6;
+            path := path + ' ' + At(PX(it.X1 + rad * Cos(a)), PY(it.Y1 + rad * Sin(a))) + ' l';
+          end;
+          Raw(path + ' h f');
+        end;
+      dkText:
+        begin
+          f := Font('', it.Bold, False);
+          size := Max(2, Round(it.Size * (0.75 * FScale)));
+          FPage.SetFont(FPdf.AddFont(f.FileName, f.PostScriptName), size);
+          FPage.SetColor(Colour(it.Color, 255), False);
+          tx := f.TextWidth(it.Text, size) * 0.75;
+          if it.Upright then
+            FPage.WriteText(PX(it.X1) + size * 0.35, PY(it.Y1) + tx / 2, it.Text, 90)
+          else
+          begin
+            case it.HAlign of
+              0: tx := PX(it.X1) - tx / 2;
+              1: tx := PX(it.X1) - tx;
+            else
+              tx := PX(it.X1);
+            end;
+            FPage.WriteText(tx, PY(it.Y1) + size * 0.35, it.Text);
+          end;
+        end;
+    end;
+  end;
+end;
+
+{ the charts that show on this page, whose cells begin at (x0, y0) and are w by h; one that crosses the edge goes on
+  on the next page }
+procedure TSheetPrinter.DrawCharts(const pg: TPageInfo; x0, y0, w, h: Double);
+var
+  sm: TSheetModel;
+  d: TChartDef;
+  i, k: Integer;
+  x, y, cw, ch: Double;
+begin
+  if not (FM is TSheetModel) then exit;
+  sm := TSheetModel(FM);
+  for i := 0 to sm.Sheet.Layout.ChartCount - 1 do
+  begin
+    d := sm.Sheet.Layout.Chart(i);
+    x := x0 + ChartPx(d.DX) * (0.75 * FScale);
+    for k := pg.C1 to d.Col - 2 do x := x + ColPt(k);
+    for k := d.Col - 1 to pg.C1 - 1 do x := x - ColPt(k);
+    y := y0 + ChartPx(d.DY) * (0.75 * FScale);
+    for k := pg.R1 to d.Row - 2 do y := y + RowPt(k);
+    for k := d.Row - 1 to pg.R1 - 1 do y := y - RowPt(k);
+    cw := ChartPx(d.W) * (0.75 * FScale);
+    ch := ChartPx(d.H) * (0.75 * FScale);
+    if (x >= x0 + w - 0.5) or (y >= y0 + h - 0.5) or (x + cw <= x0 + 0.5) or (y + ch <= y0 + 0.5) then continue;
+    Raw('q ' + At(x0, y0) + ' m ' + At(x0 + w, y0) + ' l ' + At(x0 + w, y0 + h) + ' l ' + At(x0, y0 + h) + ' l h W n');
+    DrawChart(d, x, y);
+    Raw('Q');
+  end;
+end;
+
 procedure TSheetPrinter.DrawPage(const pg: TPageInfo; no: Integer; const title: string);
 var
   r, c: Integer;
@@ -435,6 +605,9 @@ begin
     end;
     y := y + RowPt(r);
   end;
+  y := FMargin;
+  if FPs.Header <> '' then y := y + 14;
+  DrawCharts(pg, x0, y, totalW, totalH);
   { header and footer, centred }
   it := Font('', False, False);
   FPage.SetFont(FPdf.AddFont(it.FileName, it.PostScriptName), 9);
@@ -571,5 +744,10 @@ begin
   end;
   Result := True;
 end;
+
+initialization
+  Dots := DefaultFormatSettings;
+  Dots.DecimalSeparator := '.';
+  Dots.ThousandSeparator := #0;
 
 end.

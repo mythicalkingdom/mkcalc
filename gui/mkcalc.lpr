@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -110,6 +110,87 @@ begin
   end
   else
     Application.QueueAsyncCall(@Take, 0);
+end;
+
+{ charts: on the sheet, moved and deleted with the keys, undone, saved and printed }
+procedure ChartChecks;
+var
+  g: TFlatGrid;
+  d: TChartDef;
+  sh, sh2: TSheet;
+  rc, rc2: TRect;
+  blk: TRange;
+  r, c: Integer;
+  fn, pdf: string;
+begin
+  MainForm.WriteFile(Dir + 'keep.ods');       { saved, so that nothing is asked }
+  MainForm.Run(cmNew);
+  g := MainForm.Grid;
+  Put(0, 0, 'Month'); Put(0, 1, 'North'); Put(0, 2, 'South');
+  Put(1, 0, 'Jan'); Put(1, 1, '120'); Put(1, 2, '90');
+  Put(2, 0, 'Feb'); Put(2, 1, '150'); Put(2, 2, '95');
+  Put(3, 0, 'Mar'); Put(3, 1, '170'); Put(3, 2, '130');
+  sh := MainForm.Workbook[0];
+  Check(ParseChartRange(MainForm.Workbook, sh, 'A1:C4', sh2, blk) and (sh2 = sh) and (blk.C2 = 3), 'a range of the sheet');
+  Check(ParseChartRange(MainForm.Workbook, sh, 'Sheet1.A1:B2', sh2, blk) and (blk.R2 = 2), 'a range with its sheet');
+  Check(not ParseChartRange(MainForm.Workbook, sh, 'Nowhere.A1:B2', sh2, blk), 'no such sheet');
+  d := NewChart(ckColumn);
+  ChartFromBlock(sh, NormRange(1, 1, 4, 3), False, True, True, d);
+  d.Name := sh.Layout.NewChartName;
+  d.Title := 'Sales';
+  d.Row := 2; d.Col := 5;
+  sh.Layout.AddChart(d);
+  g.Model.Changed;
+  Application.ProcessMessages;
+  rc := g.ObjectRect(0);
+  Check((rc.Right > rc.Left + 200) and (rc.Bottom > rc.Top + 100), 'the chart has a place on the grid');
+  g.SelectedObject := 0;
+  g.PressKey(VK_RIGHT, [ssShift]);
+  g.PressKey(VK_DOWN, [ssShift]);
+  rc2 := g.ObjectRect(0);
+  Check((rc2.Left > rc.Left) and (rc2.Top > rc.Top) and (rc2.Right - rc2.Left = rc.Right - rc.Left), 'arrow keys move it');
+  Check(MainForm.Modified, 'and the workbook is changed');
+  MainForm.Run(cmUndo); MainForm.Run(cmUndo);
+  rc2 := g.ObjectRect(0);
+  Check((rc2.Left = rc.Left) and (rc2.Top = rc.Top), 'undo puts it back');
+  g.SelectedObject := 0;
+  g.PressKey(VK_DELETE);
+  Check(sh.Layout.ChartCount = 0, 'Delete takes it away');
+  Check(Shown(1, 1) = '120', 'and leaves the cells');
+  MainForm.Run(cmUndo);
+  Check(sh.Layout.ChartCount = 1, 'undo brings it back');
+  g.SelectedObject := 0;
+  g.PressKey(VK_ESCAPE);
+  Check(g.SelectedObject = -1, 'Escape lets it go');
+  g.SelectCell(2, 0);
+  MainForm.Run(cmInsertRow);
+  d := sh.Layout.Chart(0);
+  Check((d.Series[0].Values.R2 = 5) and (d.Row = 2), 'an inserted row widens the data');
+  MainForm.Run(cmUndo);
+  Check(sh.Layout.Chart(0).Series[0].Values.R2 = 4, 'and undo narrows it');
+  if Shot2 <> '' then
+  begin
+    g.SelectedObject := 0;
+    Snap(Shot2 + '.chart.png');
+  end;
+  g.SelectedObject := -1;
+
+  { printing: the chart is past the cells with values, and on the pages }
+  if Shot2 <> '' then pdf := Shot2 + '.chart.pdf' else pdf := GetTempDir + 'mkcalc-chart-test.pdf';
+  Check(MainForm.PrintToPdf(pdf, DefaultSheetPageSetup, False) >= 1, 'printed');
+  Check(TSheetModel(g.Model).ChartExtent(r, c) and (c >= 9) and (r >= 10), 'the pages reach the chart: ' + IntToStr(r) + ' ' + IntToStr(c));
+  if Shot2 = '' then DeleteFile(pdf);
+
+  fn := GetTempDir + 'mkcalc-chart-test.ods';
+  MainForm.WriteFile(fn);
+  MainForm.WriteFile(Dir + 'keep.ods');       { saved, so that nothing is asked }
+  MainForm.Run(cmNew);
+  MainForm.OpenUser(fn);
+  Check((MainForm.Workbook[0].Layout.ChartCount = 1) and (MainForm.Workbook[0].Layout.Chart(0).Title = 'Sales') and
+    (Length(MainForm.Workbook[0].Layout.Chart(0).Series) = 2), 'saved and opened again');
+  Check(MainForm.Grid.ObjectRect(0).Right > 200, 'and shown');
+  MainForm.WriteFile(Dir + 'keep.ods');
+  DeleteFile(fn);
 end;
 
 procedure SelfTest;
@@ -1021,6 +1102,7 @@ begin
     MainForm.Show;
     Application.ProcessMessages;
     SelfTest;
+    ChartChecks;
     if Shot <> '' then Snap(Shot);
     WriteLn(Total - Fails, '/', Total, ' checks passed');
     MainForm.Free;

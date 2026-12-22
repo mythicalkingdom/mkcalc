@@ -6,14 +6,14 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
 
 type
   TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmOpen, cmPrint, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmChart, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -92,6 +92,10 @@ type
     procedure ManageHelpers;
     function HelperKeyCheck(const Combo, Who: string): string;
     procedure DoNote;
+    procedure DoInsertChart;
+    procedure EditChart(Sender: TObject; Index: Integer);
+    procedure DeleteChart(Sender: TObject; Index: Integer);
+    procedure BeforeChartMove(Sender: TObject);
     function EntryRefused(const Rule: TValRule; const Msg: string): Boolean;
     procedure ToggleWrap;
     procedure UpdateMode;
@@ -280,6 +284,8 @@ begin
   FGrid.OnZoom := @GridZoom;
   FGrid.OnFill := @GridFill;
   FGrid.OnCellButton := @GridCellButton;
+  FGrid.OnObjectDblClick := @EditChart;
+  FGrid.OnObjectDelete := @DeleteChart;
   FGrid.OnQueryPoint := @GridQueryPoint;
   FGrid.OnPoint := @GridPoint;
   FGrid.OnEditorKey := @EditorKey;
@@ -472,6 +478,7 @@ begin
   Item('Row Above', cmInsertRow);
   Item('Column Left', cmInsertCol);
   Item('Sheet', cmInsertSheet);
+  Item('Chart...', cmChart);
   FMenu.AddSep;
   Item('AutoSum', cmAutoSum, VK_OEM_PLUS, [ssAlt]);
   Item('Date', cmInsertDate, VK_OEM_1, [ssCtrl]);
@@ -637,6 +644,7 @@ begin
         Add(Ctx('Row', 'Insert rows above the selection', cmInsertRow, 56));
         Add(Ctx('Column', 'Insert columns left of the selection', cmInsertCol, 74));
         Add(Ctx('Sheet', 'Insert a sheet', cmInsertSheet, 62));
+        Add(Ctx('Chart', 'A chart of the selected cells', cmChart, 62));
         Add(Ctx('Date', 'Enter today''s date (Ctrl+;)', cmInsertDate, 50));
         Add(Ctx('Time', 'Enter the time (Ctrl+Shift+;)', cmInsertTime, 50));
         Add(Ctx('AutoSum', 'Add up the numbers above or to the left (Alt+=)', cmAutoSum, 76));
@@ -1026,6 +1034,8 @@ begin
     m.OnEdited := @SheetEdited;
     m.OnBeforeEdit := @BeforeCellEdit;
     m.OnValidate := @EntryRefused;
+    m.Book := FBook;
+    m.OnBeforeObject := @BeforeChartMove;
     FModels.Add(m);
     FTabs.Add(FBook.Names[i], False);
   end;
@@ -2229,12 +2239,17 @@ end;
 
 function TMainForm.PrintRange(selection: Boolean): TRect;
 var
-  lr, lc: Integer;
+  lr, lc, cr, cc: Integer;
 begin
   if selection then Result := FGrid.Selection
   else
   begin
     Model.UsedExtent(lr, lc);
+    if Model.ChartExtent(cr, cc) then
+    begin
+      lr := Max(lr, cr);
+      lc := Max(lc, cc);
+    end;
     Result := Rect(0, 0, Max(0, lc), Max(0, lr));
   end;
 end;
@@ -2662,6 +2677,85 @@ begin
   FGrid.SetFocus;
 end;
 
+{ ---------------------------------------------------------------- charts }
+
+{ Insert > Chart: of the selection, or of the block of data around the cell }
+procedure TMainForm.DoInsertChart;
+var
+  sel, vis: TRect;
+  g: TRange;
+  d: TChartDef;
+  inRows, firstRow, firstCol: Boolean;
+  i, lastR, lastC: Integer;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  sel := FGrid.Selection;
+  if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then g := CurrentRegion(ActiveSheet, FGrid.Row + 1, FGrid.Col + 1)
+  else g := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
+  if (sel.Left <> sel.Right) or (sel.Top <> sel.Bottom) then
+  begin
+    { whole rows or columns were selected: as far as there is something }
+    Model.UsedExtent(lastR, lastC);
+    g := NormRange(sel.Top + 1, sel.Left + 1, Max(sel.Top, Min(sel.Bottom, lastR)) + 1, Max(sel.Left, Min(sel.Right, lastC)) + 1);
+  end;
+  d := NewChart(ckColumn);
+  GuessChartBlock(ActiveSheet, g, inRows, firstRow, firstCol);
+  ChartFromBlock(ActiveSheet, g, inRows, firstRow, firstCol, d);
+  if not ChartDialog(Self, FBook, ActiveSheet, d, True) then begin FGrid.SetFocus; Exit; end;
+  d.Name := ActiveSheet.Layout.NewChartName;
+  { beside the data when that can be seen, else under it }
+  d.Row := g.R1;
+  d.Col := g.C2 + 2;
+  d.DX := 0;
+  d.DY := 0;
+  FUndo.RememberCharts('Insert chart', ActiveSheet);
+  ActiveSheet.Layout.AddChart(d);
+  i := ActiveSheet.Layout.ChartCount - 1;
+  Model.Changed;
+  vis := FGrid.ObjectRect(i);
+  if (vis.Left > FGrid.Width - S_(200)) or (vis.Top > FGrid.Height - S_(120)) then
+  begin
+    d.Row := g.R2 + 2;
+    d.Col := g.C1;
+    ActiveSheet.Layout.SetChart(i, d);
+    FGrid.ShowCell(Min(MaxRow - 1, d.Row + 8), d.Col - 1);
+    Model.Changed;
+  end;
+  FGrid.SetFocus;
+  FGrid.SelectedObject := i;
+  Touch;
+end;
+
+procedure TMainForm.EditChart(Sender: TObject; Index: Integer);
+var
+  d: TChartDef;
+begin
+  d := ActiveSheet.Layout.Chart(Index);
+  if ChartDialog(Self, FBook, ActiveSheet, d, False) then
+  begin
+    FUndo.RememberCharts('Change chart', ActiveSheet);
+    ActiveSheet.Layout.SetChart(Index, d);
+    Model.Changed;
+    Touch;
+  end;
+  FGrid.SetFocus;
+  FGrid.SelectedObject := Index;
+end;
+
+procedure TMainForm.DeleteChart(Sender: TObject; Index: Integer);
+begin
+  FUndo.RememberCharts('Delete chart', ActiveSheet);
+  FGrid.SelectedObject := -1;
+  ActiveSheet.Layout.DeleteChart(Index);
+  Model.Changed;
+  Touch;
+end;
+
+procedure TMainForm.BeforeChartMove(Sender: TObject);
+begin
+  FUndo.RememberCharts('Move chart', ActiveSheet);
+end;
+
 { Insert > Note: the note of the cell under the cursor }
 procedure TMainForm.DoNote;
 var
@@ -3044,6 +3138,7 @@ begin
     cmValidation: DoValidation;
     cmHelpers: ManageHelpers;
     cmNote: DoNote;
+    cmChart: DoInsertChart;
     cmQuery: DoQueryNew;
     cmQueryEdit: DoQueryEdit;
     cmQueryRefresh: DoQueryRefresh;

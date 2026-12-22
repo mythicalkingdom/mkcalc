@@ -5,7 +5,7 @@ unit uSheetModel;
 interface
 
 uses
-  Classes, SysUtils, uGrid, uSheet, uWorkbook, uCalc, uStyles;
+  Classes, SysUtils, Types, BGRABitmap, uGrid, uSheet, uWorkbook, uCalc, uStyles;
 
 type
   { an entry that breaks a validation rule: True lets it through (a warning the user goes on from) }
@@ -18,13 +18,22 @@ type
     FOnEdited: TNotifyEvent;
     FOnBefore: TNotifyEvent;
     FOnValidate: TValidateEvent;
+    FOnBeforeObject: TNotifyEvent;
   public
+    Book: TWorkbook;               { charts may show the cells of other sheets }
     ActiveR, ActiveC: Integer;     { the cell with the cursor: a list rule shows its drop-down button there }
     property OnValidate: TValidateEvent read FOnValidate write FOnValidate;
     constructor Create(ASheet: TSheet; ACalc: TCalc);
     property Sheet: TSheet read FSheet;
     property OnBeforeEdit: TNotifyEvent read FOnBefore write FOnBefore;     { before the user's text is put into a cell: the program remembers the cell for undo }
     property OnEdited: TNotifyEvent read FOnEdited write FOnEdited;     { the user typed a value into a cell }
+    property OnBeforeObject: TNotifyEvent read FOnBeforeObject write FOnBeforeObject;   { before a chart is moved or sized }
+    { the last row and column (from 0) that a chart covers; False when there is no chart }
+    function ChartExtent(out lastRow, lastCol: Integer): Boolean;
+    function ObjectCount: Integer; override;
+    procedure ObjectPlace(i: Integer; out r, c, dx, dy, w, h: Integer); override;
+    procedure SetObjectPlace(i, r, c, dx, dy, w, h: Integer); override;
+    procedure DrawObject(i: Integer; B: TBGRABitmap; const rc: TRect; scale: Double); override;
     function RowCount: Integer; override;
     function ColCount: Integer; override;
     function CellText(r, c: Integer): string; override;
@@ -50,7 +59,7 @@ function EditTextOf(sh: TSheet; r, c: Integer): string;
 
 implementation
 
-uses Math, uLimits, uFormula, uCsv, uCondFmt, uValidate, uTheme;
+uses Math, uLimits, uFormula, uCsv, uCondFmt, uValidate, uTheme, uChartPaint;
 
 function EditTextOf(sh: TSheet; r, c: Integer): string;
 var
@@ -73,6 +82,70 @@ begin
   ActiveC := -1;
   FSheet := ASheet;
   FCalc := ACalc;
+end;
+
+function TSheetModel.ChartExtent(out lastRow, lastCol: Integer): Boolean;
+var
+  i, r, c: Integer;
+  d: TChartDef;
+  x, y: Double;
+begin
+  Result := FSheet.Layout.ChartCount > 0;
+  lastRow := 0;
+  lastCol := 0;
+  for i := 0 to FSheet.Layout.ChartCount - 1 do
+  begin
+    d := FSheet.Layout.Chart(i);
+    c := d.Col - 1;
+    x := ChartPx(d.DX + d.W);
+    while (c < ColCount - 1) and (x > ColWidth(c)) do begin x := x - ColWidth(c); Inc(c); end;
+    r := d.Row - 1;
+    y := ChartPx(d.DY + d.H);
+    while (r < RowCount - 1) and (y > RowHeight(r)) do begin y := y - RowHeight(r); Inc(r); end;
+    lastRow := Max(lastRow, r);
+    lastCol := Max(lastCol, c);
+  end;
+end;
+
+{ charts: the sheet keeps points, the grid pixels at 96 dpi }
+function TSheetModel.ObjectCount: Integer;
+begin
+  Result := FSheet.Layout.ChartCount;
+end;
+
+procedure TSheetModel.ObjectPlace(i: Integer; out r, c, dx, dy, w, h: Integer);
+var
+  d: TChartDef;
+begin
+  d := FSheet.Layout.Chart(i);
+  r := d.Row - 1;
+  c := d.Col - 1;
+  dx := Round(ChartPx(d.DX));
+  dy := Round(ChartPx(d.DY));
+  w := Round(ChartPx(d.W));
+  h := Round(ChartPx(d.H));
+end;
+
+procedure TSheetModel.SetObjectPlace(i, r, c, dx, dy, w, h: Integer);
+var
+  d: TChartDef;
+begin
+  if Assigned(FOnBeforeObject) then FOnBeforeObject(Self);
+  d := FSheet.Layout.Chart(i);
+  d.Row := r + 1;
+  d.Col := c + 1;
+  d.DX := dx * 72 / 96;
+  d.DY := dy * 72 / 96;
+  d.W := w * 72 / 96;
+  d.H := h * 72 / 96;
+  FSheet.Layout.SetChart(i, d);
+  Changed;
+  if Assigned(FOnEdited) then FOnEdited(Self);
+end;
+
+procedure TSheetModel.DrawObject(i: Integer; B: TBGRABitmap; const rc: TRect; scale: Double);
+begin
+  PaintChart(B, rc, scale, Book, FSheet, FSheet.Layout.Chart(i));
 end;
 
 function TSheetModel.RowCount: Integer;
