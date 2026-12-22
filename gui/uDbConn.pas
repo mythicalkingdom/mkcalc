@@ -35,7 +35,7 @@ function AccountOf(const conn: TDbConn): string;
 
 { needPassword: the server asked for one that was not given, or refused the one given }
 function RunOnConnection(const conn: TDbConn; const sql: string; const values: TQueryValues; limit: Integer;
-  cancel: TCancelCheck; const password: string; out needPassword: Boolean): TQueryResult;
+  cancel: TCancelCheck; const password: string; out needPassword: Boolean; ownSql: Boolean = False): TQueryResult;
 
 implementation
 
@@ -173,13 +173,13 @@ begin
 end;
 
 function RunOnConnection(const conn: TDbConn; const sql: string; const values: TQueryValues; limit: Integer;
-  cancel: TCancelCheck; const password: string; out needPassword: Boolean): TQueryResult;
+  cancel: TCancelCheck; const password: string; out needPassword: Boolean; ownSql: Boolean): TQueryResult;
 var
   server: TPgServer;
   my: TMyServer;
 begin
   needPassword := False;
-  if conn.Kind = 'sqlite' then exit(RunSqlite(conn.Path, sql, values, limit, cancel));
+  if conn.Kind = 'sqlite' then exit(RunSqlite(conn.Path, sql, values, limit, cancel, ownSql));
   if conn.Kind = 'postgresql' then
   begin
     server := Default(TPgServer);

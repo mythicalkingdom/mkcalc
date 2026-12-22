@@ -21,6 +21,14 @@ Windows for now) it is kept only until mkcalc is closed.
 
 Use a database user that can only read: that protects the data whatever a query says.
 
+## Finding tables and columns
+
+The Tables button in the query window lists the tables and views your login can read; open one to see its columns and
+their types. Type in Find to show only what has that text in its name.
+
+Double-click a name (or press Enter on it) to put it into the SQL where the cursor is, written as that database needs it:
+with its schema or quotes when necessary. Double-clicking a table while the SQL is empty writes `select * from` it.
+
 ## Values from cells
 
 Write `:name` in the SQL and say which cell supplies it (`B1`, `Sheet2!B1`, a range name of one cell, or `NULL`). The value

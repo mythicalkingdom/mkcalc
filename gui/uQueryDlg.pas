@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Math, Forms, Controls, StdCtrls, ExtCtrls, Grids, Dialogs, LCLType, uTheme, uFlat,
-  uSheet, uWorkbook, uStyles, uCellHelper, uQuery, uDbConn;
+  uSheet, uWorkbook, uStyles, uCellHelper, uQuery, uCatalog, uDbConn, ComCtrls, BCButton;
 
 type
   { the program runs a query for the preview: '' and the result, or why not }
@@ -19,7 +19,7 @@ type
 { runs the query with the password from this session or the keyring, asking for it when the server wants one.
   A typed password that works is kept for the session, and in the keyring unless the connection says to ask. }
 function RunWithPassword(Owner: TComponent; const conn: TDbConn; const sql: string; const values: TQueryValues;
-  limit: Integer; cancel: TCancelCheck; busy: TBusyEvent): TQueryResult;
+  limit: Integer; cancel: TCancelCheck; busy: TBusyEvent; ownSql: Boolean = False): TQueryResult;
 
 { a password for as long as the program runs, as if it had been typed and had worked }
 procedure KeepForSession(const account, password: string);
@@ -33,11 +33,12 @@ procedure ConnectionsDialog(Owner: TComponent; const dir: string; const suggest:
 function QueryDialog(Owner: TComponent; const dir: string; var q: TQueryDef; preview: TPreviewEvent): Boolean;
 
 var
+  QueryTablesOpen: Boolean = False;      { the list was open the last time: it opens again }
   QueryPreviewOnOpen: Boolean = False;      { the self test: the dialog opens with its preview filled }
 
 implementation
 
-uses uLimits, uKeyring;
+uses uLimits, uKeyring, LazUTF8;
 
 type
   TConnForm = class(TForm)
@@ -112,7 +113,7 @@ begin
 end;
 
 function RunWithPassword(Owner: TComponent; const conn: TDbConn; const sql: string; const values: TQueryValues;
-  limit: Integer; cancel: TCancelCheck; busy: TBusyEvent): TQueryResult;
+  limit: Integer; cancel: TCancelCheck; busy: TBusyEvent; ownSql: Boolean): TQueryResult;
 var
   account, password, why: string;
   need, typed: Boolean;
@@ -135,7 +136,7 @@ begin
   repeat
     if Assigned(busy) then busy(True);
     try
-      Result := RunOnConnection(conn, sql, values, limit, cancel, password, need);
+      Result := RunOnConnection(conn, sql, values, limit, cancel, password, need, ownSql);
     finally
       if Assigned(busy) then busy(False);
     end;
@@ -434,6 +435,21 @@ type
     Grid: TStringGrid;
     Msg: TLabel;
     Timer: TTimer;
+    { the list of tables, to the right of the rest }
+    BTables: TBCButton;
+    Browser: TPanel;
+    EFind: TEdit;
+    Tree: TTreeView;
+    TreeMsg: TLabel;
+    Tables: TDbTables;
+    TablesOf: string;                { the connection they are of; '' none read }
+    procedure ToggleTables(Sender: TObject);
+    procedure Opened(Sender: TObject);
+    procedure ReadTables;
+    procedure ShowTree(Sender: TObject);
+    procedure TreeInsert(Sender: TObject);
+    procedure TreeKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure ConnPicked(Sender: TObject);
     procedure FillConns(const pick: string);
     function Dialect: TSqlDialect;
     procedure SqlChanged(Sender: TObject);
@@ -638,6 +654,152 @@ begin
   if (CConn.ItemIndex >= 0) and (CConn.ItemIndex <= High(Conns)) then was := Conns[CConn.ItemIndex].Name;
   ConnectionsDialog(Self, Dir);
   FillConns(was);
+  if Browser.Visible then ReadTables;
+end;
+
+const
+  WideBy = 320;
+
+{ the button: the window grows to the right for the list, or gives the room back }
+procedure TQueryForm.ToggleTables(Sender: TObject);
+begin
+  Browser.Visible := not Browser.Visible;
+  QueryTablesOpen := Browser.Visible;
+  if Browser.Visible then
+  begin
+    ClientWidth := ClientWidth + S_(WideBy);
+    if Left - S_(WideBy) div 2 > 0 then Left := Left - S_(WideBy) div 2;
+    ReadTables;
+    if Tree.CanFocus then Tree.SetFocus;
+  end
+  else
+  begin
+    ClientWidth := ClientWidth - S_(WideBy);
+    Left := Left + S_(WideBy) div 2;
+  end;
+end;
+
+{ a window that opens with the list reads it once it can be seen }
+procedure TQueryForm.Opened(Sender: TObject);
+begin
+  if Browser.Visible and (TablesOf = '') then ReadTables;
+end;
+
+procedure TQueryForm.ConnPicked(Sender: TObject);
+begin
+  if Browser.Visible then ReadTables;
+end;
+
+procedure TQueryForm.ReadTables;
+var
+  res: TQueryResult;
+  none: TQueryValues;
+  conn: TDbConn;
+begin
+  Tables := nil;
+  TablesOf := '';
+  Tree.Items.Clear;
+  TreeMsg.Caption := '';
+  if (CConn.ItemIndex < 0) or (CConn.ItemIndex > High(Conns)) then
+  begin
+    TreeMsg.Caption := 'Choose a connection first';
+    exit;
+  end;
+  conn := Conns[CConn.ItemIndex];
+  TreeMsg.Caption := 'Reading...';
+  Application.ProcessMessages;
+  none := nil;
+  Screen.Cursor := crHourGlass;
+  try
+    res := RunWithPassword(Self, conn, CatalogSql(DialectOf(conn.Kind)), none, CatalogLimit, nil, nil, True);
+  finally
+    Screen.Cursor := crDefault;
+  end;
+  if not res.Ok then
+  begin
+    TreeMsg.Caption := '';
+    if not res.Cancelled then MessageDlg('Tables', res.Error, mtError, [mbOK], 0);
+    exit;
+  end;
+  Tables := CatalogTables(res);
+  TablesOf := conn.Name;
+  ShowTree(nil);
+end;
+
+{ tables with their columns; with something in the search field, those whose name or a column's holds it }
+procedure TQueryForm.ShowTree(Sender: TObject);
+var
+  i, j, shown: Integer;
+  want, title: string;
+  whole, some: Boolean;
+  node, child: TTreeNode;
+begin
+  want := LowerCase(Trim(EFind.Text));
+  shown := 0;
+  Tree.Items.BeginUpdate;
+  try
+    Tree.Items.Clear;
+    for i := 0 to High(Tables) do
+    begin
+      title := Tables[i].Name;
+      if (Tables[i].Schema <> '') and not Tables[i].Current then title := Tables[i].Schema + '.' + title;
+      whole := (want = '') or (Pos(want, LowerCase(title)) > 0);
+      some := False;
+      for j := 0 to High(Tables[i].Columns) do
+        if Pos(want, LowerCase(Tables[i].Columns[j].Name)) > 0 then some := True;
+      if not (whole or some) then continue;
+      Inc(shown);
+      node := Tree.Items.AddChild(nil, title);
+      node.Data := Pointer(PtrInt(i + 1));
+      for j := 0 to High(Tables[i].Columns) do
+        if whole or (Pos(want, LowerCase(Tables[i].Columns[j].Name)) > 0) then
+        begin
+          child := Tree.Items.AddChild(node, Tables[i].Columns[j].Name + '   ' + Tables[i].Columns[j].TypeName);
+          child.Data := Pointer(PtrInt(j + 1));
+        end;
+      if not whole then node.Expand(False);
+    end;
+  finally
+    Tree.Items.EndUpdate;
+  end;
+  if Length(Tables) = 0 then TreeMsg.Caption := 'There are no tables this login can read'
+  else if shown = 0 then TreeMsg.Caption := 'Nothing found'
+  else TreeMsg.Caption := 'Double-click puts a name into the SQL';
+end;
+
+{ a table or column name goes into the SQL where the cursor is; a table into empty SQL becomes a query }
+procedure TQueryForm.TreeInsert(Sender: TObject);
+var
+  node: TTreeNode;
+  t: Integer;
+  s, before: string;
+begin
+  node := Tree.Selected;
+  if (node = nil) or (TablesOf = '') then exit;
+  if node.Parent = nil then
+  begin
+    t := PtrInt(node.Data) - 1;
+    s := TableRef(Dialect, Tables[t]);
+    if Trim(MSql.Text) = '' then s := 'select * from ' + s;
+  end
+  else
+  begin
+    t := PtrInt(node.Parent.Data) - 1;
+    s := SqlName(Dialect, Tables[t].Columns[PtrInt(node.Data) - 1].Name);
+  end;
+  { kept apart from a word in front of it }
+  before := UTF8Copy(MSql.Text, MSql.SelStart, 1);
+  if (before <> '') and (before[1] in ['A'..'Z', 'a'..'z', '0'..'9', '_', '"', '`', '*', ')', ',', '=']) then s := ' ' + s;
+  MSql.SelText := s;
+  if MSql.CanFocus then MSql.SetFocus;        { typing goes on in the SQL }
+  SqlChanged(nil);
+end;
+
+procedure TQueryForm.TreeKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if Key <> VK_RETURN then exit;
+  Key := 0;
+  TreeInsert(nil);
 end;
 
 procedure TQueryForm.Done(Sender: TObject);
@@ -676,6 +838,33 @@ begin
     f.FillConns(q.Conn);
     FlatButton(f, 'Connections...', S_(440), S_(62), S_(130), False).OnClick := @f.Connections;
     FlatLabel(f, 'SQL (write a value from a cell as :name)', S_(20), S_(106));
+    f.BTables := FlatButton(f, 'Tables', S_(590), S_(97), S_(110), False);
+    f.BTables.OnClick := @f.ToggleTables;
+    f.Browser := TPanel.Create(f);
+    f.Browser.Parent := f;
+    f.Browser.BevelOuter := bvNone;
+    f.Browser.Color := f.Color;
+    f.Browser.Visible := False;
+    f.Browser.SetBounds(S_(720), S_(18), S_(300), S_(622));
+    FlatLabel(f.Browser, 'Find', 0, S_(6));
+    f.EFind := FlatField(f.Browser, S_(50), 0, S_(250));
+    f.EFind.OnChange := @f.ShowTree;
+    f.Tree := TTreeView.Create(f);
+    f.Tree.Parent := f.Browser;
+    f.Tree.SetBounds(0, S_(44), S_(300), S_(548));
+    f.Tree.BorderStyle := bsSingle;
+    f.Tree.Color := f.EFind.Color;
+    f.Tree.BackgroundColor := f.EFind.Color;
+    f.Tree.Font.Height := -S_(15);
+    f.Tree.Font.Color := f.EFind.Font.Color;
+    f.Tree.ReadOnly := True;
+    f.Tree.RowSelect := True;
+    f.Tree.ScrollBars := ssAutoVertical;
+    f.Tree.DefaultItemHeight := S_(22);
+    f.Tree.OnDblClick := @f.TreeInsert;
+    f.Tree.OnKeyDown := @f.TreeKey;
+    f.TreeMsg := FlatLabel(f.Browser, '', 0, S_(598));
+    f.CConn.OnSelect := @f.ConnPicked;
     f.MSql := FlatMemo(f, S_(20), S_(132), S_(680), S_(160));
     f.MSql.Font.Name := 'Monospace';
     f.MSql.ScrollBars := ssAutoVertical;
@@ -708,6 +897,12 @@ begin
     f.ShowParams(nil);
     f.ActiveControl := f.MSql;
     if QueryPreviewOnOpen then f.DoPreview(nil);
+    if QueryTablesOpen then
+    begin
+      f.Browser.Visible := True;
+      f.ClientWidth := f.ClientWidth + S_(WideBy);
+    end;
+    f.OnShow := @f.Opened;
     if f.ShowModal = mrOk then
     begin
       q := f.Q;
