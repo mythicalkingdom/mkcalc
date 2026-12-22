@@ -119,7 +119,7 @@ type
     function OriginSheet: Integer;
     function SheetRefName(i: Integer): string;
     procedure EndForeign(commit: Boolean);
-    procedure DeleteSheetAt(i: Integer);
+    procedure RebuildSheets(index: Integer);
     procedure OpenFind(replaceMode: Boolean);
     procedure DoAutoSum;
     procedure DoSort(cmd: TCmd);
@@ -222,6 +222,9 @@ type
     function WriteFile(const fn0: string): Boolean;
     procedure OpenUser(const fn: string);
     procedure ClickTab(i: Integer);
+    { what the sheet commands do once their questions are answered }
+    procedure DeleteSheetAt(i: Integer; ask: Boolean = True);
+    procedure RenameSheetTo(const newName: string);
     procedure TestReplace(const find, repl: string; all, allSheets: Boolean);
     property FindDialog: TFindForm read FFindForm;
     procedure FormulaKey(k: Word);
@@ -1057,12 +1060,12 @@ begin
   FGrid.Model := nil;
   for i := 0 to FModels.Count - 1 do TObject(FModels[i]).Free;
   FModels.Clear;
+  FUndo.Free;                  { before the book: it may hold deleted sheets of it }
   FCalc.Free;
   FBook.Free;
   FBook := book;
   FCalc := TCalc.CreateBook(FBook);
   FCalc.Recalc;
-  FUndo.Free;
   FUndo := TUndoStack.Create(FBook);
   FFile := fileName;
   FModified := False;
@@ -1324,19 +1327,42 @@ begin
     if n = 1 then FFindForm.SetMessage('1 cell changed') else FFindForm.SetMessage(IntToStr(n) + ' cells changed');
 end;
 
-procedure TMainForm.DeleteSheetAt(i: Integer);
+procedure TMainForm.DeleteSheetAt(i: Integer; ask: Boolean);
 begin
   if (FBook.Count <= 1) or (i < 0) or (i >= FBook.Count) then Exit;
-  if MessageDlg(AppName_, 'Delete the sheet ' + FBook.Names[i] + '?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then Exit;
+  if ask and (MessageDlg(AppName_, 'Delete the sheet ' + FBook.Names[i] + '?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes) then Exit;
   FGrid.Model := nil;
-  FUndo.Clear;
-  FBook.Delete(FBook[i]);
+  FUndo.DeleteSheet('Delete sheet', FBook[i]);
+  RebuildSheets(Min(i, FBook.Count - 1));
+  Touch;
+end;
+
+procedure TMainForm.RenameSheetTo(const newName: string);
+var
+  old: string;
+begin
+  old := FBook.Names[FCurrent];
+  if newName = old then Exit;
+  if not FBook.Rename(FBook[FCurrent], newName) then
+  begin
+    MessageDlg(AppName_, 'That name cannot be used.', mtInformation, [mbOK], 0);
+    Exit;
+  end;
+  FUndo.RenamedSheet('Rename sheet', FBook[FCurrent], old);
+  FTabs.SetTab(FCurrent, newName, False);
+  Touch;
+  UpdateStatus;
+end;
+
+{ after sheets came, went or were renamed }
+procedure TMainForm.RebuildSheets(index: Integer);
+begin
+  FGrid.Model := nil;
   FCalc.Free;
   FCalc := TCalc.CreateBook(FBook);
   FCalc.Recalc;
   FillSheets;
-  SelectSheet(Min(i, FBook.Count - 1));
-  Touch;
+  SelectSheet(index);
 end;
 
 procedure TMainForm.TabClosed(Sender: TObject; Index: Integer);
@@ -1557,6 +1583,7 @@ var
   a, b: string;
   r1, c1, r2, c2: Integer;
   g: TRange;
+  before: TSheetSnap;
 begin
   if Key = VK_ESCAPE then begin Key := 0; UpdateBar; FGrid.SetFocus; Exit; end;
   if Key <> VK_RETURN then Exit;
@@ -1574,7 +1601,9 @@ begin
     begin
       { a new name typed in the name box: it stands for the selected cells }
       g := NormRange(FGrid.Selection.Top + 1, FGrid.Selection.Left + 1, FGrid.Selection.Bottom + 1, FGrid.Selection.Right + 1);
+      before := FUndo.LayoutSnap(ActiveSheet);
       ActiveSheet.SetName(Trim(FName.Text), g);
+      FUndo.Keep('Range name', ActiveSheet, before);
       FCalc.Recalc;
       Model.Changed;
       Touch;
@@ -1857,10 +1886,17 @@ var
 begin
   if FUndo = nil then Exit;
   if FGrid.Editing then FGrid.CancelEdit;
+  if FFxSheet >= 0 then EndForeign(False);
   if redo then ok := FUndo.Redo(sh) else ok := FUndo.Undo(sh);
   if not ok then Exit;
-  FCalc.Recalc;
-  if FBook.IndexOf(sh) <> FCurrent then SelectSheet(FBook.IndexOf(sh));
+  if FUndo.SheetsChanged then RebuildSheets(FBook.IndexOf(sh))
+  else
+  begin
+    FCalc.Recalc;
+    if FBook.IndexOf(sh) <> FCurrent then SelectSheet(FBook.IndexOf(sh));
+    { the cursor must not be left in a hidden row or column }
+    FGrid.SelectCell(FGrid.Row, FGrid.Col);
+  end;
   Model.Changed;
   Touch;
   UpdateBar;
@@ -2169,9 +2205,19 @@ var
   value: string;
   header: Boolean;
   lay: TSheetLayout;
+  before: TSheetSnap;
+  what: string;
 begin
   sel := FGrid.Selection;
   lay := ActiveSheet.Layout;
+  case cmd of
+    cmHideRows: what := 'Hide rows';
+    cmHideCols: what := 'Hide columns';
+    cmUnhide: what := 'Unhide';
+    cmShowAllRows: what := 'Show all rows';
+  else what := 'Filter';
+  end;
+  before := FUndo.LayoutSnap(ActiveSheet);
   case cmd of
     cmHideRows:
       for i := sel.Top to sel.Bottom do lay.SetRowHidden(i + 1, True);
@@ -2189,13 +2235,13 @@ begin
         if cmd = cmShowAllRows then ShowAllRows(ActiveSheet, g)
         else
         begin
-          if g.R2 <= g.R1 then begin FStatus.RightText := 'There is nothing to filter here'; Exit; end;
+          if g.R2 <= g.R1 then begin FStatus.RightText := 'There is nothing to filter here'; before.Free; Exit; end;
           header := GuessHeader(ActiveSheet, g);
           FSortRange := g;
           names := TStringList.Create;
           try
             SortLabels(header, names);
-            if not FilterDialog(Self, names, FGrid.Col + 1 - g.C1, col, op, value) then Exit;
+            if not FilterDialog(Self, names, FGrid.Col + 1 - g.C1, col, op, value) then begin before.Free; Exit; end;
           finally
             names.Free;
           end;
@@ -2204,6 +2250,7 @@ begin
         end;
       end;
   end;
+  if before.ViewDiffers(ActiveSheet) then FUndo.Keep(what, ActiveSheet, before) else before.Free;
   { the cell must not be left in a hidden row or column }
   FGrid.SelectCell(FGrid.Row, FGrid.Col);
   Model.Changed;
@@ -2372,8 +2419,10 @@ var
   g: TRange;
   lay: TSheetLayout;
   r: Integer;
+  before: TSheetSnap;
 begin
   lay := ActiveSheet.Layout;
+  before := FUndo.LayoutSnap(ActiveSheet);
   if lay.AutoOn then
   begin
     for r := lay.AutoR1 + 1 to lay.AutoR2 do lay.SetRowHidden(r, False);
@@ -2386,11 +2435,12 @@ begin
     sel := FGrid.Selection;
     if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then g := CurrentRegion(ActiveSheet, FGrid.Row + 1, FGrid.Col + 1)
     else g := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
-    if g.R2 <= g.R1 then begin FStatus.RightText := 'There is nothing to filter here'; Exit; end;
+    if g.R2 <= g.R1 then begin FStatus.RightText := 'There is nothing to filter here'; before.Free; Exit; end;
     lay.AutoR1 := g.R1; lay.AutoC1 := g.C1; lay.AutoR2 := g.R2; lay.AutoC2 := g.C2;
     SetLength(lay.AutoCols, 0);
     SetLength(lay.AutoVals, 0);
   end;
+  FUndo.Keep('AutoFilter', ActiveSheet, before);
   Model.Changed;
   Touch;
   UpdateStatus;
@@ -2443,6 +2493,8 @@ var
   keys: array[0..0] of TSortKeySpec;
   g: TRange;
   msg: string;
+  before: TSheetSnap;
+  sorted: Boolean;
 begin
   lay := ActiveSheet.Layout;
   if FListCell then
@@ -2457,6 +2509,8 @@ begin
   end;
   if (FAutoList.Picked >= 0) and lay.AutoOn then
   begin
+    before := FUndo.LayoutSnap(ActiveSheet);
+    sorted := FAutoList.Picked <= 1;
     case FAutoList.Picked of
       0, 1:
         begin
@@ -2473,6 +2527,12 @@ begin
       lay.SetAutoCrit(FAutoCol, FAutoItems[FAutoList.Picked], True);
     end;
     FStatus.RightText := IntToStr(ApplyAutoFilter(ActiveSheet)) + ' of ' + IntToStr(lay.AutoR2 - lay.AutoR1) + ' rows shown';
+    { after a sort other rows may be hidden: that goes back together with the cells }
+    if before.ViewDiffers(ActiveSheet) then
+    begin
+      if sorted then FUndo.Keep('Sort', ActiveSheet, before, True) else FUndo.Keep('Filter', ActiveSheet, before);
+    end
+    else before.Free;
     FGrid.SelectCell(FGrid.Row, FGrid.Col);
     Model.Changed;
     Touch;
@@ -2672,6 +2732,7 @@ var
   idx: Integer;
   remove: Boolean;
   lay: TSheetLayout;
+  before: TSheetSnap;
 begin
   sel := FGrid.Selection;
   lay := ActiveSheet.Layout;
@@ -2683,12 +2744,14 @@ begin
   end;
   if ValidationDialog(Self, ActiveSheet, NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1), idx >= 0, rule, remove) then
   begin
+    before := FUndo.LayoutSnap(ActiveSheet);
     if remove then
     begin
       if idx >= 0 then lay.DeleteVal(idx);
     end
     else if idx >= 0 then lay.SetVal(idx, rule)
     else lay.AddVal(rule);
+    FUndo.Keep('Validation', ActiveSheet, before);
     Model.Changed;
     Touch;
   end;
@@ -2842,11 +2905,14 @@ end;
 procedure TMainForm.DoNote;
 var
   noteText: string;
+  before: TSheetSnap;
 begin
   noteText := ActiveSheet.Layout.NoteAt(FGrid.Row + 1, FGrid.Col + 1);
   if NoteDialog(Self, ColName(FGrid.Col + 1) + IntToStr(FGrid.Row + 1), noteText) then
   begin
+    before := FUndo.LayoutSnap(ActiveSheet);
     ActiveSheet.Layout.SetNote(FGrid.Row + 1, FGrid.Col + 1, noteText);
+    FUndo.Keep('Note', ActiveSheet, before);
     Model.Changed;
     Touch;
   end;
@@ -2856,10 +2922,14 @@ end;
 procedure TMainForm.DoCondFormat;
 var
   sel: TRect;
+  before: TSheetSnap;
 begin
   sel := FGrid.Selection;
-  if CondListDialog(Self, ActiveSheet, NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1)) then
+  before := FUndo.LayoutSnap(ActiveSheet);
+  if not CondListDialog(Self, ActiveSheet, NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1)) then before.Free
+  else
   begin
+    FUndo.Keep('Conditional formatting', ActiveSheet, before);
     Model.Changed;
     Touch;
   end;
@@ -2871,15 +2941,19 @@ var
   sel: TRect;
   namesChanged: Boolean;
   jump: TRange;
+  before: TSheetSnap;
 begin
   sel := FGrid.Selection;
+  before := FUndo.LayoutSnap(ActiveSheet);
   if NamesDialog(Self, ActiveSheet, NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1), namesChanged, jump) and (jump.R1 > 0) then
   begin
     FGrid.SelectCell(jump.R1 - 1, jump.C1 - 1);
     FGrid.SelectCell(jump.R2 - 1, jump.C2 - 1, True);
   end;
-  if namesChanged then
+  if not namesChanged then before.Free
+  else
   begin
+    FUndo.Keep('Range names', ActiveSheet, before);
     Inc(ActiveSheet.NamesVersion);
     FCalc.Recalc;
     Model.Changed;
@@ -3253,11 +3327,8 @@ begin
         sh := FBook.Add('');
         if sh <> nil then
         begin
-          FUndo.Clear;
-          FCalc.Free;
-          FCalc := TCalc.CreateBook(FBook);
-          FillSheets;
-          SelectSheet(FBook.Count - 1);
+          FUndo.AddedSheet('Insert sheet', sh);
+          RebuildSheets(FBook.Count - 1);
           Touch;
         end;
       end;
@@ -3265,18 +3336,7 @@ begin
     cmRenameSheet:
       begin
         s := FBook.Names[FCurrent];
-        if InputQuery('Rename Sheet', 'Name:', s) and (s <> FBook.Names[FCurrent]) then
-        begin
-          if FBook.Rename(FBook[FCurrent], s) then
-          begin
-            FUndo.Clear;
-            FTabs.SetTab(FCurrent, s, False);
-            Touch;
-            UpdateStatus;
-          end
-          else
-            MessageDlg(AppName_, 'That name cannot be used.', mtInformation, [mbOK], 0);
-        end;
+        if InputQuery('Rename Sheet', 'Name:', s) then RenameSheetTo(s);
       end;
     cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight: ApplyStyle(Cmd);
     cmWrap: ToggleWrap;

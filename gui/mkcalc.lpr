@@ -918,6 +918,54 @@ begin
   g.SelectCell(2, 0);
   MainForm.Run(cmShowAllRows);
 
+  { Undo of hiding, AutoFilter and the sheet commands }
+  MainForm.WriteFile(Dir + 'un.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, 'Name'); Put(0, 1, 'Qty'); Put(1, 0, 'a'); Put(1, 1, '5'); Put(2, 0, 'b'); Put(2, 1, '9');
+  g.SelectCell(2, 0);
+  MainForm.Run(cmHideRows);
+  MainForm.Run(cmUndo);
+  Check(MainForm.Grid.Model.RowHeight(2) > 0, 'Undo shows a hidden row again');
+  MainForm.Run(cmRedo);
+  Check(MainForm.Grid.Model.RowHeight(2) = 0, 'and Redo hides it');
+  MainForm.Run(cmUndo);
+  g.SelectCell(0, 1);
+  MainForm.Run(cmHideCols);
+  MainForm.Run(cmUndo);
+  Check(MainForm.Grid.Model.ColWidth(1) > 0, 'a hidden column too');
+  g.SelectCell(0, 0);
+  MainForm.Run(cmUnhide);        { nothing is hidden: no step of its own }
+  MainForm.Run(cmUndo);
+  Check(Shown(2, 1) = '', 'a command that changes nothing adds no step: ' + Shown(2, 1));
+  MainForm.Run(cmRedo);
+  g.SelectCell(1, 0);
+  MainForm.Run(cmAutoFilter);
+  MainForm.Run(cmUndo);
+  Check(not MainForm.Workbook[0].Layout.AutoOn, 'Undo takes the AutoFilter off');
+  MainForm.Run(cmRedo);
+  Check(MainForm.Workbook[0].Layout.AutoOn, 'and Redo puts it on');
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, '=Sheet1.B2*2');
+  MainForm.Run(cmUndo);                       { the typing }
+  MainForm.Run(cmUndo);                       { the new sheet }
+  Check(MainForm.Workbook.Count = 1, 'Undo takes a new sheet away: ' + IntToStr(MainForm.Workbook.Count));
+  MainForm.Run(cmRedo); MainForm.Run(cmRedo);
+  Check((MainForm.Workbook.Count = 2) and (Shown(0, 0) = '10'), 'and Redo brings it back with what it held');
+  MainForm.SelectSheet(0);
+  MainForm.RenameSheetTo('Stock');
+  MainForm.Run(cmUndo);
+  Check(MainForm.Workbook.Names[0] = 'Sheet1', 'Undo of a rename');
+  MainForm.DeleteSheetAt(0, False);
+  Check(MainForm.Workbook.Count = 1, 'a sheet is deleted');
+  MainForm.Run(cmUndo);
+  Check((MainForm.Workbook.Count = 2) and (MainForm.Workbook.Names[0] = 'Sheet1') and (MainForm.CurrentSheet = 0) and (Shown(1, 1) = '5'),
+    'Undo brings the deleted sheet back');
+  MainForm.SelectSheet(1);
+  Check(Shown(0, 0) = '10', 'and the formula that used it works: ' + Shown(0, 0));
+  MainForm.SelectSheet(0);
+  MainForm.Run(cmUndo); MainForm.Run(cmUndo); MainForm.Run(cmUndo);        { the typing, the new sheet, the AutoFilter }
+  Check((MainForm.Workbook.Count = 1) and not MainForm.Workbook[0].Layout.AutoOn, 'the steps from before the deletion are still there');
+
   { sizing to the content }
   MainForm.WriteFile(Dir + 'fit.ods');
   MainForm.Run(cmNew);

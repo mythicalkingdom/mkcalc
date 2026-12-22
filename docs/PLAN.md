@@ -6,7 +6,8 @@ The engine plan (steps 1 to 8) is in mksheet/docs/PLAN.md. This is the window.
    to the mkgui `TGridModel`), sheet tabs, status line; new / open / save as ODS, XLSX, CSV, TSV; cut, copy and paste (formulas shift
    when pasted inside the program, text from outside is split on tabs), clear, insert and delete rows, columns and sheets, rename
    sheet, bold / italic / underline, alignment, colours, borders, wrap, number formats, freeze panes, dark colours (next start).
-2. Undo and redo (done: mksheet `uUndo`; typing, clearing, pasting, cutting, formats, inserting and deleting rows and columns, freezing; not sheets added, deleted or renamed; a cut to another sheet and a dragged column width or row height are).
+2. Undo and redo (done: mksheet `uUndo`; everything that changes the workbook: cells, formats, rows and columns, freezing, sizes,
+   hiding, filters, notes, names, conditional formats, validation, charts, queries, and adding, deleting and renaming sheets).
 3. Find and replace, sort (done: Data menu, Sort... with three keys, A to Z and Z to A), filter (done: Data menu, Filter... with conditions, Show All Rows; AutoFilter: Data > AutoFilter puts a button on each title cell, choose a value or sort; hide rows and columns, Unhide), fill series, paste special (done: Edit menu, Ctrl+Shift+V), column and row sizing by double click, hide and show.
 4. Names of ranges and the formula editor's reference picking (click a cell while typing a formula), function wizard.
 5. Printing and PDF (the page layout of ODS), document tabs for several workbooks (needs the engine to name sheets per workbook).
