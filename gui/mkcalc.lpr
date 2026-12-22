@@ -1154,6 +1154,10 @@ begin
     Application.QueueAsyncCall(@AboutShot.Take, 0);
     Application.ProcessMessages;
   end;
+  MainForm.WriteFile(Dir + 'cf.xlsx');
+  MainForm.OpenUser(Dir + 'cf.xlsx');
+  Check((MainForm.Workbook[MainForm.CurrentSheet].Layout.CondCount = 5) and (MainForm.LeftOutNote = ''),
+    'an Excel file of our own keeps the rules and has nothing to warn of: ' + MainForm.LeftOutNote);
   MainForm.WriteFile(Dir + 'cf.ods');
   if Shot2 <> '' then
   begin

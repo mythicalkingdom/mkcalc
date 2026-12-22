@@ -43,6 +43,7 @@ type
     FHelperBusy: Boolean;                     { a helper is running: nothing else is taken from the keys or menus }
     FHelperNoAsk: Boolean;
     FQueryNoAsk: Boolean;          { the self test: no questions before a query runs or replaces cells }
+    FLeftOut: string;              { what the Excel file just opened holds that was not read }
     FQueryCancel: Boolean;
     FQueryStart: QWord;
     FQueryWait: TForm;
@@ -217,6 +218,7 @@ type
     function RefreshQuery(sheetNo, idx: Integer; var firstUndo: Boolean): Boolean;
     function QueryDir: string;
     property QueryNoAsk: Boolean read FQueryNoAsk write FQueryNoAsk;
+    property LeftOutNote: string read FLeftOut;
     property LastQueryError: string read FQueryError;
     procedure StartWindow(const fn: string);
     function PrintToPdf(const fn: string; const Ps: TSheetPageSetup; Selection: Boolean): Integer;
@@ -232,6 +234,7 @@ type
     procedure Run(Cmd: TCmd);
     procedure SelectSheet(i: Integer);
     function WriteFile(const fn0: string): Boolean;
+    procedure SayLeftOut(data: PtrInt);
     procedure OpenUser(const fn: string);
     procedure ClickTab(i: Integer);
     { what the sheet commands do once their questions are answered }
@@ -3429,13 +3432,39 @@ begin
   Result := True;
 end;
 
+{ what an Excel file holds that was not read, in words; '' nothing }
+function LeftOutText(left: TStrings): string;
+var
+  i: Integer;
+  n, what: string;
+begin
+  Result := '';
+  for i := 0 to left.Count - 1 do
+  begin
+    what := left.Names[i];
+    n := left.ValueFromIndex[i];
+    Result := Result + LineEnding + '   ' + what;
+    if n <> '1' then Result := Result + ' (' + n + ')';
+  end;
+end;
+
+procedure TMainForm.SayLeftOut(data: PtrInt);
+begin
+  if FLeftOut = '' then Exit;
+  MessageDlg('Open', 'This Excel workbook holds things mkcalc does not keep:' + LineEnding + FLeftOut + LineEnding + LineEnding +
+    'Saving over the file would remove them or change them. To keep the original, use Save As with a new name.', mtWarning, [mbOK], 0);
+end;
+
 procedure TMainForm.OpenUser(const fn: string);
 var
   book: TWorkbook;
   ext: string;
   txt: TStringList;
   calc: TCalc;
+  skipped: TStringList;
+  note: string;
 begin
+  note := '';
   ext := LowerCase(ExtractFileExt(fn));
   { one workbook at a time: the old one goes before the new one is read, as the sheet names of the new one are the ones the formulas know }
   FGrid.Model := nil;
@@ -3445,7 +3474,13 @@ begin
     try
       if ext = '.xlsx' then
       begin
-        LoadXlsx(book, fn);
+        skipped := TStringList.Create;
+        try
+          LoadXlsx(book, fn, skipped);
+          note := LeftOutText(skipped);
+        finally
+          skipped.Free;
+        end;
       end
       else if ext = '.ods' then
       begin
@@ -3473,6 +3508,9 @@ begin
     SetDocument(book, fn);
     PutSetting('dir', ExtractFilePath(fn));
     RecentAdd(fn);
+    FLeftOut := note;
+    { said once the window shows the file; also when it was named on the command line }
+    if (note <> '') and not FQueryNoAsk then Application.QueueAsyncCall(@SayLeftOut, 0);
   except
     on E: Exception do
     begin

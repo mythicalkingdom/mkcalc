@@ -251,7 +251,7 @@ begin
   end;
   if FSheet.Layout.CondCount > 0 then
   begin
-    i := CondRuleAt(FSheet, r + 1, c + 1, FCalc);
+    i := CondRuleAt(FSheet, r + 1, c + 1, FCalc, FCondCache);
     if i >= 0 then ApplyCondLook(FSheet.Layout.Cond(i), s);
     vis := CondVisualAt(FSheet, r + 1, c + 1, FCondCache);
     { a colour scale gives way to a rule that fills the cell }

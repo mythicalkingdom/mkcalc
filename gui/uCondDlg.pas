@@ -50,7 +50,12 @@ const
     (Name: 'Green bar'; Low: $63BE7B; Mid: -1; High: -1),
     (Name: 'Red bar'; Low: $F8696B; Mid: -1; High: -1),
     (Name: 'Orange bar'; Low: $FFB628; Mid: -1; High: -1));
-  IconNames: array[0..3] of string = ('Three arrows', 'Three traffic lights', 'Cross, exclamation, tick', 'Three flags');
+  IconNames: array[0..16] of string = ('Three arrows', 'Three traffic lights', 'Three marks in circles', 'Three flags',
+    'Three grey arrows', 'Three traffic lights with a rim', 'Three signs', 'Cross, exclamation, tick', 'Four arrows',
+    'Four grey arrows', 'Four circles, red to black', 'Four ratings', 'Four traffic lights', 'Five arrows', 'Five grey arrows',
+    'Five ratings', 'Five quarters');
+  { the order the choices are listed in; the last three show something for any number }
+  ComboOps: array[0..22] of Integer = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 17, 18, 19, 20, 21, 22, 14, 15, 16);
 
 function RangeText(const q: TCondRule): string;
 begin
@@ -72,7 +77,8 @@ begin
   end;
   Result := RangeText(q) + '   ' + CondOpNames[q.Op];
   case q.Op of
-    8, 9: ;
+    8, 9, coAbove..coUnique: ;
+    coTop, coBottom: Result := Result + ' ' + q.V1 + q.V2;
     10, 11: Result := Result + ' ' + q.V1 + ' and ' + q.V2;
   else
     Result := Result + ' ' + q.V1;
@@ -98,40 +104,79 @@ type
     Bold, Italic: TCheckBox;
     Sh: TSheet;
     Msg: TLabel;
+    Kept: TCondRule;              { the rule being edited }
+    function Chosen: Integer;     { the condition of the choice }
     procedure OpChanged(Sender: TObject);
     procedure Check(Sender: TObject);
   end;
+
+function TRuleForm.Chosen: Integer;
+begin
+  Result := ComboOps[Max(0, Op.ItemIndex)];
+end;
+
+{ whether a rule's colours are none of the ones offered }
+function OwnColours(const q: TCondRule): Boolean;
+var
+  i: Integer;
+begin
+  Result := False;
+  case q.Op of
+    coScale:
+      begin
+        for i := 0 to High(Scales) do
+          if (Scales[i].Low = q.Low) and (Scales[i].Mid = q.Mid) and (Scales[i].High = q.High) then exit;
+        Result := True;
+      end;
+    coBar:
+      begin
+        for i := 0 to High(Bars) do
+          if Bars[i].Low = q.Low then exit;
+        Result := True;
+      end;
+  end;
+end;
 
 procedure TRuleForm.OpChanged(Sender: TObject);
 var
   visual: Boolean;
   i: Integer;
 begin
-  visual := Op.ItemIndex >= coScale;
-  EV1.Parent.Visible := not (visual or (Op.ItemIndex in [8, 9]));
+  visual := IsVisualOp(Chosen);
+  EV1.Parent.Visible := not (visual or (Chosen in [8, 9, coAbove..coUnique]));
   LValue.Visible := EV1.Parent.Visible;
-  if Op.ItemIndex = coFormula then LValue.Caption := 'Formula' else LValue.Caption := 'Value';
-  if Op.ItemIndex = coFormula then EV1.Parent.Width := S_(370) else EV1.Parent.Width := S_(170);
-  EV2.Parent.Visible := Op.ItemIndex in [10, 11];
+  if Chosen = coFormula then LValue.Caption := 'Formula'
+  else if Chosen in [coTop, coBottom] then LValue.Caption := 'How many'
+  else LValue.Caption := 'Value';
+  if Chosen = coFormula then EV1.Parent.Width := S_(370) else EV1.Parent.Width := S_(170);
+  EV2.Parent.Visible := Chosen in [10, 11];
   LAnd.Visible := EV2.Parent.Visible;
   Look.Visible := not visual;
   Bold.Visible := not visual;
   Italic.Visible := not visual;
   Style.Visible := visual;
   if visual then LLook.Caption := 'Show' else LLook.Caption := 'Look';
-  if visual and (StyleKind <> Op.ItemIndex) then
+  if visual and (StyleKind <> Chosen) then
   begin
-    StyleKind := Op.ItemIndex;
+    StyleKind := Chosen;
     Style.Items.Clear;
-    case Op.ItemIndex of
+    case Chosen of
       coScale: for i := 0 to High(Scales) do Style.Items.Add(Scales[i].Name);
       coBar: for i := 0 to High(Bars) do Style.Items.Add(Bars[i].Name);
     else
       for i := 0 to High(IconNames) do Style.Items.Add(IconNames[i]);
     end;
     Style.ItemIndex := 0;
+    { colours from another program stay unless one of ours is chosen }
+    if (Kept.Op = Chosen) and OwnColours(Kept) then
+    begin
+      Style.Items.Add('Its own colours');
+      Style.ItemIndex := Style.Items.Count - 1;
+    end;
   end;
-  if Op.ItemIndex = coFormula then Msg.Caption := 'Written for the first cell, for example =$B2>100' else Msg.Caption := '';
+  if Chosen = coFormula then Msg.Caption := 'Written for the first cell, for example =$B2>100'
+  else if Chosen in [coTop, coBottom] then Msg.Caption := 'A count such as 10, or a percentage such as 10%'
+  else Msg.Caption := '';
 end;
 
 procedure TRuleForm.Check(Sender: TObject);
@@ -139,13 +184,24 @@ var
   g: TRange;
   f: TFormula;
   s: string;
-  pos: Integer;
+  epos, n: Integer;
 begin
-  if Op.ItemIndex = coFormula then
+  if Chosen in [coTop, coBottom] then
+  begin
+    s := Trim(EV1.Text);
+    if Copy(s, Length(s), 1) = '%' then SetLength(s, Length(s) - 1);
+    n := StrToIntDef(Trim(s), 0);
+    if (n < 1) or ((Pos('%', EV1.Text) > 0) and (n > 100)) then
+    begin
+      Msg.Caption := 'Write a whole number such as 10, or a percentage up to 100%';
+      Exit;
+    end;
+  end;
+  if Chosen = coFormula then
   begin
     s := Trim(EV1.Text);
     if Copy(s, 1, 1) <> '=' then s := '=' + s;
-    if not CompileFormula(s, f, pos) then
+    if not CompileFormula(s, f, epos) then
     begin
       Msg.Caption := 'That is not a formula this program can read';
       Exit;
@@ -184,15 +240,18 @@ begin
     f.Op := TFlatCombo.Create(f);
     f.Op.Parent := f;
     f.Op.SetBounds(S_(130), S_(66), S_(370), S_(32));
-    for i := 0 to High(CondOpNames) do f.Op.Items.Add(CondOpNames[i]);
-    f.Op.Items.Add('any number: colour scale');
-    f.Op.Items.Add('any number: data bar');
-    f.Op.Items.Add('any number: icons');
-    f.Op.ItemIndex := q.Op;
+    for i := 0 to High(ComboOps) do
+      if IsVisualOp(ComboOps[i]) then f.Op.Items.Add('any number: ' + CondOpNames[ComboOps[i]])
+      else f.Op.Items.Add(CondOpNames[ComboOps[i]]);
+    for i := 0 to High(ComboOps) do
+      if ComboOps[i] = q.Op then f.Op.ItemIndex := i;
+    f.Kept := q;
     f.Op.OnSelect := @f.OpChanged;
     f.LValue := FlatLabel(f, 'Value', S_(20), S_(120));
     f.EV1 := FlatField(f, S_(130), S_(114), S_(170));
-    f.EV1.Text := q.V1;
+    if IsVisualOp(q.Op) then f.EV1.Text := ''
+    else if q.Op in [coTop, coBottom] then f.EV1.Text := q.V1 + q.V2
+    else f.EV1.Text := q.V1;
     f.LAnd := FlatLabel(f, 'and', S_(310), S_(120));
     f.EV2 := FlatField(f, S_(350), S_(114), S_(150));
     f.EV2.Text := q.V2;
@@ -201,7 +260,7 @@ begin
     f.Look.Parent := f;
     f.Look.SetBounds(S_(130), S_(170), S_(370), S_(32));
     for i := 0 to High(Looks) do f.Look.Items.Add(Looks[i].Name);
-    f.Look.ItemIndex := LookIndex(q);
+    if IsVisualOp(q.Op) then f.Look.ItemIndex := 0 else f.Look.ItemIndex := LookIndex(q);   { a scale or sign has no look of its own }
     f.Bold := TCheckBox.Create(f);
     f.Bold.Parent := f;
     f.Bold.Caption := 'Bold as well';
@@ -225,7 +284,7 @@ begin
     { the choice a rule being edited has }
     case q.Op of
       coScale: for i := 0 to High(Scales) do
-          if (Scales[i].Low = q.Low) and (Scales[i].High = q.High) then f.Style.ItemIndex := i;
+          if (Scales[i].Low = q.Low) and (Scales[i].Mid = q.Mid) and (Scales[i].High = q.High) then f.Style.ItemIndex := i;
       coBar: for i := 0 to High(Bars) do
           if Bars[i].Low = q.Low then f.Style.ItemIndex := i;
       coIcons: f.Style.ItemIndex := q.IconSet;
@@ -234,9 +293,15 @@ begin
     begin
       CloseFlatPopups;
       ParseRangeText(sh, StringReplace(Trim(f.ERange.Text), ':', '..', []), g);
-      q := NewCondRule(g, f.Op.ItemIndex, Trim(f.EV1.Text), Trim(f.EV2.Text));
-      if q.Op < coScale then
+      q := NewCondRule(g, f.Chosen, Trim(f.EV1.Text), Trim(f.EV2.Text));
+      if not IsVisualOp(q.Op) then
       begin
+        if q.Op in [coTop, coBottom] then
+        begin
+          if Pos('%', q.V1) > 0 then q.V2 := '%' else q.V2 := '';
+          q.V1 := Trim(StringReplace(q.V1, '%', '', []));
+        end
+        else if q.Op in [coAbove..coUnique] then begin q.V1 := ''; q.V2 := ''; end;
         if (q.Op = coFormula) and (Copy(q.V1, 1, 1) <> '=') then q.V1 := '=' + q.V1;
         q.FontColor := Looks[f.Look.ItemIndex].Font;
         q.BackColor := Looks[f.Look.ItemIndex].Back;
@@ -250,11 +315,19 @@ begin
         case q.Op of
           coScale:
             begin
-              q.Low := Scales[f.Style.ItemIndex].Low;
-              q.Mid := Scales[f.Style.ItemIndex].Mid;
-              q.High := Scales[f.Style.ItemIndex].High;
+              if f.Kept.Op = coScale then q.V1 := f.Kept.V1;     { where the middle colour is }
+              if f.Style.ItemIndex <= High(Scales) then
+              begin
+                q.Low := Scales[f.Style.ItemIndex].Low;
+                q.Mid := Scales[f.Style.ItemIndex].Mid;
+                q.High := Scales[f.Style.ItemIndex].High;
+              end
+              else
+              begin
+                q.Low := f.Kept.Low; q.Mid := f.Kept.Mid; q.High := f.Kept.High;
+              end;
             end;
-          coBar: q.Low := Bars[f.Style.ItemIndex].Low;
+          coBar: if f.Style.ItemIndex <= High(Bars) then q.Low := Bars[f.Style.ItemIndex].Low else q.Low := f.Kept.Low;
         else
           q.IconSet := f.Style.ItemIndex;
         end;
