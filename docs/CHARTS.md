@@ -56,7 +56,10 @@ workbook; other programs receive a picture of it.
 ## Files
 
 Charts are saved in `.ods` and `.xlsx` files (not CSV / TSV, which hold only values). The `.ods` and `.xlsx` files have been
-checked with LibreOffice; `.xlsx` has not been checked with Microsoft Excel.
+checked with LibreOffice, and the `.xlsx` files with Microsoft Excel (`tools/excel-check.sh`).
+
+In a column chart with a right-hand axis, Excel draws the right-hand columns over the left-hand ones; mkcalc and LibreOffice
+put them side by side.
 
 When reading a file made by another program, only the eleven types above are kept, with their data, titles, legend, stacking,
 value labels, series colours, trend lines and right-hand axes. Other kinds of chart and other formatting are lost if you save the file again. A chart made of
