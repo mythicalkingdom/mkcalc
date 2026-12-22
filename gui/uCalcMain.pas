@@ -13,7 +13,7 @@ const
 
 type
   TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmOpen, cmPrint, cmPreview, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmChart, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmChart, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -91,6 +91,10 @@ type
     procedure DoAutoFilter;
     procedure DoValidation;
     procedure HelperWait;
+    function CallHelper(const info: THelperInfo; const request, id: string; out res: TCellReply): Boolean;
+    procedure ShowHelperBlock(r, c: Integer; const res: TCellReply);
+    function HelperBlockAtCursor(out idx: Integer): Boolean;
+    procedure DoHelperInput;
     procedure ManageHelpers;
     function HelperKeyCheck(const Combo, Who: string): string;
     procedure DoNote;
@@ -200,6 +204,11 @@ type
     { reads the helpers file again and fills the Helpers menu; runs an action of a helper on the selection }
     procedure LoadHelpers;
     procedure RunHelperAction(HelperIdx, ActionIdx: Integer);
+    { runs again what filled block idx of the sheet; False when nothing was changed }
+    function RunHelperAgain(sheetNo, idx: Integer): Boolean;
+    function HelperBlockOf(sheetNo, col: Integer): Integer;       { for a test: the block holding row 1 of column col (from 0), or -1 }
+    { the cells a block's helper reads from now on; '' or why not }
+    function SetHelperInput(sheetNo, idx: Integer; const area: string): string;
     { set by a test: do not ask before a helper's block replaces cells }
     property HelperNoAsk: Boolean read FHelperNoAsk write FHelperNoAsk;
     { runs q and puts the result on a sheet: idx is the query it replaces, -1 a new one.  True when cells were filled;
@@ -561,6 +570,8 @@ begin
   Item('Remove Query', cmQueryRemove);
   Item('Database Connections...', cmDbConnections);
   FMenu.AddMenu('Helpers', 'P');
+  Item('Run Again', cmHelperAgain);
+  Item('Input Cells...', cmHelperInput);
   Item('Helper Programs...', cmHelpers);
   FMenu.AddMenu('Help', 'H');
   Item('About mkcalc', cmAbout);
@@ -1535,6 +1546,12 @@ begin
   begin
     ctx.Count := ActiveSheet.Layout.QueryAt(FGrid.Row + 1, FGrid.Col + 1);
     if ctx.Count >= 0 then FStatus.RightText := QueryNotes(FCurrent, ctx.Count);
+  end;
+  if (FStatus.RightText = '') and (ActiveSheet.Layout.RunCount > 0) then
+  begin
+    ctx.Count := ActiveSheet.Layout.RunAt(FGrid.Row + 1, FGrid.Col + 1);
+    if ctx.Count >= 0 then
+      FStatus.RightText := 'Filled by "' + ActiveSheet.Layout.HelperRun(ctx.Count).Caption + '": Helpers > Run Again';
   end;
 end;
 
@@ -2636,6 +2653,17 @@ begin
   Application.ProcessMessages;
 end;
 
+const
+  MaxKeptRequest = 200000;
+
+{ what the user agrees to when a block from a file is run again }
+function HelperPrint(const hr: THelperRun): string;
+begin
+  Result := 'helper'#0 + hr.Helper + #0 + hr.Action + #0 + hr.Sent;
+  if hr.Sent = '' then
+    Result := Result + #0 + IntToStr(hr.InR) + ',' + IntToStr(hr.InC) + ',' + IntToStr(hr.InRows) + ',' + IntToStr(hr.InCols);
+end;
+
 { a helper is run with the selection; what it answers goes into the cells from the top left corner of the selection }
 procedure TMainForm.RunHelperAction(HelperIdx, ActionIdx: Integer);
 var
@@ -2645,8 +2673,8 @@ var
   g: TRange;
   request, err, id: string;
   sheetNo, r, c, over: Integer;
-  ok: Boolean;
   sh: TSheet;
+  hr: THelperRun;
 begin
   if (HelperIdx < 0) or (HelperIdx > High(FHelpers)) then Exit;
   info := FHelpers[HelperIdx];
@@ -2661,25 +2689,7 @@ begin
   c := g.C1;
   id := info.Actions[ActionIdx].Id;
   request := HelperRequest(sh, FBook.Names[FCurrent], g, id);
-  { the helper may have a window of its own and take long: this window goes on painting, but takes no input }
-  FHelperBusy := True;
-  Enabled := False;
-  Screen.Cursor := crHourGlass;
-  FStatus.RightText := 'Waiting for ' + info.Name + '...';
-  try
-    ok := RunCellHelper(info, request, id, @HelperWait, res);
-  finally
-    Screen.Cursor := crDefault;
-    Enabled := True;
-    FHelperBusy := False;
-    TakeKeyboardBack;
-  end;
-  UpdateStatus;
-  if not ok then
-  begin
-    MessageDlg(info.Name, res.Error, mtError, [mbOK], 0);
-    Exit;
-  end;
+  if not CallHelper(info, request, id, res) then Exit;
   if res.Cancelled or (sheetNo <> FCurrent) then Exit;
   if (r + res.Height - 1 <= MaxRow) and (c + res.Width - 1 <= MaxCol) then
   begin
@@ -2696,6 +2706,43 @@ begin
     MessageDlg(info.Name, err, mtError, [mbOK], 0);
     Exit;
   end;
+  { kept, so that it can be run again; a very large request is not worth its room in the file }
+  if Length(request) <= MaxKeptRequest then
+  begin
+    hr := Default(THelperRun);
+    hr.Helper := info.Name;
+    hr.Action := id;
+    hr.Caption := info.Actions[ActionIdx].Caption;
+    hr.R := r; hr.C := c; hr.Rows := res.Height; hr.Cols := res.Width;
+    hr.InR := g.R1; hr.InC := g.C1; hr.InRows := g.R2 - g.R1 + 1; hr.InCols := g.C2 - g.C1 + 1;
+    hr.Sent := request;
+    sh.Layout.AddRun(hr);
+    Trust(QueryDir, HelperPrint(hr));
+  end;
+  ShowHelperBlock(r, c, res);
+end;
+
+{ runs the program; the window goes on painting but takes no input.  False after saying what went wrong }
+function TMainForm.CallHelper(const info: THelperInfo; const request, id: string; out res: TCellReply): Boolean;
+begin
+  FHelperBusy := True;
+  Enabled := False;
+  Screen.Cursor := crHourGlass;
+  FStatus.RightText := 'Waiting for ' + info.Name + '...';
+  try
+    Result := RunCellHelper(info, request, id, @HelperWait, res);
+  finally
+    Screen.Cursor := crDefault;
+    Enabled := True;
+    FHelperBusy := False;
+    TakeKeyboardBack;
+  end;
+  UpdateStatus;
+  if not Result then MessageDlg(info.Name, res.Error, mtError, [mbOK], 0);
+end;
+
+procedure TMainForm.ShowHelperBlock(r, c: Integer; const res: TCellReply);
+begin
   FCalc.Recalc;
   { the block that was filled is selected, the cursor on its first cell }
   FGrid.SelectCell(r + res.Height - 2, c + res.Width - 2);
@@ -2705,6 +2752,147 @@ begin
   UpdateBar;
   UpdateStatus;
   if res.Notice <> '' then FStatus.RightText := res.Notice;
+  FGrid.SetFocus;
+end;
+
+function TMainForm.HelperBlockOf(sheetNo, col: Integer): Integer;
+begin
+  Result := FBook[sheetNo].Layout.RunAt(1, col + 1);
+end;
+
+function TMainForm.HelperBlockAtCursor(out idx: Integer): Boolean;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  idx := ActiveSheet.Layout.RunAt(FGrid.Row + 1, FGrid.Col + 1);
+  Result := idx >= 0;
+  if not Result then
+    MessageDlg('Helper Programs', 'Put the cursor in a block that a helper program filled.', mtInformation, [mbOK], 0);
+end;
+
+function TMainForm.RunHelperAgain(sheetNo, idx: Integer): Boolean;
+var
+  sh: TSheet;
+  hr: THelperRun;
+  info: THelperInfo;
+  res: TCellReply;
+  request, err: string;
+  h, a, i, j, over: Integer;
+  found: Boolean;
+  cell: TCell;
+begin
+  Result := False;
+  CloseFlatPopups;
+  sh := FBook[sheetNo];
+  hr := sh.Layout.HelperRun(idx);
+  found := False;
+  for h := 0 to High(FHelpers) do
+    if not found and SameText(FHelpers[h].Name, hr.Helper) then
+      for a := 0 to High(FHelpers[h].Actions) do
+        if FHelpers[h].Actions[a].Id = hr.Action then
+        begin
+          info := FHelpers[h];
+          found := True;
+        end;
+  if not found then
+  begin
+    MessageDlg('Helper Programs', 'This block was filled by "' + hr.Caption + '" of ' + hr.Helper +
+      ', which is not among your helper programs.', mtInformation, [mbOK], 0);
+    exit;
+  end;
+  if sheetNo <> FCurrent then SelectSheet(sheetNo);
+  if not FHelperNoAsk and not IsTrusted(QueryDir, HelperPrint(hr)) then
+  begin
+    if MessageDlg('Run this helper?', 'This workbook wants to run "' + hr.Caption + '" of your helper program "' + info.Name +
+      '" with data kept in the file. Run it only if you trust where the file came from.', mtWarning, [mbYes, mbNo], 0) <> mrYes then exit;
+    Trust(QueryDir, HelperPrint(hr));
+  end;
+  request := hr.Sent;
+  if request = '' then
+    request := HelperRequest(sh, FBook.Names[sheetNo],
+      NormRange(hr.InR, hr.InC, hr.InR + hr.InRows - 1, hr.InC + hr.InCols - 1), hr.Action);
+  if not CallHelper(info, request, hr.Action, res) then exit;
+  if res.Cancelled or (sheetNo <> FCurrent) then exit;
+  if (hr.R + res.Height - 1 > MaxRow) or (hr.C + res.Width - 1 > MaxCol) then
+  begin
+    MessageDlg(info.Name, 'The result does not fit on the sheet here.', mtError, [mbOK], 0);
+    exit;
+  end;
+  if (hr.Sent = '') and (hr.InR < hr.R + res.Height) and (hr.InR + hr.InRows > hr.R) and
+     (hr.InC < hr.C + res.Width) and (hr.InC + hr.InCols > hr.C) then
+  begin
+    MessageDlg(info.Name, 'The result is now so large that it would replace its own input cells.', mtError, [mbOK], 0);
+    exit;
+  end;
+  { what would be written over outside the block that is there }
+  over := 0;
+  for i := hr.R to hr.R + res.Height - 1 do
+    for j := hr.C to hr.C + res.Width - 1 do
+      if (i >= hr.R + hr.Rows) or (j >= hr.C + hr.Cols) then
+      begin
+        cell := sh.Find(i, j);
+        if (cell <> nil) and ((cell.Formula <> nil) or (cell.Raw <> '')) then Inc(over);
+      end;
+  if (over > 0) and not FHelperNoAsk then
+    if MessageDlg(info.Name, 'The result now fills ' + IntToStr(res.Height) + ' rows by ' + IntToStr(res.Width) +
+      ' columns and replaces ' + IntToStr(over) + ' cells that hold something. Continue?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes then exit;
+  Remember('Run Again', hr.R - 1, hr.C - 1, hr.R + Max(hr.Rows, res.Height) - 2, hr.C + Max(hr.Cols, res.Width) - 2);
+  for i := hr.R to hr.R + hr.Rows - 1 do
+    for j := hr.C to hr.C + hr.Cols - 1 do
+      if sh.Find(i, j) <> nil then sh.Put(i, j, '');
+  err := PutHelperReply(sh, hr.R, hr.C, res);
+  if err <> '' then
+  begin
+    MessageDlg(info.Name, err, mtError, [mbOK], 0);
+    exit;
+  end;
+  hr.Rows := res.Height;
+  hr.Cols := res.Width;
+  sh.Layout.AddRun(hr);
+  ShowHelperBlock(hr.R, hr.C, res);
+  Result := True;
+end;
+
+function TMainForm.SetHelperInput(sheetNo, idx: Integer; const area: string): string;
+var
+  sh: TSheet;
+  hr: THelperRun;
+  g: TRange;
+begin
+  sh := FBook[sheetNo];
+  hr := sh.Layout.HelperRun(idx);
+  if not ParseRangeText(sh, StringReplace(Trim(area), ':', '..', []), g) then exit('Write the cells like D1 or D1:E5.');
+  g := NormRange(g.R1, g.C1, g.R2, g.C2);
+  if (g.R1 < hr.R + hr.Rows) and (g.R2 >= hr.R) and (g.C1 < hr.C + hr.Cols) and (g.C2 >= hr.C) then
+    exit('The input cells must be outside the block the helper fills.');
+  Remember('Input Cells', hr.R - 1, hr.C - 1, hr.R - 1, hr.C - 1);
+  hr.InR := g.R1; hr.InC := g.C1; hr.InRows := g.R2 - g.R1 + 1; hr.InCols := g.C2 - g.C1 + 1;
+  hr.Sent := '';
+  sh.Layout.AddRun(hr);
+  Trust(QueryDir, HelperPrint(hr));
+  Touch;
+  Result := '';
+end;
+
+procedure TMainForm.DoHelperInput;
+var
+  idx: Integer;
+  hr: THelperRun;
+  s, why: string;
+begin
+  CloseFlatPopups;
+  if not HelperBlockAtCursor(idx) then exit;
+  hr := ActiveSheet.Layout.HelperRun(idx);
+  s := '';
+  if hr.Sent = '' then
+  begin
+    s := ColName(hr.InC) + IntToStr(hr.InR);
+    if (hr.InRows > 1) or (hr.InCols > 1) then s := s + ':' + ColName(hr.InC + hr.InCols - 1) + IntToStr(hr.InR + hr.InRows - 1);
+  end;
+  if InputQuery('Input Cells', 'Run Again reads these cells:', s) then
+  begin
+    why := SetHelperInput(FCurrent, idx, s);
+    if why <> '' then MessageDlg('Input Cells', why, mtError, [mbOK], 0);
+  end;
   FGrid.SetFocus;
 end;
 
@@ -3344,6 +3532,12 @@ begin
     cmAutoFilter: DoAutoFilter;
     cmValidation: DoValidation;
     cmHelpers: ManageHelpers;
+    cmHelperAgain:
+      begin
+        if HelperBlockAtCursor(i) then RunHelperAgain(FCurrent, i);
+        FGrid.SetFocus;
+      end;
+    cmHelperInput: DoHelperInput;
     cmNote: DoNote;
     cmChart: DoInsertChart;
     cmQuery: DoQueryNew;

@@ -22,6 +22,23 @@ single cell) and **Summary of the Selection** (labels and numbers about the sele
 offers, and a key can be given to each action. The actions then appear in the **Helpers** menu. The list is kept in
 `~/.config/mkcalc/helpers.txt`.
 
+## Running again
+
+mkcalc remembers which helper filled a block, also in the saved file. Put the cursor in the block (the status line says
+so) and choose `Helpers > Run Again`; the new result takes the old one's place. One Undo brings the old one back.
+
+The result is written from the top left cell of the selection, over what was selected. So Run Again sends the helper
+**what was sent the first time**: the same selection size and the same values. That suits a helper that fetches
+something new each time, such as a time stamp or a price.
+
+To have it work on values that change, keep them somewhere else and point the block at them: `Helpers > Input
+Cells...`, then for example `D1:D20`. From then on Run Again reads those cells as they are. They must be on the same sheet
+and outside the block.
+
+The file holds the helper's name and the action, never a command: only a helper you have set up yourself is run. A block
+from a file you have not agreed to asks before it runs. Blocks are kept in ODS files only. A block whose first request
+was larger than about 200 KB is not remembered.
+
 ## The two commands
 
 `<command> describe` prints one JSON object within a few seconds:

@@ -27,7 +27,8 @@ reopening as ODS, XLSX and CSV, the tool strip) and can save a picture of it.
 
 ## Helper programs
 
-Helpers > Helper Programs... adds commands from your own programs, which return one value or a block of cells. See
+Helpers > Helper Programs... adds commands from your own programs, which return one value or a block of cells;
+Helpers > Run Again repeats one later. See
 docs/HELPERS.md; an example is in tools/helpers/example.py (installed as /usr/share/mkcalc/helpers/example.py).
 
 ## Database queries

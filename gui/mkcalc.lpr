@@ -710,6 +710,27 @@ begin
   Check((g.Model.CellText(1, 0) = 'Total') and (g.Model.CellText(1, 1) = '14') and (g.Model.CellText(4, 1) = '10'), 'a summary of the selection is a block of labels and numbers');
   MainForm.Run(cmUndo);
   Check((g.Model.CellText(1, 0) = '10') and (g.Model.CellText(4, 1) = ''), 'one Undo takes the whole result back');
+
+  { run again }
+  Put(0, 0, '4'); Put(1, 0, '10');
+  g.SelectCell(0, 0);
+  g.SelectCell(1, 0, True);
+  MainForm.RunHelperAction(0, 2);
+  Check(MainForm.RunHelperAgain(0, MainForm.HelperBlockOf(0, 0)) and (g.Model.CellText(1, 1) = '14'),
+    'run again sends what was sent: ' + g.Model.CellText(1, 1));
+  Put(0, 7, '5'); Put(1, 7, '6');
+  Check(MainForm.SetHelperInput(0, MainForm.HelperBlockOf(0, 0), 'A2') <> '', 'input inside the block is refused');
+  Check(MainForm.SetHelperInput(0, MainForm.HelperBlockOf(0, 0), 'H1:H2') = '', 'input cells elsewhere');
+  Check(MainForm.RunHelperAgain(0, MainForm.HelperBlockOf(0, 0)) and (g.Model.CellText(1, 1) = '11'),
+    'run again reads the input cells: ' + g.Model.CellText(1, 1));
+  Put(0, 7, '50');
+  MainForm.WriteFile(Dir + 'hr.ods');
+  MainForm.OpenUser(Dir + 'hr.ods');
+  Check(MainForm.RunHelperAgain(0, MainForm.HelperBlockOf(0, 0)) and (g.Model.CellText(1, 1) = '56'),
+    'and after the file is opened again: ' + g.Model.CellText(1, 1));
+  MainForm.Run(cmUndo);
+  Check(g.Model.CellText(1, 1) = '11', 'one Undo brings the old result back: ' + g.Model.CellText(1, 1));
+  MainForm.WriteFile(Dir + 'hr.ods');
   if Shot2 <> '' then
   begin
     AboutShot.FileName := Shot2 + '.helpers.png';

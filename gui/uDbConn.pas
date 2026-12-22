@@ -28,6 +28,9 @@ function FindConnection(const list: TDbConnArray; const name: string): Integer;
 { a query is trusted as long as its SQL and the database it goes to stay the same }
 function QueryTrusted(const dir: string; const q: TQueryDef; const conn: TDbConn): Boolean;
 procedure TrustQuery(const dir: string; const q: TQueryDef; const conn: TDbConn);
+{ the same for anything else a file may ask to have run: what is agreed to is told apart by its text }
+function IsTrusted(const dir, what: string): Boolean;
+procedure Trust(const dir, what: string);
 
 function DialectOf(const kind: string): TSqlDialect;
 { who the password belongs to; '' for a database that has none }
@@ -128,7 +131,7 @@ begin
   Result := MD5Print(MD5String(q.Sql + #0 + conn.Name + #0 + conn.Kind + #0 + conn.Path + #0 + AccountOf(conn)));
 end;
 
-function QueryTrusted(const dir: string; const q: TQueryDef; const conn: TDbConn): Boolean;
+function ListedIn(const dir, mark: string): Boolean;
 var
   sl: TStringList;
 begin
@@ -136,26 +139,46 @@ begin
   sl := TStringList.Create;
   try
     sl.LoadFromFile(TrustFile(dir));
-    Result := sl.IndexOf(Print(q, conn)) >= 0;
+    Result := sl.IndexOf(mark) >= 0;
   finally
     sl.Free;
   end;
 end;
 
-procedure TrustQuery(const dir: string; const q: TQueryDef; const conn: TDbConn);
+procedure ListIn(const dir, mark: string);
 var
   sl: TStringList;
 begin
-  if QueryTrusted(dir, q, conn) then exit;
+  if ListedIn(dir, mark) then exit;
   ForceDirectories(dir);
   sl := TStringList.Create;
   try
     if FileExists(TrustFile(dir)) then sl.LoadFromFile(TrustFile(dir));
-    sl.Add(Print(q, conn));
+    sl.Add(mark);
     sl.SaveToFile(TrustFile(dir));
   finally
     sl.Free;
   end;
+end;
+
+function QueryTrusted(const dir: string; const q: TQueryDef; const conn: TDbConn): Boolean;
+begin
+  Result := ListedIn(dir, Print(q, conn));
+end;
+
+procedure TrustQuery(const dir: string; const q: TQueryDef; const conn: TDbConn);
+begin
+  ListIn(dir, Print(q, conn));
+end;
+
+function IsTrusted(const dir, what: string): Boolean;
+begin
+  Result := ListedIn(dir, MD5Print(MD5String(what)));
+end;
+
+procedure Trust(const dir, what: string);
+begin
+  ListIn(dir, MD5Print(MD5String(what)));
 end;
 
 function DialectOf(const kind: string): TSqlDialect;
