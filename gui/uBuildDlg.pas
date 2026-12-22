@@ -8,14 +8,14 @@ interface
 uses
   Classes, uQuery, uCatalog, uQueryBuild;
 
-{ b holds the choices to start with and, after True, those made; sql and params are what they come to }
+{ u holds the choices to start with and, after True, those made; sql and params are what they come to }
 function BuildDialog(Owner: TComponent; dialect: TSqlDialect; const tables: TDbTables; const keys: TDbKeys;
-  var b: TQueryBuild; out sql: string; out params: TQueryParams): Boolean;
+  var u: TBuildUnion; out sql: string; out params: TQueryParams): Boolean;
 
 implementation
 
 uses
-  SysUtils, Math, Forms, Controls, StdCtrls, ExtCtrls, CheckLst, LCLType, uTheme, uFlat;
+  SysUtils, Math, LazUTF8, Forms, Controls, StdCtrls, ExtCtrls, CheckLst, LCLType, uTheme, uFlat;
 
 type
   { a table that could be joined: by a key, to table Parent of the query }
@@ -36,7 +36,13 @@ type
     Dialect: TSqlDialect;
     Tables: TDbTables;
     Keys: TDbKeys;
-    B: TQueryBuild;
+    B: TQueryBuild;                     { the query on show; U.Parts[Cur] is brought up to date from it }
+    U: TBuildUnion;
+    Cur: Integer;
+    CPart: TFlatCombo;
+    BDrop: TControl;
+    ChSame: TCheckBox;
+    LResult: TLabel;
     Sql: string;
     Params: TQueryParams;
     CBase, CTotal, CSort: TFlatCombo;
@@ -76,6 +82,12 @@ type
     procedure AddFilter(Sender: TObject);
     procedure DropFilter(Sender: TObject);
     procedure Done(Sender: TObject);
+    procedure StorePart;
+    procedure ShowPart(i: Integer);
+    procedure PartPicked(Sender: TObject);
+    procedure AddPart(Sender: TObject);
+    procedure DropPart(Sender: TObject);
+    procedure SameClicked(Sender: TObject);
   end;
 
 { a table's name, with a number when it is in the query more than once }
@@ -566,17 +578,110 @@ begin
   FillFilters;
 end;
 
+{ ---- several queries combined: one is on show at a time ---- }
+
+procedure TBuildForm.StorePart;
+begin
+  ReadFilters;
+  U.Parts[Cur] := CopyBuild(B);
+end;
+
+procedure TBuildForm.ShowPart(i: Integer);
+var
+  k: Integer;
+  s: string;
+begin
+  Cur := i;
+  B := CopyBuild(U.Parts[i]);
+  CPart.Items.Clear;
+  for k := 0 to High(U.Parts) do CPart.Items.Add('Query ' + IntToStr(k + 1) + ' of ' + IntToStr(Length(U.Parts)));
+  CPart.ItemIndex := i;
+  CPart.Invalidate;
+  CPart.Visible := Length(U.Parts) > 1;
+  BDrop.Visible := Length(U.Parts) > 1;
+  ChSame.Visible := Length(U.Parts) > 1;
+  if Length(B.Tables) > 0 then CBase.ItemIndex := B.Tables[0].Table else CBase.ItemIndex := -1;
+  CBase.Invalidate;
+  ChCount.Checked := B.CountRows;
+  { only the first query names the columns and sorts them }
+  CSort.Enabled := i = 0;
+  if i = 0 then LResult.Caption := 'In the result, in this order (also the order of sorting)'
+  else
+  begin
+    s := '';
+    for k := 0 to High(U.Parts[0].Columns) do
+    begin
+      if s <> '' then s := s + ', ';
+      s := s + U.Parts[0].Columns[k].Name;
+    end;
+    if U.Parts[0].CountRows then
+    begin
+      if s <> '' then s := s + ', ';
+      s := s + 'row count';
+    end;
+    if UTF8Length(s) > 40 then s := UTF8Copy(s, 1, 38) + '...';
+    LResult.Caption := 'To go under query 1''s columns, in order: ' + s;
+  end;
+  FillAll;
+end;
+
+procedure TBuildForm.PartPicked(Sender: TObject);
+var
+  i: Integer;
+begin
+  i := CPart.ItemIndex;
+  if (i < 0) or (i = Cur) then exit;
+  StorePart;
+  ShowPart(i);
+end;
+
+procedure TBuildForm.AddPart(Sender: TObject);
+begin
+  if (Length(B.Columns) = 0) and not B.CountRows then
+  begin
+    Msg.Caption := 'First tick the columns of this query';
+    exit;
+  end;
+  StorePart;
+  SetLength(U.Parts, Length(U.Parts) + 1);
+  U.Parts[High(U.Parts)] := Default(TQueryBuild);
+  ShowPart(High(U.Parts));
+end;
+
+procedure TBuildForm.DropPart(Sender: TObject);
+var
+  k: Integer;
+begin
+  if Length(U.Parts) < 2 then exit;
+  for k := Cur to High(U.Parts) - 1 do U.Parts[k] := U.Parts[k + 1];
+  SetLength(U.Parts, Length(U.Parts) - 1);
+  ShowPart(Min(Cur, High(U.Parts)));
+end;
+
+procedure TBuildForm.SameClicked(Sender: TObject);
+begin
+  U.KeepSame := ChSame.Checked;
+end;
+
 procedure TBuildForm.Done(Sender: TObject);
 var
   why: string;
+  n: Integer;
 begin
-  ReadFilters;
-  why := BuildSql(Dialect, Tables, B, Sql, Params);
-  if why <> '' then Msg.Caption := why else ModalResult := mrOk;
+  StorePart;
+  why := BuildUnionSql(Dialect, Tables, U, Sql, Params);
+  if why = '' then begin ModalResult := mrOk; exit; end;
+  { show the query the message is about }
+  if Copy(why, 1, 6) = 'Query ' then
+  begin
+    n := StrToIntDef(Copy(why, 7, Pos(':', why) - 7), 0) - 1;
+    if (n >= 0) and (n <= High(U.Parts)) and (n <> Cur) then ShowPart(n);
+  end;
+  Msg.Caption := why;
 end;
 
 function BuildDialog(Owner: TComponent; dialect: TSqlDialect; const tables: TDbTables; const keys: TDbKeys;
-  var b: TQueryBuild; out sql: string; out params: TQueryParams): Boolean;
+  var u: TBuildUnion; out sql: string; out params: TQueryParams): Boolean;
 var
   f: TBuildForm;
   i: Integer;
@@ -616,11 +721,10 @@ begin
     f.Dialect := dialect;
     f.Tables := tables;
     f.Keys := keys;
-    f.B := b;
     { the choices are changed in place: they must be copies, for Cancel }
-    f.B.Tables := Copy(b.Tables);
-    f.B.Columns := Copy(b.Columns);
-    f.B.Filters := Copy(b.Filters);
+    f.U.KeepSame := u.KeepSame;
+    SetLength(f.U.Parts, Max(1, Length(u.Parts)));
+    for i := 0 to High(u.Parts) do f.U.Parts[i] := CopyBuild(u.Parts[i]);
     f.Scaled := False;
     f.Caption := 'Query Builder';
     f.BorderStyle := bsDialog;
@@ -637,6 +741,12 @@ begin
       if (tables[i].Schema <> '') and not tables[i].Current then s := tables[i].Schema + '.' + s;
       f.CBase.Items.Add(s);
     end;
+
+    f.CPart := Combo(478, 18, 144);
+    f.CPart.OnSelect := @f.PartPicked;
+    FlatButton(f, 'Combine with another', S_(630), S_(18), S_(184), False).OnClick := @f.AddPart;
+    f.BDrop := FlatButton(f, 'Remove query', S_(822), S_(18), S_(138), False);
+    f.BDrop.OnClick := @f.DropPart;
 
     FlatLabel(f, 'Tables in the query', S_(20), S_(62));
     f.LUsed := List(20, 86, 400, 104);
@@ -657,7 +767,7 @@ begin
     f.LCols.Color := Theme.Panel;
     f.LCols.Font.Height := -S_(15);
     f.LCols.OnClickCheck := @f.ColumnTicked;
-    FlatLabel(f, 'In the result, in this order (also the order of sorting)', S_(340), S_(240));
+    f.LResult := FlatLabel(f, '', S_(340), S_(240));
     f.LChosen := List(340, 264, 440, 208);
     f.LChosen.OnClick := @f.ChosenPicked;
     FlatButton(f, 'Up', S_(800), S_(264), S_(75), False).OnClick := @f.MoveUp;
@@ -673,11 +783,13 @@ begin
     f.CSort.Items.Add('Down');
     f.CSort.OnSelect := @f.SortPicked;
     f.ChCount := Check('Count rows', 800, 436, 160);
-    f.ChCount.Checked := f.B.CountRows;
     f.ChCount.OnChange := @f.CountClicked;
 
     FlatLabel(f, 'Filters (all must hold)', S_(20), S_(488));
     FlatButton(f, 'Add filter', S_(200), S_(480), S_(110), False).OnClick := @f.AddFilter;
+    f.ChSame := Check('Combined result: keep rows that are the same', 340, 486, 420);
+    f.ChSame.Checked := f.U.KeepSame;
+    f.ChSame.OnChange := @f.SameClicked;
     f.Box := TScrollBox.Create(f);
     f.Box.Parent := f;
     f.Box.BorderStyle := bsNone;
@@ -687,14 +799,13 @@ begin
     FlatButton(f, 'Use this SQL', S_(720), S_(624), S_(140), True).OnClick := @f.Done;
     FlatButton(f, 'Cancel', S_(870), S_(624), S_(90), False, mrCancel);
 
-    if Length(f.B.Tables) > 0 then f.CBase.ItemIndex := f.B.Tables[0].Table;
-    f.FillAll;
+    f.ShowPart(0);
     f.CBase.OnSelect := @f.BasePicked;
     Result := f.ShowModal = mrOk;
     CloseFlatPopups;
     if Result then
     begin
-      b := f.B;
+      u := f.U;
       sql := f.Sql;
       params := f.Params;
     end;

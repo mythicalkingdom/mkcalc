@@ -48,4 +48,4 @@ charts can be copied and pasted. See docs/CHARTS.md.
 
 ## Not there yet
 
-Unions in the query builder. See docs/PLAN.md.
+Several workbooks open as tabs in one window. See docs/PLAN.md.

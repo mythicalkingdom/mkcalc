@@ -444,7 +444,7 @@ type
     Tables: TDbTables;
     TablesOf: string;                { the connection they are of; '' none read }
     { the builder: its choices are kept while the window is open }
-    Made: TQueryBuild;
+    Made: TBuildUnion;
     MadeFor, MadeSql: string;        { the connection they are about, and the SQL they gave }
     procedure Build(Sender: TObject);
     function OwnQuery(const conn: TDbConn; const sql: string; out res: TQueryResult): Boolean;
@@ -772,7 +772,7 @@ begin
       mtConfirmation, [mbYes, mbNo], 0) <> mrYes then exit;
   if not OwnQuery(conn, KeysSql(DialectOf(conn.Kind)), res) then exit;
   keys := CatalogKeys(res, Tables);
-  if MadeFor <> conn.Name then Made := Default(TQueryBuild);
+  if MadeFor <> conn.Name then Made := Default(TBuildUnion);
   if not BuildDialog(Self, DialectOf(conn.Kind), Tables, keys, Made, sql, params) then exit;
   MadeFor := conn.Name;
   MadeSql := sql;

@@ -41,6 +41,19 @@ The Build button in the query window writes the SQL from choices:
    Count rows adds how many rows are in each group.
 5. Add filters: a column, a comparison and a fixed value or a cell. Skip if cell empty switches the filter off then.
 
+### Combining queries (union)
+
+Combine with another adds a further query whose rows go under those of the first: customers and suppliers in one list, say,
+or this year's table and last year's. Build each one the same way, with its own tables, joins and filters; the box beside the
+button moves between them, and Remove query drops the one on show.
+
+- Columns go by position, not by name. Every query must show as many as the first, in the order wanted (Count rows counts
+  as the last one). The first query names them.
+- What stands under what must be of a kind: a number under a number, text under text. SQLite does not mind.
+- The sorting of the first query sorts the whole result; sorting set in the others is not used.
+- Rows that are the same are shown once. Tick "keep rows that are the same" to have all of them (`union all`), for example
+  when the rows are to be added up.
+
 Use this SQL puts the result into the query window, where it can be changed. The builder writes SQL but never reads it: its
 choices last while the query window is open, and it replaces SQL that was typed or changed (it asks first). Edit such
 a query by hand. Calculated columns, such as quantity times price, are added by hand too.
