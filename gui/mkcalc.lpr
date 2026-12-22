@@ -153,6 +153,34 @@ begin
   MainForm.Run(cmUndo); MainForm.Run(cmUndo);
   rc2 := g.ObjectRect(0);
   Check((rc2.Left = rc.Left) and (rc2.Top = rc.Top), 'undo puts it back');
+  { copy, cut and paste }
+  g.SelectCell(8, 1);
+  g.SelectedObject := 0;
+  MainForm.Run(cmCopy);
+  g.SelectedObject := -1;
+  MainForm.Run(cmPaste);
+  Check(sh.Layout.ChartCount = 2, 'a copied chart is pasted: ' + IntToStr(sh.Layout.ChartCount));
+  if sh.Layout.ChartCount = 2 then
+    Check((sh.Layout.Chart(1).Row = 9) and (sh.Layout.Chart(1).Col = 2) and (sh.Layout.Chart(1).Name <> sh.Layout.Chart(0).Name) and
+      (sh.Layout.Chart(1).Title = 'Sales'), 'at the cursor, with a name of its own');
+  MainForm.Run(cmPaste);
+  Check((sh.Layout.ChartCount = 3) and (sh.Layout.Chart(2).DX = 12), 'again while selected: a little aside');
+  MainForm.Run(cmCut);
+  Check(sh.Layout.ChartCount = 2, 'Cut takes the chart away');
+  g.SelectedObject := -1;
+  MainForm.Run(cmPaste);
+  Check(sh.Layout.ChartCount = 3, 'and Paste brings it back');
+  MainForm.Run(cmUndo); MainForm.Run(cmUndo); MainForm.Run(cmUndo); MainForm.Run(cmUndo);
+  Check(sh.Layout.ChartCount = 1, 'each step is undone: ' + IntToStr(sh.Layout.ChartCount));
+  { cells copied later are what Paste gives }
+  g.SelectedObject := -1;
+  g.SelectCell(1, 1);
+  MainForm.Run(cmCopy);
+  g.SelectCell(10, 1);
+  MainForm.Run(cmPaste);
+  Check((sh.Layout.ChartCount = 1) and (Shown(10, 1) = '120'), 'a copy of cells takes over the clipboard');
+  MainForm.Run(cmUndo);
+
   g.SelectedObject := 0;
   g.PressKey(VK_DELETE);
   Check(sh.Layout.ChartCount = 0, 'Delete takes it away');

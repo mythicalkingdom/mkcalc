@@ -38,7 +38,8 @@ Data > Database Query... fills cells from an SQL query on PostgreSQL, MariaDB/My
 
 Insert > Chart... makes a chart from a block of cells: column, bar, line, area, pie, scatter, column and line, doughnut,
 radar, bubble or stock. It floats on the sheet, follows its
-cells, prints, and is saved in ODS and XLSX. See docs/CHARTS.md.
+cells, prints, and is saved in ODS and XLSX. Each series can have its own colour, a trend line or a right-hand axis, and
+charts can be copied and pasted. See docs/CHARTS.md.
 
 ## Not there yet
 

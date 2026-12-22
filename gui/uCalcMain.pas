@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -72,6 +72,8 @@ type
     FClipRange: TRange;
     FClipText: string;
     FClipCut: Boolean;
+    FChartClip: TChartDef;       { a copied chart }
+    FHasChartClip: Boolean;
     procedure BuildMenus;
     procedure BuildBars;
     function AddButton(host: TWinControl; const Cap, Tip: string; Cmd: TCmd; x, w: Integer; Style: TFontStyles = []): TFlatTool;
@@ -95,6 +97,9 @@ type
     procedure DoInsertChart;
     procedure EditChart(Sender: TObject; Index: Integer);
     procedure DeleteChart(Sender: TObject; Index: Integer);
+    function ChartFormat: TClipboardFormat;
+    procedure CopyOneChart(Index: Integer; Cut: Boolean);
+    procedure PasteChart;
     procedure BeforeChartMove(Sender: TObject);
     function EntryRefused(const Rule: TValRule; const Msg: string): Boolean;
     procedure ToggleWrap;
@@ -1012,6 +1017,7 @@ procedure TMainForm.NewDocument;
 var
   book: TWorkbook;
 begin
+  FHasChartClip := False;
   book := TWorkbook.Create;
   book.Add('Sheet1');
   SetDocument(book, '');
@@ -1047,6 +1053,7 @@ procedure TMainForm.SetDocument(book: TWorkbook; const fileName: string);
 var
   i: Integer;
 begin
+  FHasChartClip := False;      { its cells are those of the book that goes }
   FGrid.Model := nil;
   for i := 0 to FModels.Count - 1 do TObject(FModels[i]).Free;
   FModels.Clear;
@@ -1593,6 +1600,12 @@ procedure TMainForm.CopySelection(cut: Boolean);
 var
   sel: TRect;
 begin
+  if FGrid.SelectedObject >= 0 then
+  begin
+    CopyOneChart(FGrid.SelectedObject, cut);
+    Exit;
+  end;
+  FHasChartClip := False;
   sel := FGrid.Selection;
   if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 1000000 then
   begin
@@ -1702,6 +1715,11 @@ var
   opt: TCsvOptions;
   n, nr, nc, i, j, k, p: Integer;
 begin
+  if FHasChartClip and Clipboard.HasFormat(ChartFormat) then
+  begin
+    PasteChart;
+    Exit;
+  end;
   if not Clipboard.HasFormat(CF_Text) then Exit;
   txt := Clipboard.AsText;
   if txt = '' then Exit;
@@ -2754,6 +2772,70 @@ end;
 procedure TMainForm.BeforeChartMove(Sender: TObject);
 begin
   FUndo.RememberCharts('Move chart', ActiveSheet);
+end;
+
+{ the mark a copied chart leaves on the clipboard, so that a later copy elsewhere takes its place }
+function TMainForm.ChartFormat: TClipboardFormat;
+begin
+  Result := RegisterClipboardFormat('application/x-mkcalc-chart');
+end;
+
+{ the chart for pasting here, and a picture of it for other programs }
+procedure TMainForm.CopyOneChart(Index: Integer; Cut: Boolean);
+var
+  d: TChartDef;
+  pic: TBGRABitmap;
+  mark: TMemoryStream;
+  w, h: Integer;
+begin
+  d := ActiveSheet.Layout.Chart(Index);
+  FChartClip := CopyChart(d);
+  FHasChartClip := True;
+  FClipSheet := nil;
+  w := Round(ChartPx(d.W));
+  h := Round(ChartPx(d.H));
+  pic := TBGRABitmap.Create(w, h, BGRAWhite);
+  mark := TMemoryStream.Create;
+  try
+    PaintChart(pic, Rect(0, 0, w, h), 1.0, FBook, ActiveSheet, d);
+    Clipboard.Clear;
+    Clipboard.Assign(pic.Bitmap);
+    mark.WriteByte(1);
+    mark.Position := 0;
+    Clipboard.AddFormat(ChartFormat, mark);
+  finally
+    mark.Free;
+    pic.Free;
+  end;
+  if Cut then DeleteChart(Self, Index);
+end;
+
+{ at the cell under the cursor; a little aside when the chart it was copied from is still there }
+procedure TMainForm.PasteChart;
+var
+  d: TChartDef;
+  i: Integer;
+  other: TChartDef;
+begin
+  d := CopyChart(FChartClip);
+  d.Name := ActiveSheet.Layout.NewChartName;
+  if FGrid.SelectedObject >= 0 then
+  begin
+    other := ActiveSheet.Layout.Chart(FGrid.SelectedObject);
+    d.Row := other.Row; d.Col := other.Col;
+    d.DX := other.DX + 12; d.DY := other.DY + 12;
+  end
+  else
+  begin
+    d.Row := FGrid.Row + 1; d.Col := FGrid.Col + 1;
+    d.DX := 0; d.DY := 0;
+  end;
+  FUndo.RememberCharts('Paste chart', ActiveSheet);
+  ActiveSheet.Layout.AddChart(d);
+  i := ActiveSheet.Layout.ChartCount - 1;
+  Model.Changed;
+  FGrid.SelectedObject := i;
+  Touch;
 end;
 
 { Insert > Note: the note of the cell under the cursor }

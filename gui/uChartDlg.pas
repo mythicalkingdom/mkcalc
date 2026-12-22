@@ -18,7 +18,7 @@ function ChartRangeText(book: TWorkbook; host: TSheet; sheetId: Integer; const g
 
 implementation
 
-uses Math, uValidate, uLimits, uFormula;
+uses Math, Dialogs, uValidate, uLimits, uFormula, uCsv;
 
 type
   TChartForm = class(TForm)
@@ -31,7 +31,11 @@ type
     Kind, SeriesIn, Legend: TFlatCombo;
     ERange, ETitle, EX, EY: TEdit;
     FirstRow, FirstCol, Stacked, Percent, Depth, Labels, Volume: TCheckBox;
-    LX, LY, Msg: TLabel;
+    LX, LY, Msg, LSeries, LColour, LTrend: TLabel;
+    Series, Trend: TFlatCombo;
+    Right: TCheckBox;
+    Swatch: TBGRAVirtualScreen;
+    Palette: TFlatPalette;
     Preview: TBGRAVirtualScreen;
     procedure Draw(Sender: TObject; B: TBGRABitmap);
     procedure DataChanged(Sender: TObject);
@@ -40,6 +44,14 @@ type
     procedure Check(Sender: TObject);
     function Rebuild: Boolean;
     procedure ShowOptions;
+    function Chosen: Integer;
+    procedure FillSeries;
+    procedure ShowSeries;
+    procedure SeriesPicked(Sender: TObject);
+    procedure SeriesChanged(Sender: TObject);
+    procedure DrawSwatch(Sender: TObject; B: TBGRABitmap);
+    procedure SwatchClick(Sender: TObject);
+    procedure ColourPicked(Sender: TObject);
   end;
 
 function ParseChartRange(book: TWorkbook; host: TSheet; s: string; out sh: TSheet; out g: TRange): Boolean;
@@ -87,6 +99,117 @@ begin
   Result := name + '.' + Result;
 end;
 
+{ ---- the options of one series: its colour, its trend line and its axis ---- }
+
+function TChartForm.Chosen: Integer;
+begin
+  Result := Series.ItemIndex;
+  if (Result < 0) or (Result > High(Def.Series)) then Result := -1;
+end;
+
+procedure TChartForm.FillSeries;
+var
+  data: TChartData;
+  i, keep: Integer;
+begin
+  keep := Max(0, Series.ItemIndex);
+  data := ReadChartData(Book, Host, Def);
+  Series.Items.Clear;
+  for i := 0 to High(data.Series) do Series.Items.Add(data.Series[i].Name);
+  Series.ItemIndex := Min(keep, Series.Items.Count - 1);
+  Series.Invalidate;
+  ShowSeries;
+end;
+
+procedure TChartForm.ShowSeries;
+var
+  i: Integer;
+  any: Boolean;
+  was: Boolean;
+begin
+  i := Chosen;
+  { slices are coloured one by one, and a stock chart has colours of its own }
+  any := (i >= 0) and not (Def.Kind in [ckPie, ckDoughnut, ckStock]);
+  LSeries.Visible := any;
+  Series.Visible := any;
+  LColour.Visible := any;
+  Swatch.Visible := any;
+  LTrend.Visible := any and ChartHasTrend(Def);
+  Trend.Visible := LTrend.Visible;
+  Right.Visible := any and ChartHasSecondary(Def) and (Length(Def.Series) > 1);
+  if not any then exit;
+  was := Filling;
+  Filling := True;
+  Trend.ItemIndex := Ord(Def.Series[i].Trend);
+  Trend.Invalidate;
+  Right.Checked := Def.Series[i].Secondary;
+  Filling := was;
+  Swatch.DiscardBitmap;
+end;
+
+procedure TChartForm.SeriesPicked(Sender: TObject);
+begin
+  ShowSeries;
+end;
+
+procedure TChartForm.SeriesChanged(Sender: TObject);
+var
+  i: Integer;
+begin
+  i := Chosen;
+  if Filling or (i < 0) then exit;
+  Def.Series[i].Trend := TChartTrend(Max(0, Trend.ItemIndex));
+  Def.Series[i].Secondary := Right.Checked;
+  Preview.DiscardBitmap;
+end;
+
+procedure TChartForm.DrawSwatch(Sender: TObject; B: TBGRABitmap);
+var
+  i, c: Integer;
+begin
+  B.Fill(Pix(Theme.Bg));
+  i := Chosen;
+  if i < 0 then exit;
+  c := Def.Series[i].Color;
+  if c < 0 then c := ChartColor(i);
+  B.FillRoundRectAntialias(1, 1, B.Width - 2, B.Height - 2, S_(5), S_(5), BGRA((c shr 16) and $FF, (c shr 8) and $FF, c and $FF));
+  B.RoundRectAntialias(1, 1, B.Width - 2, B.Height - 2, S_(5), S_(5), Pix(Theme.Line), 1);
+end;
+
+procedure TChartForm.SwatchClick(Sender: TObject);
+begin
+  if Chosen >= 0 then Palette.Popup(Self, Swatch.ClientToScreen(Point(0, Swatch.Height)), 'Automatic');
+end;
+
+procedure TChartForm.ColourPicked(Sender: TObject);
+var
+  i, c: Integer;
+  dlg: TColorDialog;
+begin
+  i := Chosen;
+  if i < 0 then exit;
+  case Palette.Kind of
+    pkNone: c := -1;
+    pkColor, pkTheme: c := Palette.Color and $FFFFFF;
+    pkMore:
+      begin
+        dlg := TColorDialog.Create(Self);
+        try
+          if not dlg.Execute then exit;
+          c := ColorToRGB(dlg.Color);
+          c := ((c and $FF) shl 16) or (c and $FF00) or ((c shr 16) and $FF);
+        finally
+          dlg.Free;
+        end;
+      end;
+  else
+    exit;
+  end;
+  Def.Series[i].Color := c;
+  Swatch.DiscardBitmap;
+  Preview.DiscardBitmap;
+end;
+
 procedure TChartForm.Draw(Sender: TObject; B: TBGRABitmap);
 var
   w, h: Integer;
@@ -126,7 +249,12 @@ begin
   old := Def.Series;
   ChartFromBlock(sh, g, SeriesIn.ItemIndex = 1, FirstRow.Checked, FirstCol.Checked, Def);
   { chosen colours stay with their series }
-  for i := 0 to Min(High(old), High(Def.Series)) do Def.Series[i].Color := old[i].Color;
+  for i := 0 to Min(High(old), High(Def.Series)) do
+  begin
+    Def.Series[i].Color := old[i].Color;
+    Def.Series[i].Trend := old[i].Trend;
+    Def.Series[i].Secondary := old[i].Secondary;
+  end;
   Regular := True;
   Msg.Caption := '';
   Result := True;
@@ -197,6 +325,7 @@ begin
   { five columns of numbers can only be volume and four prices }
   if (Sender = Kind) and (k = ckStock) and (Length(Def.Series) = 5) then Volume.Checked := True;
   ShowOptions;
+  FillSeries;
   Preview.DiscardBitmap;
 end;
 
@@ -215,6 +344,7 @@ begin
   Filling := False;
   Rebuild;
   ShowOptions;
+  FillSeries;
   Preview.DiscardBitmap;
 end;
 
@@ -232,6 +362,7 @@ begin
   Def.Labels := Labels.Checked;
   Msg.Caption := '';
   ShowOptions;
+  ShowSeries;
   Preview.DiscardBitmap;
 end;
 
@@ -289,7 +420,7 @@ begin
     f.BorderStyle := bsDialog;
     f.Position := poOwnerFormCenter;
     f.ClientWidth := S_(880);
-    f.ClientHeight := S_(570);
+    f.ClientHeight := S_(610);
     ThemeDialog(f);
 
     FlatLabel(f, 'Chart type', S_(20), S_(22));
@@ -347,15 +478,36 @@ begin
     f.Preview.Parent := f;
     f.Preview.SetBounds(S_(430), S_(16), S_(430), S_(430));
     f.Preview.OnRedraw := @f.Draw;
-    f.Msg := FlatLabel(f, '', S_(20), S_(538));
-    FlatButton(f, 'OK', S_(670), S_(525), S_(90), True).OnClick := @f.Check;
-    FlatButton(f, 'Cancel', S_(770), S_(525), S_(90), False, mrCancel);
+    f.LSeries := FlatLabel(f, 'Series', S_(430), S_(464));
+    f.Series := Combo(S_(530), S_(458), S_(200), @f.SeriesPicked);
+    f.LColour := FlatLabel(f, 'Colour', S_(750), S_(464));
+    f.Swatch := TBGRAVirtualScreen.Create(f);
+    f.Swatch.Parent := f;
+    f.Swatch.SetBounds(S_(814), S_(460), S_(46), S_(28));
+    f.Swatch.OnRedraw := @f.DrawSwatch;
+    f.Swatch.OnClick := @f.SwatchClick;
+    f.Swatch.Cursor := crHandPoint;
+    f.LTrend := FlatLabel(f, 'Trend line', S_(430), S_(506));
+    f.Trend := Combo(S_(530), S_(500), S_(200), @f.SeriesChanged);
+    f.Trend.Items.Add('None');
+    f.Trend.Items.Add('Linear');
+    f.Trend.Items.Add('Exponential');
+    f.Trend.Items.Add('Logarithmic');
+    f.Trend.Items.Add('Power');
+    f.Trend.Items.Add('Moving average');
+    f.Right := Box('Right-hand axis', S_(530), S_(540), S_(220), @f.SeriesChanged);
+    f.Palette := TFlatPalette.Create(f);
+    f.Palette.OnPick := @f.ColourPicked;
+    f.Msg := FlatLabel(f, '', S_(20), S_(578));
+    FlatButton(f, 'OK', S_(670), S_(565), S_(90), True).OnClick := @f.Check;
+    FlatButton(f, 'Cancel', S_(770), S_(565), S_(90), False, mrCancel);
     f.ERange.OnChange := @f.RangeChanged;
     f.ETitle.OnChange := @f.LookChanged;
     f.EX.OnChange := @f.LookChanged;
     f.EY.OnChange := @f.LookChanged;
     f.Filling := False;
     f.ShowOptions;
+    f.FillSeries;
     if not f.Regular and not isNew then f.Msg.Caption := 'This chart''s series are not one block; they stay unless you give new cells';
     f.ActiveControl := f.ETitle;
     if f.ShowModal = mrOk then
