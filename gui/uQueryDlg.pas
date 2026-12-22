@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Math, Forms, Controls, StdCtrls, ExtCtrls, Grids, Dialogs, LCLType, uTheme, uFlat,
-  uSheet, uWorkbook, uStyles, uCellHelper, uQuery, uCatalog, uDbConn, ComCtrls, BCButton;
+  uSheet, uWorkbook, uStyles, uCellHelper, uQuery, uCatalog, uQueryBuild, uDbConn, ComCtrls, BCButton;
 
 type
   { the program runs a query for the preview: '' and the result, or why not }
@@ -38,7 +38,7 @@ var
 
 implementation
 
-uses uLimits, uKeyring, LazUTF8;
+uses uLimits, uKeyring, LazUTF8, uBuildDlg;
 
 type
   TConnForm = class(TForm)
@@ -443,6 +443,12 @@ type
     TreeMsg: TLabel;
     Tables: TDbTables;
     TablesOf: string;                { the connection they are of; '' none read }
+    { the builder: its choices are kept while the window is open }
+    Made: TQueryBuild;
+    MadeFor, MadeSql: string;        { the connection they are about, and the SQL they gave }
+    procedure Build(Sender: TObject);
+    function OwnQuery(const conn: TDbConn; const sql: string; out res: TQueryResult): Boolean;
+    function LoadCatalog: Boolean;
     procedure ToggleTables(Sender: TObject);
     procedure Opened(Sender: TObject);
     procedure ReadTables;
@@ -654,6 +660,7 @@ begin
   if (CConn.ItemIndex >= 0) and (CConn.ItemIndex <= High(Conns)) then was := Conns[CConn.ItemIndex].Name;
   ConnectionsDialog(Self, Dir);
   FillConns(was);
+  TablesOf := '';
   if Browser.Visible then ReadTables;
 end;
 
@@ -690,40 +697,93 @@ begin
   if Browser.Visible then ReadTables;
 end;
 
-procedure TQueryForm.ReadTables;
+{ one of the program's own statements, on the connection; False when it did not work, which has been said }
+function TQueryForm.OwnQuery(const conn: TDbConn; const sql: string; out res: TQueryResult): Boolean;
+var
+  none: TQueryValues;
+begin
+  none := nil;
+  Screen.Cursor := crHourGlass;
+  try
+    res := RunWithPassword(Self, conn, sql, none, CatalogLimit, nil, nil, True);
+  finally
+    Screen.Cursor := crDefault;
+  end;
+  if not res.Ok and not res.Cancelled then MessageDlg('Tables', res.Error, mtError, [mbOK], 0);
+  Result := res.Ok;
+end;
+
+{ the tables of the chosen connection, read once }
+function TQueryForm.LoadCatalog: Boolean;
 var
   res: TQueryResult;
-  none: TQueryValues;
   conn: TDbConn;
 begin
+  Result := False;
+  if (CConn.ItemIndex < 0) or (CConn.ItemIndex > High(Conns)) then exit;
+  conn := Conns[CConn.ItemIndex];
+  if TablesOf = conn.Name then exit(True);
   Tables := nil;
   TablesOf := '';
+  Application.ProcessMessages;
+  if not OwnQuery(conn, CatalogSql(DialectOf(conn.Kind)), res) then exit;
+  Tables := CatalogTables(res);
+  TablesOf := conn.Name;
+  MadeFor := '';                     { the builder's choices are numbered by the list }
+  Result := True;
+end;
+
+procedure TQueryForm.ReadTables;
+begin
   Tree.Items.Clear;
-  TreeMsg.Caption := '';
   if (CConn.ItemIndex < 0) or (CConn.ItemIndex > High(Conns)) then
   begin
     TreeMsg.Caption := 'Choose a connection first';
     exit;
   end;
-  conn := Conns[CConn.ItemIndex];
   TreeMsg.Caption := 'Reading...';
-  Application.ProcessMessages;
-  none := nil;
-  Screen.Cursor := crHourGlass;
-  try
-    res := RunWithPassword(Self, conn, CatalogSql(DialectOf(conn.Kind)), none, CatalogLimit, nil, nil, True);
-  finally
-    Screen.Cursor := crDefault;
-  end;
-  if not res.Ok then
+  if LoadCatalog then ShowTree(nil) else TreeMsg.Caption := '';
+end;
+
+procedure TQueryForm.Build(Sender: TObject);
+var
+  res: TQueryResult;
+  keys: TDbKeys;
+  params: TQueryParams;
+  sql: string;
+  i: Integer;
+  conn: TDbConn;
+begin
+  Msg.Caption := '';
+  if (CConn.ItemIndex < 0) or (CConn.ItemIndex > High(Conns)) then
   begin
-    TreeMsg.Caption := '';
-    if not res.Cancelled then MessageDlg('Tables', res.Error, mtError, [mbOK], 0);
+    Msg.Caption := 'Choose a connection (Connections... sets one up)';
     exit;
   end;
-  Tables := CatalogTables(res);
-  TablesOf := conn.Name;
-  ShowTree(nil);
+  conn := Conns[CConn.ItemIndex];
+  if not LoadCatalog then exit;
+  if Length(Tables) = 0 then
+  begin
+    Msg.Caption := 'There are no tables this login can read';
+    exit;
+  end;
+  if (Trim(MSql.Text) <> '') and ((MadeFor <> conn.Name) or (Trim(MSql.Text) <> Trim(MadeSql))) then
+    if MessageDlg('Query Builder', 'The builder does not read SQL. What it makes will replace the SQL in this window. Go on?',
+      mtConfirmation, [mbYes, mbNo], 0) <> mrYes then exit;
+  if not OwnQuery(conn, KeysSql(DialectOf(conn.Kind)), res) then exit;
+  keys := CatalogKeys(res, Tables);
+  if MadeFor <> conn.Name then Made := Default(TQueryBuild);
+  if not BuildDialog(Self, DialectOf(conn.Kind), Tables, keys, Made, sql, params) then exit;
+  MadeFor := conn.Name;
+  MadeSql := sql;
+  { the parameter rows are made again, with the cells chosen in the builder }
+  for i := 0 to High(Rows) do Rows[i].Panel.Free;
+  Rows := nil;
+  SetLength(Gone, Length(params));
+  for i := 0 to High(params) do Gone[i] := params[i];
+  MSql.Text := sql;
+  ShowParams(nil);
+  if MSql.CanFocus then MSql.SetFocus;
 end;
 
 { tables with their columns; with something in the search field, those whose name or a column's holds it }
@@ -838,6 +898,7 @@ begin
     f.FillConns(q.Conn);
     FlatButton(f, 'Connections...', S_(440), S_(62), S_(130), False).OnClick := @f.Connections;
     FlatLabel(f, 'SQL (write a value from a cell as :name)', S_(20), S_(106));
+    FlatButton(f, 'Build...', S_(470), S_(97), S_(110), False).OnClick := @f.Build;
     f.BTables := FlatButton(f, 'Tables', S_(590), S_(97), S_(110), False);
     f.BTables.OnClick := @f.ToggleTables;
     f.Browser := TPanel.Create(f);

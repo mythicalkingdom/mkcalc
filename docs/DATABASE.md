@@ -29,6 +29,22 @@ their types. Type in Find to show only what has that text in its name.
 Double-click a name (or press Enter on it) to put it into the SQL where the cursor is, written as that database needs it:
 with its schema or quotes when necessary. Double-clicking a table while the SQL is empty writes `select * from` it.
 
+## Building a query
+
+The Build button in the query window writes the SQL from choices:
+
+1. Choose the table to start with.
+2. Add related tables from the list; it is made from the database's foreign keys. Join by hand... joins on any two columns.
+   Keep rows without a match keeps the rows of the earlier table when the joined one has nothing for them.
+3. Tick the columns to show. Up and Down set their order, which is also the order of sorting.
+4. A column can be sorted, or be a total (sum, count, average, smallest, largest); the other columns then make the groups.
+   Count rows adds how many rows are in each group.
+5. Add filters: a column, a comparison and a fixed value or a cell. Skip if cell empty switches the filter off then.
+
+Use this SQL puts the result into the query window, where it can be changed. The builder writes SQL but never reads it: its
+choices last while the query window is open, and it replaces SQL that was typed or changed (it asks first). Edit such
+a query by hand. Calculated columns, such as quantity times price, are added by hand too.
+
 ## Values from cells
 
 Write `:name` in the SQL and say which cell supplies it (`B1`, `Sheet2!B1`, a range name of one cell, or `NULL`). The value
