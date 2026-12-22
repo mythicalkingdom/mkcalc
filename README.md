@@ -40,6 +40,12 @@ Data > Database Query... fills cells from an SQL query on PostgreSQL, MariaDB/My
 File > Print... (Ctrl+P) prints through CUPS or saves a PDF. File > Print Preview..., or Preview in the Print window, shows the
 pages as they will come out. View sets the zoom: fixed steps, Custom Zoom... (25 to 400%), or Ctrl and the mouse wheel.
 
+## Validation
+
+Data > Validation... limits what a cell takes: a whole or decimal number, a date (written 2026-12-31), a list, or a text
+length. It can show a message beside the cell while it is selected, also without any limit (Any value), and has its own
+message for an entry that is refused. Saved in ODS; XLSX does not carry validation yet.
+
 ## Charts
 
 Insert > Chart... makes a chart from a block of cells: column, bar, line, area, pie, scatter, column and line, doughnut,

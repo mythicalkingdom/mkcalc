@@ -41,6 +41,7 @@ type
     function CellIsEmpty(r, c: Integer): Boolean; override;
     function CellButton(r, c: Integer): Integer; override;
     function CellNote(r, c: Integer): string; override;
+    function CellPrompt(r, c: Integer; out title, text: string): Boolean; override;
     function MergeAt(r, c: Integer; out r1, c1, r2, c2: Integer): Boolean; override;
     function ColWidth(c: Integer): Integer; override;
     function RowHeight(r: Integer): Integer; override;
@@ -182,6 +183,21 @@ begin
     c := FSheet.Layout.ValAt(r + 1, c + 1);
     if (c >= 0) and (FSheet.Layout.Val(c).Kind = 2) then Result := 1;
   end;
+end;
+
+function TSheetModel.CellPrompt(r, c: Integer; out title, text: string): Boolean;
+var
+  i: Integer;
+begin
+  title := '';
+  text := '';
+  i := FSheet.Layout.ValAt(r + 1, c + 1);
+  if i >= 0 then
+  begin
+    title := FSheet.Layout.Val(i).InTitle;
+    text := FSheet.Layout.Val(i).InMsg;
+  end;
+  Result := (title <> '') or (text <> '');
 end;
 
 function TSheetModel.CellNote(r, c: Integer): string;

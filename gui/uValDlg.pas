@@ -21,8 +21,8 @@ uses Math, uValidate, uLimits, uFormula;
 type
   TValForm = class(TForm)
   public
-    ERange, EV1, EV2, ETitle: TEdit;
-    MMsg: TMemo;
+    ERange, EV1, EV2, ETitle, EInTitle: TEdit;
+    MMsg, MIn: TMemo;
     Kind, Op, Style: TFlatCombo;
     Blank: TCheckBox;
     Sh: TSheet;
@@ -33,13 +33,19 @@ type
 
 procedure TValForm.KindChanged(Sender: TObject);
 var
-  isList: Boolean;
+  isList, any: Boolean;
 begin
   isList := Kind.ItemIndex = 2;
-  Op.Visible := not isList;
-  EV2.Parent.Visible := (not isList) and (Op.ItemIndex in [0, 1]);
+  any := Kind.ItemIndex = 5;
+  Op.Visible := not (isList or any);
+  EV1.Parent.Visible := not any;
+  L1.Visible := not any;
+  Blank.Visible := not any;
+  EV2.Parent.Visible := (not (isList or any)) and (Op.ItemIndex in [0, 1]);
   LAnd.Visible := EV2.Parent.Visible;
-  if isList then L1.Caption := 'Items (a,b,c) or cells (A1:A9)' else L1.Caption := 'Value';
+  if isList then L1.Caption := 'Items (a,b,c) or cells (A1:A9)'
+  else if Kind.ItemIndex = 4 then L1.Caption := 'Date (2026-12-31)'
+  else L1.Caption := 'Value';
 end;
 
 procedure TValForm.Check(Sender: TObject);
@@ -53,7 +59,20 @@ begin
     Msg.Caption := 'The cells must be written like A1 or A1:C5';
     Exit;
   end;
-  if Kind.ItemIndex <> 2 then
+  if Kind.ItemIndex = 5 then
+  begin
+    if (Trim(EInTitle.Text) = '') and (Trim(MIn.Text) = '') then
+    begin
+      Msg.Caption := 'Write the message to show when the cell is selected';
+      Exit;
+    end;
+  end
+  else if Kind.ItemIndex = 4 then
+  begin
+    if not ValDate(EV1.Text, d) then begin Msg.Caption := 'The date must be written like 2026-12-31'; Exit; end;
+    if (Op.ItemIndex in [0, 1]) and not ValDate(EV2.Text, d) then begin Msg.Caption := 'The second date must be written like 2026-12-31'; Exit; end;
+  end
+  else if Kind.ItemIndex <> 2 then
   begin
     if not IsNumberLiteral(Trim(EV1.Text), d) then begin Msg.Caption := 'The value must be a number'; Exit; end;
     if (Op.ItemIndex in [0, 1]) and not IsNumberLiteral(Trim(EV2.Text), d) then begin Msg.Caption := 'The second value must be a number'; Exit; end;
@@ -78,7 +97,7 @@ begin
     f.BorderStyle := bsDialog;
     f.Position := poOwnerFormCenter;
     f.ClientWidth := S_(540);
-    f.ClientHeight := S_(520);
+    f.ClientHeight := S_(676);
     ThemeDialog(f);
     FlatLabel(f, 'Cells', S_(20), S_(24));
     f.ERange := FlatField(f, S_(150), S_(18), S_(160));
@@ -125,10 +144,20 @@ begin
     f.MMsg.SetBounds(S_(150), S_(378), S_(370), S_(66));
     f.MMsg.Font.Height := -S_(15);
     f.MMsg.Text := Rule.Msg;
-    f.Msg := FlatLabel(f, '', S_(20), S_(456));
-    FlatButton(f, 'Remove', S_(20), S_(474), S_(90), False, mrYes);
-    FlatButton(f, 'OK', S_(330), S_(474), S_(90), True).OnClick := @f.Check;
-    FlatButton(f, 'Cancel', S_(430), S_(474), S_(90), False, mrCancel);
+    FlatLabel(f, 'When the cell is selected, show', S_(20), S_(458));
+    FlatLabel(f, 'Title', S_(20), S_(498));
+    f.EInTitle := FlatField(f, S_(150), S_(492), S_(370));
+    f.EInTitle.Text := Rule.InTitle;
+    FlatLabel(f, 'Message', S_(20), S_(544));
+    f.MIn := TMemo.Create(f);
+    f.MIn.Parent := f;
+    f.MIn.SetBounds(S_(150), S_(538), S_(370), S_(66));
+    f.MIn.Font.Height := -S_(15);
+    f.MIn.Text := Rule.InMsg;
+    f.Msg := FlatLabel(f, '', S_(20), S_(612));
+    FlatButton(f, 'Remove', S_(20), S_(630), S_(90), False, mrYes);
+    FlatButton(f, 'OK', S_(330), S_(630), S_(90), True).OnClick := @f.Check;
+    FlatButton(f, 'Cancel', S_(430), S_(630), S_(90), False, mrCancel);
     if not HasRule then f.Msg.Caption := '';
     f.KindChanged(nil);
     case f.ShowModal of
@@ -137,7 +166,10 @@ begin
           CloseFlatPopups;
           ParseRangeText(sh, StringReplace(Trim(f.ERange.Text), ':', '..', []), g);
           Rule := NewValRule(g, f.Kind.ItemIndex, f.Op.ItemIndex, Trim(f.EV1.Text), Trim(f.EV2.Text));
-          if f.Kind.ItemIndex = 2 then Rule.Op := 0;
+          if f.Kind.ItemIndex in [2, 5] then Rule.Op := 0;
+          if f.Kind.ItemIndex = 5 then begin Rule.V1 := ''; Rule.V2 := ''; end;
+          Rule.InTitle := Trim(f.EInTitle.Text);
+          Rule.InMsg := Trim(f.MIn.Text);
           Rule.AllowBlank := f.Blank.Checked;
           Rule.Style := f.Style.ItemIndex;
           Rule.Title := Trim(f.ETitle.Text);

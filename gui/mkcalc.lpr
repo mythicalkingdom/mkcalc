@@ -39,6 +39,8 @@ var
   Fails, Total: Integer;
   Shot, Shot2, Dir: string;
   vm: TSheetModel;
+  ph, pt: string;
+  vr: TValRule;
   AboutShot: TAboutShot;
   ValStub: TValStub;
 
@@ -925,6 +927,19 @@ begin
   MainForm.WriteFile(Dir + 'vn.ods');
   MainForm.OpenUser(Dir + 'vn.ods');
   Check((MainForm.Workbook[MainForm.CurrentSheet].Layout.ValCount = 2) and (MainForm.Workbook[MainForm.CurrentSheet].Layout.NoteAt(2, 3) = 'check this'), 'rules and notes stay after saving and opening');
+  vm := MainForm.Grid.Model as TSheetModel;          { the file was opened again }
+  Check(not vm.CellPrompt(0, 0, ph, pt), 'no message without one in the rule');
+  with MainForm.Workbook[MainForm.CurrentSheet].Layout do
+  begin
+    vr := NewValRule(NormRange(1, 4, 5, 4), 4, 4, '2026-01-01', '');
+    vr.InTitle := 'Due date'; vr.InMsg := 'A date in 2026';
+    AddVal(vr);
+  end;
+  vm := MainForm.Grid.Model as TSheetModel;
+  vm.OnValidate := @ValStub.Refuse;
+  Check(vm.CellPrompt(0, 3, ph, pt) and (ph = 'Due date') and (pt = 'A date in 2026'), 'the message of a rule is known to the grid');
+  ValStub.Allow := False;
+  Check(vm.SetCellText(0, 3, '2026-05-01') and not vm.SetCellText(1, 3, '2025-05-01'), 'a date rule in the grid');
   if Shot2 <> '' then
   begin
     AboutShot.FileName := Shot2 + '.valid.png';
