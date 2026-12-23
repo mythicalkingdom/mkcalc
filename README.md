@@ -123,10 +123,13 @@ which line stopped it and why.
   text, number and date functions, `Collection` and `Scripting.Dictionary`, `MsgBox` and `InputBox`.
 * The workbook: `Range`, `Cells`, `Rows`, `Columns`, `Selection`, `ActiveCell`, values and formulas (also R1C1), `Offset`,
   `Resize`, `End`, inserting and deleting whole rows and columns, copy, paste, fill, sort, filter, find and replace, number
-  formats, fonts, fills, borders, alignment, widths, merged and hidden cells, sheets, and `WorksheetFunction`.
-* A macro is given no files, no other programs and no network. It cannot save the workbook.
+  formats, fonts, fills, borders, alignment, widths, merged and hidden cells, sheets (add, copy, move, delete),
+  comments, range names, print area and titles, conditional formats, validation, and `WorksheetFunction`.
+* A macro is given no files, no other programs and no network. It cannot save the workbook. It can read the workbook's
+  own path and your user name (`ThisWorkbook.Path`, `Application.UserName`).
 * Not yet: forms and controls, events, classes and user types, inserting or deleting a block of cells that is not whole
-  rows or columns, deleting sheets, charts and pivot tables from a macro, formulas that read another workbook.
+  rows or columns, charts and pivot tables from a macro, formulas that read another workbook. Page settings other than the
+  print area and titles are left to the Print window.
 
 ## Charts
 

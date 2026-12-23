@@ -7,11 +7,19 @@ unit uMacroDlg;
 interface
 
 uses Classes, SysUtils, Math, Graphics, Controls, Forms, StdCtrls, ExtCtrls, LCLType,
-  uTheme, uFlat, uWorkbook, uCalc, uSheet, uVbaValue, uVbaProj, uVbaRun, uVbaExcel;
+  uTheme, uFlat, uWorkbook, uCalc, uSheet, uUndo, uVbaValue, uVbaProj, uVbaRun, uVbaExcel;
 
 type
   { the workbook as the macro sees it, with the program's windows for MsgBox and InputBox }
   TGuiMacroHost = class(TExcelHost)
+  public
+    { where the changes to the list of sheets are kept for Undo, and what the run is called there }
+    Undo: TUndoStack;
+    What: string;
+    procedure SheetAdded(sh: TSheet); override;
+    procedure RemoveSheet(sh: TSheet); override;
+    procedure MoveSheet(from, to_: Integer); override;
+    procedure RenameSheet(sh: TSheet; const name: string); override;
   private
     FOwner: TCustomForm;
     FBox: TForm;
@@ -182,6 +190,34 @@ begin
   finally
     f.Free;
   end;
+end;
+
+procedure TGuiMacroHost.SheetAdded(sh: TSheet);
+begin
+  Undo.AddedSheet(What, sh, True);
+end;
+
+procedure TGuiMacroHost.RemoveSheet(sh: TSheet);
+begin
+  Undo.DeleteSheet(What, sh, True);      { which keeps the sheet }
+end;
+
+procedure TGuiMacroHost.MoveSheet(from, to_: Integer);
+var
+  sh: TSheet;
+begin
+  sh := Book[from];
+  inherited MoveSheet(from, to_);
+  Undo.MovedSheet(What, sh, from, True);
+end;
+
+procedure TGuiMacroHost.RenameSheet(sh: TSheet; const name: string);
+var
+  old: string;
+begin
+  old := Book.Names[Book.IndexOf(sh)];
+  inherited RenameSheet(sh, name);
+  if old <> name then Undo.RenamedSheet(What, sh, old, True);
 end;
 
 constructor TGuiMacroHost.CreateGui(owner: TCustomForm; book_: TWorkbook; calc_: TCalc; active_: TSheet);

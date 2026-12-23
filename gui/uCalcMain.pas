@@ -2078,22 +2078,19 @@ end;
 
 procedure TMainForm.RunMacroNamed(host: TGuiMacroHost; runner: TVbaRunner; const full, title: string);
 var
-  i, k: Integer;
-  before: array of record Sh: TSheet; Name: string; end;
+  i: Integer;
   sel: TRect;
   s: TVbaSelection;
-  ran, known: Boolean;
+  ran: Boolean;
   what, msg: string;
 begin
   what := 'Macro ' + title;
   { every sheet as it is now, so that Undo can put the whole run back }
-  SetLength(before, FBook.Count);
   for i := 0 to FBook.Count - 1 do
-  begin
-    before[i].Sh := FBook[i];
-    before[i].Name := FBook.Names[i];
     FUndo.Keep(what, FBook[i], TSheetSnap.TakeAll(FBook[i]), i > 0);
-  end;
+  host.Undo := FUndo;
+  host.What := what;
+  host.FileName := FFile;
   { the macro starts from what is selected }
   sel := FGrid.Selection;
   SetLength(s.Areas, 1);
@@ -2107,16 +2104,6 @@ begin
     ran := runner.Execute(full);
   finally
     host.Done;
-    for i := 0 to High(before) do
-      if FBook.Names[FBook.IndexOf(before[i].Sh)] <> before[i].Name then
-        FUndo.RenamedSheet(what, before[i].Sh, before[i].Name, True);
-    for k := 0 to FBook.Count - 1 do
-    begin
-      known := False;
-      for i := 0 to High(before) do
-        if before[i].Sh = FBook[k] then known := True;
-      if not known then FUndo.AddedSheet(what, FBook[k], True);
-    end;
     RebuildSheets(FBook.IndexOf(host.Active));
     s := host.Selection(host.Active);
     FGrid.SelectCell(s.ActR, s.ActC);

@@ -387,6 +387,16 @@ var
   mods: TVbaModules;
   count, i: Integer;
   name: string;
+  before, start: string;
+  sheets_: AnsiString;
+
+  function Names_(b: TWorkbook): string;
+  var
+    k: Integer;
+  begin
+    Result := b.Names[0];
+    for k := 1 to b.Count - 1 do Result := Result + ',' + b.Names[k];
+  end;
 
   procedure Run_(const macro: string);
   var
@@ -426,6 +436,37 @@ begin
   MainForm.Run(cmRedo);
   Application.ProcessMessages;
   Check((book.Count = count + 1) and (book.Find('Done') <> nil) and (book.Find('Done').Find(1, 1) <> nil), 'and Redo does it again');
+  MainForm.Run(cmUndo);
+
+  { sheets added, copied, moved, renamed and deleted by a macro all go back }
+  book := MainForm.Workbook;
+  start := Names_(book);
+  sheets_ := 'Sub Report()'#10'ActiveSheet.Name="K"'#10'Range("A1")="x"'#10'Sheets.Add(After:=Sheets(1)).Name="G"'#10;
+  sheets_ := sheets_ + 'Sheets("K").Copy After:=Sheets(2)'#10'ActiveSheet.Name="E"'#10'Sheets("E").Move Before:=Sheets(1)'#10;
+  sheets_ := sheets_ + 'Sheets("K").Move Before:=Sheets(1)'#10'Sheets("G").Name="H"'#10'Sheets("H").Delete'#10'End Sub'#10;
+  book.Macros := Fixture(sheets_);
+  mods := ReadVbaProject(book.Macros);
+  Run_('Report');
+  host.Calc := MainForm.Calculator;
+  try
+    MainForm.RunMacroNamed(host, runner, 'Report', 'Report');
+  finally
+    runner.Free;
+    host.Free;
+  end;
+  Application.ProcessMessages;
+  book := MainForm.Workbook;
+  Check(MainForm.MacroError = '', 'the sheet macro ran: ' + MainForm.MacroError);
+  before := Names_(book);
+  Check(before = 'K,E', 'the sheets it leaves: ' + before);
+  MainForm.Run(cmUndo);
+  Application.ProcessMessages;
+  Check(Names_(book) = start, 'Undo gives the sheets back as they were: ' + Names_(book));
+  Check(book[0].Find(1, 1) = nil, 'and empty');
+  MainForm.Run(cmRedo);
+  Application.ProcessMessages;
+  Check(Names_(book) = before, 'Redo does it again: ' + Names_(book));
+  Check((book[0].Find(1, 1) <> nil) and (book[0].Find(1, 1).Raw = '''x'), 'with its cells');
   MainForm.Run(cmUndo);
   book.Macros := '';
 end;
