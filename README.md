@@ -40,6 +40,12 @@ Data > Database Query... fills cells from an SQL query on PostgreSQL, MariaDB/My
 File > Print... (Ctrl+P) prints through CUPS or saves a PDF. File > Print Preview..., or Preview in the Print window, shows the
 pages as they will come out. View sets the zoom: fixed steps, Custom Zoom... (25 to 400%), or Ctrl and the mouse wheel.
 
+## Named ranges
+
+A name (typed in the cell address box, or Insert > Names..., Ctrl+F3) stands for its cells in formulas anywhere in the
+workbook; a sheet with its own range of the same name uses that one. Kept in ODS and XLSX. Names in an XLSX file that stand
+for a constant or a calculation, not for cells, are not kept (the message on opening says so).
+
 ## Conditional formatting
 
 Format > Conditional Formatting... changes how cells look: by what they hold (equals, greater, between, contains, empty...),
@@ -54,7 +60,7 @@ length. It can show a message beside the cell while it is selected, also without
 message for an entry that is refused. Saved in ODS and XLSX. From an XLSX file, rules mkcalc does not have are left out: custom
 formulas, times, limits taken from cells, and lists on another sheet or in a named range.
 
-Opening an XLSX file says what it holds that mkcalc does not keep (such rules, comments, named ranges, filters, hidden rows,
+Opening an XLSX file says what it holds that mkcalc does not keep (such rules, comments, filters, hidden rows,
 links, pictures, pivot tables, macros), so that the original is not saved over without knowing.
 
 ## Charts

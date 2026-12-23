@@ -1611,6 +1611,7 @@ var
   r1, c1, r2, c2: Integer;
   g: TRange;
   before: TSheetSnap;
+  named: TSheet;
 begin
   if Key = VK_ESCAPE then begin Key := 0; UpdateBar; FGrid.SetFocus; Exit; end;
   if Key <> VK_RETURN then Exit;
@@ -1619,8 +1620,9 @@ begin
   if p = 0 then
   begin
     if ParseAddress(FName.Text, r1, c1) then FGrid.SelectCell(r1, c1)
-    else if ActiveSheet.FindName(Trim(FName.Text), g) then
+    else if FBook.FindName(ActiveSheet, Trim(FName.Text), named, g) then
     begin
+      if named <> ActiveSheet then SelectSheet(FBook.IndexOf(named));
       FGrid.SelectCell(g.R1 - 1, g.C1 - 1);
       FGrid.SelectCell(g.R2 - 1, g.C2 - 1, True);
     end
