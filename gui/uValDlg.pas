@@ -29,13 +29,15 @@ type
     Msg, L1, LAnd: TLabel;
     procedure KindChanged(Sender: TObject);
     procedure Check(Sender: TObject);
+    function Fits(const s: string): Boolean;
+    function Wanted: string;
   end;
 
 procedure TValForm.KindChanged(Sender: TObject);
 var
   isList, any: Boolean;
 begin
-  isList := Kind.ItemIndex = 2;
+  isList := Kind.ItemIndex in [2, 7];          { one box, and no comparison }
   any := Kind.ItemIndex = 5;
   Op.Visible := not (isList or any);
   EV1.Parent.Visible := not any;
@@ -43,15 +45,48 @@ begin
   Blank.Visible := not any;
   EV2.Parent.Visible := (not (isList or any)) and (Op.ItemIndex in [0, 1]);
   LAnd.Visible := EV2.Parent.Visible;
-  if isList then L1.Caption := 'Items (a,b,c) or cells (A1:A9)'
+  if Kind.ItemIndex = 2 then L1.Caption := 'Items (a,b,c) or cells (A1:A9)'
+  else if Kind.ItemIndex = 7 then L1.Caption := 'Formula (=A1>0)'
   else if Kind.ItemIndex = 4 then L1.Caption := 'Date (2026-12-31)'
+  else if Kind.ItemIndex = 6 then L1.Caption := 'Time (14:30)'
   else L1.Caption := 'Value';
+end;
+
+function IsFormula(const s: string): Boolean;
+var
+  f: TFormula;
+  pos: Integer;
+begin
+  Result := (Copy(Trim(s), 1, 1) = '=') and CompileFormula(Trim(s), f, pos);
+  if Result then f.Free;
+end;
+
+function TValForm.Fits(const s: string): Boolean;
+var
+  d: Double;
+begin
+  if IsFormula(s) then Exit(True);
+  case Kind.ItemIndex of
+    4: Result := ValDate(s, d);
+    6: Result := ValTime(s, d);
+  else
+    Result := IsNumberLiteral(Trim(s), d);
+  end;
+end;
+
+function TValForm.Wanted: string;
+begin
+  case Kind.ItemIndex of
+    4: Result := 'a date like 2026-12-31';
+    6: Result := 'a time like 14:30';
+  else
+    Result := 'a number';
+  end;
 end;
 
 procedure TValForm.Check(Sender: TObject);
 var
   g: TRange;
-  d: Double;
 begin
   Msg.Caption := '';
   if not ParseRangeText(Sh, StringReplace(Trim(ERange.Text), ':', '..', []), g) then
@@ -67,17 +102,19 @@ begin
       Exit;
     end;
   end
-  else if Kind.ItemIndex = 4 then
+  else if Kind.ItemIndex = 2 then
   begin
-    if not ValDate(EV1.Text, d) then begin Msg.Caption := 'The date must be written like 2026-12-31'; Exit; end;
-    if (Op.ItemIndex in [0, 1]) and not ValDate(EV2.Text, d) then begin Msg.Caption := 'The second date must be written like 2026-12-31'; Exit; end;
+    if Trim(EV1.Text) = '' then begin Msg.Caption := 'Give the items of the list'; Exit; end;
   end
-  else if Kind.ItemIndex <> 2 then
+  else if Kind.ItemIndex = 7 then
   begin
-    if not IsNumberLiteral(Trim(EV1.Text), d) then begin Msg.Caption := 'The value must be a number'; Exit; end;
-    if (Op.ItemIndex in [0, 1]) and not IsNumberLiteral(Trim(EV2.Text), d) then begin Msg.Caption := 'The second value must be a number'; Exit; end;
+    if not IsFormula(EV1.Text) then begin Msg.Caption := 'Write a formula, such as =A1>0'; Exit; end;
   end
-  else if Trim(EV1.Text) = '' then begin Msg.Caption := 'Give the items of the list'; Exit; end;
+  else
+  begin
+    if not Fits(EV1.Text) then begin Msg.Caption := 'The value must be ' + Wanted + ', or a formula'; Exit; end;
+    if (Op.ItemIndex in [0, 1]) and not Fits(EV2.Text) then begin Msg.Caption := 'The second value must be ' + Wanted + ', or a formula'; Exit; end;
+  end;
   ModalResult := mrOk;
 end;
 
@@ -166,7 +203,8 @@ begin
           CloseFlatPopups;
           ParseRangeText(sh, StringReplace(Trim(f.ERange.Text), ':', '..', []), g);
           Rule := NewValRule(g, f.Kind.ItemIndex, f.Op.ItemIndex, Trim(f.EV1.Text), Trim(f.EV2.Text));
-          if f.Kind.ItemIndex in [2, 5] then Rule.Op := 0;
+          if f.Kind.ItemIndex in [2, 5, 7] then Rule.Op := 0;
+          if f.Kind.ItemIndex in [2, 7] then Rule.V2 := '';
           if f.Kind.ItemIndex = 5 then begin Rule.V1 := ''; Rule.V2 := ''; end;
           Rule.InTitle := Trim(f.EInTitle.Text);
           Rule.InMsg := Trim(f.MIn.Text);

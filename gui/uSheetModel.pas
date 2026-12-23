@@ -373,7 +373,7 @@ var
   vi: Integer;
 begin
   vi := FSheet.Layout.ValAt(r + 1, c + 1);
-  if (vi >= 0) and not ValAllows(FSheet, FSheet.Layout.Val(vi), text, msg) then
+  if (vi >= 0) and not ValAllows(FSheet, FSheet.Layout.Val(vi), text, msg, FCalc, r + 1, c + 1) then
   begin
     if (not Assigned(FOnValidate)) or (not FOnValidate(FSheet.Layout.Val(vi), msg)) then Exit(False);
   end;

@@ -2529,7 +2529,7 @@ begin
     begin
       i := ActiveSheet.Layout.ValAt(r + 1, c + 1);
       if i < 0 then Exit;
-      ValListItems(ActiveSheet, ActiveSheet.Layout.Val(i), vals);
+      ValListItems(ActiveSheet, ActiveSheet.Layout.Val(i), vals, FCalc);
       for i := 0 to Min(vals.Count, 300) - 1 do FAutoItems.Add(vals[i]);
     end
     else

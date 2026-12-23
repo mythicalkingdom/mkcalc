@@ -55,13 +55,17 @@ of other kinds (dates such as "yesterday", standard deviations) are left out.
 
 ## Validation
 
-Data > Validation... limits what a cell takes: a whole or decimal number, a date (written 2026-12-31), a list, or a text
-length. It can show a message beside the cell while it is selected, also without any limit (Any value), and has its own
-message for an entry that is refused. Saved in ODS and XLSX. From an XLSX file, rules mkcalc does not have are left out: custom
-formulas, times, limits taken from cells, and lists on another sheet or in a named range.
+Data > Validation... limits what a cell takes: a whole or decimal number, a date (written 2026-12-31), a time (14:30), a
+list, a text length, or a formula of your own (`=A1>B1`, written for the first cell of the range). A limit may be a formula
+too (`=B1`, `=TODAY()`), and a list may come from another sheet (`=Sheet2.A1:A9`) or a named range (`=fruit`). It can show
+a message beside the cell while it is selected, also without any limit (Any value), and has its own message for an entry
+that is refused. Saved in ODS and XLSX.
 
-Opening an XLSX file says what it holds that mkcalc does not keep (such rules, comments, filters, hidden rows,
-links, pictures, pivot tables, macros), so that the original is not saved over without knowing.
+Opening an XLSX file says what it holds that mkcalc does not keep (such as some conditional formats, links, pictures,
+pivot tables and macros), so that the original is not saved over without knowing. Comments (as cell notes), hidden rows and
+columns, and AutoFilter with one chosen value a column are kept.
+
+In formulas `DATE` takes the full year and `YEAR` gives it, as in Excel and LibreOffice.
 
 ## Charts
 
