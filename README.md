@@ -71,6 +71,13 @@ link back to that file (or, if that was never saved, the cell gets the value). A
 with its cells, or is written out as a link. Column widths, merged cells, notes, validation and conditional formats do
 not come along. A cut clears the source; each workbook has its own Undo for its half.
 
+## Tables
+
+Excel tables in an `.xlsx` file are kept, and formulas can name their columns: `Sales[Amount]`, `[@Qty]` for the same row,
+`Sales[[#Totals];[Amount]]`, and `#All`, `#Data` and `#Headers`. A table grows and shrinks with rows and columns inserted or
+deleted inside it, and renaming a header cell renames the column in the formulas. `.ods` files do not keep tables: the
+formulas are saved with the cells they mean. mkcalc cannot yet create a table, shade it, or extend it when you type below it.
+
 ## Functions
 
 The function helper lists them all with their arguments. Beyond the everyday ones there are the lookup functions (`XLOOKUP`,

@@ -2773,6 +2773,13 @@ begin
   FModified := True;
   Inc(FEdits);
   KeepFollowed;
+  { table columns are called what their header cells say, and formulas that name them follow }
+  if (FBook <> nil) and FBook.SyncTables then
+  begin
+    FCalc.Recalc;
+    FGrid.Invalidate;
+    UpdateBar;
+  end;
   UpdateTitle;
   if (FBook <> nil) and ((FBook.ExternalCount > 0) or (FDocs.Count > 1)) then
   begin
@@ -5191,6 +5198,14 @@ begin
   for i := 0 to book.Count - 1 do Result := Result or (Length(book[i].Layout.Kept) > 0);
 end;
 
+function HasTables(book: TWorkbook): Boolean;
+var
+  i: Integer;
+begin
+  Result := False;
+  for i := 0 to book.Count - 1 do Result := Result or (Length(book[i].Layout.Tables) > 0);
+end;
+
 function HasPivots(book: TWorkbook): Boolean;
 var
   i: Integer;
@@ -5216,6 +5231,9 @@ begin
   if (ext <> '.xlsx') and (ext <> '.xlsm') and HoldsForExcel(FBook) and (not FQueryNoAsk) and
      (MessageDlg('Save', 'The Excel file this came from holds things mkcalc can only write back to .xlsx (links, pictures or names that are not cells); ' +
        'saved as this kind of file they are lost.' + LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
+  if (ext <> '.xlsx') and (ext <> '.xlsm') and HasTables(FBook) and (not FQueryNoAsk) and
+     (MessageDlg('Save', 'This workbook has Excel tables, which only .xlsx keeps. Saved as this kind of file, formulas are written ' +
+       'with the cells they mean and the tables are gone.' + LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
   try
     FCalc.Recalc;
     if (ext = '.xlsx') or (ext = '.xlsm') then SaveXlsx(FBook, fn)

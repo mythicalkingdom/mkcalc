@@ -4,7 +4,7 @@ program mkcalc;
   mkcalc --selftest [--shot file.png]  drives the window and checks what it does (headless: xvfb-run). }
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  Interfaces, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
+  Interfaces, uTable, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
   uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, BGRABitmap, BGRABitmapTypes;
 
 procedure SnapForm(f: TForm; const name: string);
@@ -663,6 +663,40 @@ begin
   MainForm.AutoSave;
   Check(Copies('*.info') = 0, 'nothing left');
   DeleteFile(Dir + 'rec.ods');
+end;
+
+procedure TableChecks;
+var
+  d: TTableDef;
+  sh: TSheet;
+  f: string;
+begin
+  MainForm.SingleDocument := True;
+  MainForm.CloseAnswer := mrNo;
+  MainForm.Run(cmNew);
+  Put(0, 0, 'Item'); Put(0, 1, 'Qty'); Put(1, 0, 'a'); Put(1, 1, '2'); Put(2, 0, 'b'); Put(2, 1, '3');
+  sh := MainForm.Workbook[0];
+  d := Default(TTableDef);
+  d.Name := 'Stock'; d.R1 := 1; d.C1 := 1; d.R2 := 3; d.C2 := 2; d.Header := True;
+  SetLength(d.Columns, 2);
+  d.Columns[0].Name := 'Item'; d.Columns[1].Name := 'Qty';
+  SetLength(sh.Layout.Tables, 1);
+  sh.Layout.Tables[0] := d;
+  Inc(sh.Layout.TablesVersion);
+  Put(0, 3, '=SUM(Stock[Qty])');
+  Check(sh.Find(1, 4).Val.Num = 5, 'a table column is summed by name');
+  Put(0, 1, 'Count');
+  Check(sh.Find(1, 4).Raw = '=SUM(Stock[Count])', 'a new header renames the column in the formula: ' + sh.Find(1, 4).Raw);
+  MainForm.Run(cmUndo);
+  Check(sh.Find(1, 4).Raw = '=SUM(Stock[Qty])', 'and Undo puts it back: ' + sh.Find(1, 4).Raw);
+  f := Dir + 'tbl.xlsx';
+  MainForm.WriteFile(f);
+  MainForm.Run(cmNew);
+  MainForm.OpenUser(f);
+  sh := MainForm.Workbook[0];
+  Check((Length(sh.Layout.Tables) = 1) and (sh.Find(1, 4).Val.Num = 5), 'saved and read again');
+  MainForm.Run(cmNew);
+  DeleteFile(f);
 end;
 
 procedure PageSetupChecks;
@@ -2032,6 +2066,7 @@ begin
     ArrayChecks;
     RecoveryChecks;
     PageSetupChecks;
+    TableChecks;
     if Shot <> '' then Snap(Shot);
     WriteLn(Total - Fails, '/', Total, ' checks passed');
     MainForm.Free;
