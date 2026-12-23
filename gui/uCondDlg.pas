@@ -55,7 +55,7 @@ const
     'Four grey arrows', 'Four circles, red to black', 'Four ratings', 'Four traffic lights', 'Five arrows', 'Five grey arrows',
     'Five ratings', 'Five quarters');
   { the order the choices are listed in; the last three show something for any number }
-  ComboOps: array[0..22] of Integer = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 17, 18, 19, 20, 21, 22, 14, 15, 16);
+  ComboOps: array[0..23] of Integer = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 23, 17, 18, 19, 20, 21, 22, 14, 15, 16);
 
 function RangeText(const q: TCondRule): string;
 begin
@@ -64,20 +64,33 @@ begin
 end;
 
 function RuleText(const q: TCondRule): string;
+var
+  i: Integer;
 begin
-  if q.Op >= coScale then
+  if IsVisualOp(q.Op) or (q.Op = coPeriod) then
   begin
+    if q.Op = coPeriod then
+    begin
+      for i := 0 to High(CondPeriods) do
+        if CondPeriods[i] = q.V1 then exit(RangeText(q) + '   date is ' + CondPeriodNames[i]);
+    end;
     case q.Op of
       coScale: Result := RangeText(q) + '   colour scale';
       coBar: Result := RangeText(q) + '   data bars';
     else
       Result := RangeText(q) + '   icons: ' + LowerCase(IconNames[q.IconSet]);
     end;
+    if q.Stops <> '' then Result := Result + ' (own thresholds)';
     Exit;
   end;
   Result := RangeText(q) + '   ' + CondOpNames[q.Op];
   case q.Op of
-    8, 9, coAbove..coUnique: ;
+    8, 9, coDuplicate, coUnique: ;
+    coAbove, coBelow:
+      begin
+        if q.V2 = '=' then Result := Result + ' or equal to it';
+        if q.V1 <> '' then Result := Result + ' by ' + q.V1 + ' standard deviations';
+      end;
     coTop, coBottom: Result := Result + ' ' + q.V1 + q.V2;
     10, 11: Result := Result + ' ' + q.V1 + ' and ' + q.V2;
   else
@@ -98,7 +111,7 @@ type
   TRuleForm = class(TForm)
   public
     ERange, EV1, EV2: TEdit;
-    Op, Look, Style: TFlatCombo;
+    Op, Look, Style, Period: TFlatCombo;
     LValue, LAnd, LLook: TLabel;
     StyleKind: Integer;           { which list Style holds: the rule type }
     Bold, Italic: TCheckBox;
@@ -143,11 +156,15 @@ var
   i: Integer;
 begin
   visual := IsVisualOp(Chosen);
-  EV1.Parent.Visible := not (visual or (Chosen in [8, 9, coAbove..coUnique]));
+  EV1.Parent.Visible := not (visual or (Chosen in [8, 9, coDuplicate, coUnique, coPeriod]));
+  Period.Visible := Chosen = coPeriod;
   LValue.Visible := EV1.Parent.Visible;
   if Chosen = coFormula then LValue.Caption := 'Formula'
   else if Chosen in [coTop, coBottom] then LValue.Caption := 'How many'
+  else if Chosen in [coAbove, coBelow] then LValue.Caption := 'Deviations'
   else LValue.Caption := 'Value';
+  LValue.Visible := LValue.Visible or (Chosen = coPeriod);
+  if Chosen = coPeriod then LValue.Caption := 'Period';
   if Chosen = coFormula then EV1.Parent.Width := S_(370) else EV1.Parent.Width := S_(170);
   EV2.Parent.Visible := Chosen in [10, 11];
   LAnd.Visible := EV2.Parent.Visible;
@@ -176,6 +193,8 @@ begin
   end;
   if Chosen = coFormula then Msg.Caption := 'Written for the first cell, for example =$B2>100'
   else if Chosen in [coTop, coBottom] then Msg.Caption := 'A count such as 10, or a percentage such as 10%'
+  else if Chosen in [coAbove, coBelow] then Msg.Caption := 'Standard deviations from the average, or nothing'
+  else if visual and (Kept.Op = Chosen) and (Kept.Stops <> '') then Msg.Caption := 'Its own thresholds are kept'
   else Msg.Caption := '';
 end;
 
@@ -196,6 +215,11 @@ begin
       Msg.Caption := 'Write a whole number such as 10, or a percentage up to 100%';
       Exit;
     end;
+  end;
+  if (Chosen in [coAbove, coBelow]) and (Trim(EV1.Text) <> '') and ((StrToIntDef(Trim(EV1.Text), 0) < 1) or (StrToIntDef(Trim(EV1.Text), 0) > 3)) then
+  begin
+    Msg.Caption := 'Write 1, 2 or 3, or leave it empty';
+    Exit;
   end;
   if Chosen = coFormula then
   begin
@@ -273,6 +297,14 @@ begin
     f.Italic.Font.Height := -S_(15);
     f.Italic.SetBounds(S_(320), S_(220), S_(180), S_(24));
     f.Italic.Checked := q.Italic;
+    f.Period := TFlatCombo.Create(f);
+    f.Period.Parent := f;
+    f.Period.SetBounds(S_(130), S_(114), S_(220), S_(32));
+    for i := 0 to High(CondPeriodNames) do f.Period.Items.Add(CondPeriodNames[i]);
+    f.Period.ItemIndex := 0;
+    if q.Op = coPeriod then
+      for i := 0 to High(CondPeriods) do
+        if CondPeriods[i] = q.V1 then f.Period.ItemIndex := i;
     f.Style := TFlatCombo.Create(f);
     f.Style.Parent := f;
     f.Style.SetBounds(S_(130), S_(170), S_(370), S_(32));
@@ -301,7 +333,12 @@ begin
           if Pos('%', q.V1) > 0 then q.V2 := '%' else q.V2 := '';
           q.V1 := Trim(StringReplace(q.V1, '%', '', []));
         end
-        else if q.Op in [coAbove..coUnique] then begin q.V1 := ''; q.V2 := ''; end;
+        else if q.Op in [coAbove, coBelow] then
+        begin
+          if f.Kept.Op in [coAbove, coBelow] then q.V2 := f.Kept.V2 else q.V2 := '';     { "or equal", from a file }
+        end
+        else if q.Op in [coDuplicate, coUnique] then begin q.V1 := ''; q.V2 := ''; end
+        else if q.Op = coPeriod then begin q.V1 := CondPeriods[f.Period.ItemIndex]; q.V2 := ''; end;
         if (q.Op = coFormula) and (Copy(q.V1, 1, 1) <> '=') then q.V1 := '=' + q.V1;
         q.FontColor := Looks[f.Look.ItemIndex].Font;
         q.BackColor := Looks[f.Look.ItemIndex].Back;
@@ -312,6 +349,8 @@ begin
       begin
         q.V1 := '';
         q.V2 := '';
+        if f.Kept.Op = q.Op then q.Stops := f.Kept.Stops;
+        if (q.Op = coIcons) and (IconCount(f.Style.ItemIndex) <> IconCount(f.Kept.IconSet)) then q.Stops := '';
         case q.Op of
           coScale:
             begin

@@ -49,9 +49,12 @@ for a constant or a calculation, not for cells, are not kept (the message on ope
 ## Conditional formatting
 
 Format > Conditional Formatting... changes how cells look: by what they hold (equals, greater, between, contains, empty...),
-by how they stand in the range (the highest or lowest, above or below the average, duplicates, values there only once), by a formula written for the first cell of the range (=$B2>100), or, for numbers, as a colour scale, data bars or a set of
-three to five icons (17 sets: arrows, traffic lights, marks, flags, ratings, quarters). Screen and print show them. Saved in ODS and XLSX. From an XLSX file, rules
-of other kinds (dates such as "yesterday", standard deviations) are left out.
+by how they stand in the range (the highest or lowest, above or below the average, also by one to three standard deviations,
+duplicates, values there only once), by when a date falls (yesterday, last week, this month...), by a formula written for
+the first cell of the range (=$B2>100), or, for numbers, as a colour scale, data bars or a set of three to five icons
+(17 sets: arrows, traffic lights, marks, flags, ratings, quarters). Screen and print show them. Saved in ODS and XLSX.
+Thresholds of their own on a scale, bar or icon set from a file are used and kept (they cannot be edited here). In ODS a
+standard deviation rule is saved as the formula that means the same.
 
 ## Validation
 
@@ -61,8 +64,8 @@ too (`=B1`, `=TODAY()`), and a list may come from another sheet (`=Sheet2.A1:A9`
 a message beside the cell while it is selected, also without any limit (Any value), and has its own message for an entry
 that is refused. Saved in ODS and XLSX.
 
-Opening an XLSX file says what it holds that mkcalc does not keep (such as some conditional formats, links, pictures,
-pivot tables and macros), so that the original is not saved over without knowing. Comments (as cell notes), hidden rows and
+Opening an XLSX file says what it holds that mkcalc does not keep (such as links, pictures,
+pivot tables, macros and a few kinds of conditional format), so that the original is not saved over without knowing. Comments (as cell notes), hidden rows and
 columns, and AutoFilter with one chosen value a column are kept.
 
 In formulas `DATE` takes the full year and `YEAR` gives it, as in Excel and LibreOffice.

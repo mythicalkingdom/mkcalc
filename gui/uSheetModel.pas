@@ -253,7 +253,7 @@ begin
   begin
     i := CondRuleAt(FSheet, r + 1, c + 1, FCalc, FCondCache);
     if i >= 0 then ApplyCondLook(FSheet.Layout.Cond(i), s);
-    vis := CondVisualAt(FSheet, r + 1, c + 1, FCondCache);
+    vis := CondVisualAt(FSheet, r + 1, c + 1, FCondCache, FCalc);
     { a colour scale gives way to a rule that fills the cell }
     if (vis.ScaleColor >= 0) and ((i < 0) or (FSheet.Layout.Cond(i).BackColor < 0)) then s.BackColor := vis.ScaleColor;
     st.BarPart := vis.Bar;
