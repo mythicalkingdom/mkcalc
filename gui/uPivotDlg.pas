@@ -34,7 +34,8 @@ type
     Def: TPivotDef;
     Editing, Filling: Boolean;
     EData, ECell: TEdit;
-    CWhere, CFunc: TFlatCombo;
+    CWhere, CFunc, COrder: TFlatCombo;
+    BZero: TCheckBox;
     Fields: TFlatListView;
     Boxes: array[0..3] of TFlatListView;
     Grid: TStringGrid;
@@ -53,6 +54,7 @@ type
     procedure FuncPicked(Sender: TObject);
     procedure Items(Sender: TObject);
     procedure WherePicked(Sender: TObject);
+    procedure ChoicePicked(Sender: TObject);
     procedure Done(Sender: TObject);
   end;
 
@@ -403,6 +405,13 @@ begin
   ECell.Enabled := Editing or (CWhere.ItemIndex = 1);
 end;
 
+procedure TPivotForm.ChoicePicked(Sender: TObject);
+begin
+  Def.Sort := TPivotSort(Max(0, COrder.ItemIndex));
+  Def.HideZero := BZero.Checked;
+  Preview;
+end;
+
 procedure TPivotForm.Done(Sender: TObject);
 var
   g: TPivotGrid;
@@ -508,9 +517,25 @@ begin
     f.CFunc.ItemIndex := 0;
     f.CFunc.OnSelect := @f.FuncPicked;
 
+    FlatLabel(f, 'Order', S_(20), S_(446));
+    f.COrder := TFlatCombo.Create(f);
+    f.COrder.Parent := f;
+    f.COrder.SetBounds(S_(80), S_(440), S_(240), S_(32));
+    f.COrder.Items.Add('By name');
+    f.COrder.Items.Add('By total, smallest first');
+    f.COrder.Items.Add('By total, largest first');
+    f.COrder.ItemIndex := Ord(def.Sort);
+    f.COrder.OnSelect := @f.ChoicePicked;
+    f.BZero := TCheckBox.Create(f);
+    f.BZero.Parent := f;
+    f.BZero.SetBounds(S_(370), S_(444), S_(320), S_(26));
+    f.BZero.Caption := 'Leave out lines that total zero';
+    f.BZero.Font.Color := Theme.Text;
+    f.BZero.Checked := def.HideZero;
+    f.BZero.OnChange := @f.ChoicePicked;
     f.Grid := TStringGrid.Create(f);
     f.Grid.Parent := f;
-    f.Grid.SetBounds(S_(20), S_(440), S_(740), S_(180));
+    f.Grid.SetBounds(S_(20), S_(482), S_(740), S_(138));
     f.Grid.FixedCols := 0;
     f.Grid.FixedRows := 0;
     f.Grid.Options := f.Grid.Options - [goEditing] + [goColSizing];

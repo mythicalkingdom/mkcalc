@@ -44,7 +44,8 @@ pages as they will come out. View sets the zoom: fixed steps, Custom Zoom... (25
 
 Put the cursor in a block of data with a row of headings and choose **Insert > Pivot Table**. Put fields in *Rows*,
 *Columns*, *Values* (sum, count, average, smallest or largest) and *Filters*; a preview shows the result. The table goes on
-a new sheet or at a cell you name. It is made of ordinary cells, so formulas and charts can use them.
+a new sheet or at a cell you name. The lines can be ordered by name or by their total, and lines that total zero can be
+left out (both go by the first value). It is made of ordinary cells, so formulas and charts can use them.
 
 After the data changes, use **Data > Refresh Pivot Table**; rows added inside the block are included, rows typed below it
 are not (open the table again and widen *Data*). *Pivot Table...* with the cursor in a table edits it.
