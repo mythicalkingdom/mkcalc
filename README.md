@@ -71,6 +71,15 @@ link back to that file (or, if that was never saved, the cell gets the value). A
 with its cells, or is written out as a link. Column widths, merged cells, notes, validation and conditional formats do
 not come along. A cut clears the source; each workbook has its own Undo for its half.
 
+## Functions
+
+The function helper lists them all with their arguments. Beyond the everyday ones there are the lookup functions (`XLOOKUP`,
+`VLOOKUP`, `INDEX`/`MATCH`, `OFFSET`, `INDIRECT`, `ADDRESS`), the `...IFS` family with `IFS` and `SWITCH`, `TEXTJOIN`,
+`CONCAT`, `TEXT` and `VALUE`, ranks and percentiles, dates (`EDATE`, `EOMONTH`, `NETWORKDAYS`, `WORKDAY`, `DATEDIF`,
+`YEARFRAC`) and money (`PMT`, `PV`, `FV`, `RATE`, `NPV`, `IRR`, `XNPV`, `XIRR`). They give what Excel and LibreOffice give and
+are saved under the names both know. Not yet: functions that fill several cells by themselves (`FILTER`, `SORT`, `UNIQUE`),
+`LET`, `LAMBDA`, `AGGREGATE` and structured references such as `Table1[Amount]`.
+
 ## Array formulas
 
 Ctrl+Shift+Enter enters what is typed as an array formula: ranges are taken cell by cell, so `=SUM(A2:A9*B2:B9)` adds up the
