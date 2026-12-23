@@ -6,13 +6,13 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uExternal, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uExternal, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
+  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
           cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmChart, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
@@ -147,6 +147,7 @@ type
     procedure DropSources(const fn: string);
     procedure ReadTyped;
     procedure UpdateLinks;
+    procedure MoveSheetCommand;
     function ClosedSourceNote: string;
     procedure BuildMenus;
     procedure BuildBars;
@@ -262,6 +263,7 @@ type
     procedure CopySelection(cut: Boolean);
     procedure PasteClipboard;
     procedure PasteInternal;
+    procedure GiveTexts(const texts: TNewTexts);
     function ClipBook(out book: TWorkbook; out fileName: string): Boolean;
     function ClipElsewhere: Boolean;
     function PasteAcross(const what: string; r, c: Integer; asValues, formats, contents, transposed: Boolean): Integer;
@@ -347,6 +349,9 @@ type
     { what the sheet commands do once their questions are answered }
     procedure DeleteSheetAt(i: Integer; ask: Boolean = True);
     procedure RenameSheetTo(const newName: string);
+    { the sheet shown, moved or copied: dest an open workbook or -1 a new one, before its sheet "at".
+      Returns what could not come along, or why nothing was done; '' all is as it was }
+    function MoveSheetTo(dest, at: Integer; copying: Boolean): string;
     { a zoom typed by hand, with or without %; what is not a number changes nothing }
     procedure SetZoomText(const s: string);
     procedure TestReplace(const find, repl: string; all, allSheets: Boolean);
@@ -684,6 +689,7 @@ begin
   Item('Time', cmFmtTime);
   FMenu.AddSep;
   Item('Rename Sheet...', cmRenameSheet);
+  Item('Move or Copy Sheet...', cmMoveSheet);
   Item('Hide Sheet', cmHideSheet);
   Item('Unhide Sheet...', cmUnhideSheet);
   FMenu.AddSep;
@@ -1602,7 +1608,7 @@ begin
       if sh = nil then Continue;
       cell := sh.Find(R, C);
       { only what has not been edited since }
-      if (cell = nil) or (cell.Raw <> have) then Continue;
+      if (cell = nil) or ((cell.Raw <> have) and (redo or (Pos('#REF!', cell.Raw) = 0))) then Continue;
       sh.Put(R, C, want).Fmt := cell.Fmt;
       Doc.Calc.Recalc;
       Doc.Modified := True;
@@ -2256,6 +2262,191 @@ begin
   FTabs.SetTab(FCurrent, newName, False);
   Touch;
   UpdateStatus;
+end;
+
+{ gives formulas of the workbook shown another text; they are noted so that Redo can give it again }
+procedure TMainForm.GiveTexts(const texts: TNewTexts);
+var
+  i: Integer;
+  sh: TSheet;
+  cell: TCell;
+  f: TFollowed;
+begin
+  for i := 0 to High(texts) do
+  begin
+    sh := FBook.ById(texts[i].SheetId);
+    if sh = nil then Continue;
+    cell := sh.Find(texts[i].R, texts[i].C);
+    if cell = nil then Continue;
+    FBook.Activate;
+    f.Doc := TDocState(FDocs[FDoc]);
+    f.SheetId := texts[i].SheetId;
+    f.R := texts[i].R;
+    f.C := texts[i].C;
+    f.Before := cell.Raw;
+    sh.Put(f.R, f.C, texts[i].Raw).Fmt := cell.Fmt;
+    f.After := sh.Find(f.R, f.C).Raw;
+    if FPending = nil then FPending := TFollowStep.Create;
+    SetLength(FPending.Items, Length(FPending.Items) + 1);
+    FPending.Items[High(FPending.Items)] := f;
+  end;
+end;
+
+function TMainForm.MoveSheetTo(dest, at: Integer; copying: Boolean): string;
+var
+  a: TSheetTransfer;
+  sh, made, blank: TSheet;
+  source, target: TDocState;
+  i, from, shown, lost: Integer;
+  across: Boolean;
+  back, here: TNewTexts;
+  e: TExternalSheet;
+  dstName, note: string;
+
+  procedure Say(const s: string);
+  begin
+    if note <> '' then note := note + LineEnding;
+    note := note + s;
+  end;
+
+begin
+  Result := '';
+  note := '';
+  if FFxSheet >= 0 then EndForeign(True);
+  if FGrid.Editing then FGrid.CommitEdit;
+  from := FCurrent;
+  sh := FBook[from];
+  across := (dest <> FDoc);
+  if across and not copying then
+  begin
+    shown := 0;
+    for i := 0 to FBook.Count - 1 do
+      if (i <> from) and (FBook[i].Layout.Visibility = svShown) then Inc(shown);
+    if shown = 0 then Exit('A workbook needs one sheet: copy this one instead of moving it.');
+  end;
+
+  if not across and not copying then
+  begin
+    { only its place changes }
+    if at > from then Dec(at);
+    at := Max(0, Min(at, FBook.Count - 1));
+    if at = from then Exit;
+    FGrid.Model := nil;
+    FBook.Move(from, at);
+    FUndo.MovedSheet('Move sheet', sh, from);
+    RebuildSheets(at);
+    Touch;
+    Exit;
+  end;
+
+  source := TDocState(FDocs[FDoc]);
+  a.SrcBook := FBook;
+  a.SrcFile := FFile;
+  blank := nil;
+  if dest < 0 then
+  begin
+    AddDocumentSlot;
+    NewDocument;
+    blank := FBook[0];
+    FBook.Rename(blank, 'blank');          { so that its name is free for the sheet that comes }
+    at := 1;
+  end
+  else SelectDocument(dest);
+  target := TDocState(FDocs[FDoc]);
+  a.DstBook := FBook;
+  a.DstFile := FFile;
+  FGrid.Model := nil;
+  made := TransferSheet(a, sh, at);
+  if made = nil then
+  begin
+    RebuildSheets(FCurrent);
+    Exit('The sheet could not be added.');
+  end;
+  if blank <> nil then FBook.Delete(blank);
+  { formulas here that read the sheet where it was now read it here }
+  here := nil;
+  if across and not copying and (a.SrcFile <> '') then
+    for i := 0 to FBook.ExternalCount - 1 do
+    begin
+      e := FBook.Externals[i];
+      if SameText(e.Book, ExtractFileName(a.SrcFile)) and SameText(e.Sheet, source.Book.Names[source.Book.IndexOf(sh)])
+        and ((e.Path = '') or SameText(e.Path, ExpandFileName(a.SrcFile))) then
+        here := Retargeted(FBook, e.Id, FBook.Names[FBook.IndexOf(made)], made);
+    end;
+  if blank = nil then FUndo.AddedSheet(IfThen(copying, 'Copy sheet', 'Move sheet'), made);
+  RebuildSheets(FBook.IndexOf(made));
+  if blank = nil then
+  begin
+    GiveTexts(here);
+    KeepFollowed;
+  end;
+  FCalc.Recalc;
+  Touch;
+  dstName := FBook.Names[FBook.IndexOf(made)];
+
+  if a.KeptAsValue > 0 then Say(IntToStr(a.KeptAsValue) + ' formulas became values: they read a workbook that was never saved, so nothing can link to it.');
+  if a.ChartsLeft > 0 then Say(IntToStr(a.ChartsLeft) + ' charts were left out: they draw from another sheet.');
+  if a.PivotsPlain > 0 then Say(IntToStr(a.PivotsPlain) + ' pivot tables are now ordinary cells.');
+  if a.RulesLeft > 0 then Say(IntToStr(a.RulesLeft) + ' conditional formats or validation rules were left out: they read another sheet.');
+  if a.LinksDropped > 0 then Say(IntToStr(a.LinksDropped) + ' hyperlinks to places that did not come were dropped.');
+
+  if across and not copying then
+  begin
+    { out of the workbook it came from; what still reads it there gets a link to where it went }
+    i := FDocs.IndexOf(Pointer(target));
+    SelectDocument(FDocs.IndexOf(Pointer(source)));
+    back := Retargeted(FBook, sh.SheetId,
+      IfThen(target.FileName <> '', '[' + ExtractFileName(target.FileName) + ']' + dstName, ''), sh);
+    lost := 0;
+    if target.FileName = '' then
+    begin
+      lost := Length(back);
+      back := nil;
+    end;
+    FGrid.Model := nil;
+    FUndo.DeleteSheet('Move sheet', sh);
+    RebuildSheets(Min(from, FBook.Count - 1));
+    GiveTexts(back);
+    KeepFollowed;
+    FCalc.Recalc;
+    Touch;
+    SelectDocument(i);
+    if lost > 0 then
+      Say(IntToStr(lost) + ' formulas left behind now show #REF!: the new workbook was never saved. Undo brings the sheet back.');
+    Say('Undo takes a move back in two steps: once in each workbook.');
+  end;
+  Result := note;
+end;
+
+procedure TMainForm.MoveSheetCommand;
+var
+  books: TStringList;
+  i, j, dest, at: Integer;
+  copying: Boolean;
+  names: TStringList;
+  book: TWorkbook;
+  note: string;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  books := TStringList.Create;
+  books.OwnsObjects := True;
+  try
+    for i := 0 to FDocs.Count - 1 do
+    begin
+      if i = FDoc then book := FBook else book := TDocState(FDocs[i]).Book;
+      names := TStringList.Create;
+      for j := 0 to book.Count - 1 do names.Add(book.Names[j]);
+      books.AddObject(DocCaption(i), names);
+    end;
+    if MoveSheetDialog(Self, FBook.Names[FCurrent], books, FDoc, dest, at, copying) then
+    begin
+      note := MoveSheetTo(dest, at, copying);
+      if note <> '' then MessageDlg('Move or Copy Sheet', note, mtInformation, [mbOK], 0);
+    end;
+  finally
+    books.Free;
+  end;
+  FGrid.SetFocus;
 end;
 
 { after sheets came, went or were renamed }
@@ -4889,6 +5080,7 @@ begin
       end;
     cmClose: CloseDocument(FDoc);
     cmUpdateLinks: UpdateLinks;
+    cmMoveSheet: MoveSheetCommand;
     cmNextBook: SelectDocument((FDoc + 1) mod FDocs.Count);
     cmOpen: DoOpen;
     cmNewWindow: StartWindow('');

@@ -50,6 +50,14 @@ and a formula you type that names a closed file reads it then. A closed file is 
 workbook that reads it. Excel and LibreOffice links are read and written in `.xlsx` and `.ods`. Not yet: named ranges of
 another workbook, and `INDIRECT` across workbooks.
 
+**Format > Move or Copy Sheet** moves or copies the sheet shown, within its workbook, into another open one, or into a new
+one. Its cells, formatting, sizes, merged cells, notes, rules, filter, print settings and charts of its own data go with it;
+macros stay. Across workbooks, what a formula read on a sheet that stayed becomes a link back (or the value, if the file
+was never saved), and after a move, formulas left behind link to where the sheet went (or show `#REF!` if that workbook
+was never saved). Left out, and said when it happens: charts and rules that read another sheet; pivot tables of data that
+stayed become ordinary cells. A move is undone in two steps, once in each workbook. Other open workbooks that already
+linked to a moved sheet are not pointed at its new place.
+
 Cells copied or cut in one tab paste into another with their formulas, fonts, fills, borders and number formats. A formula
 reads the same places relative to its new cell; what it reads on another sheet of the workbook it came from becomes a
 link back to that file (or, if that was never saved, the cell gets the value). A range name the other sheet lacks comes

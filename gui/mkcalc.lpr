@@ -536,6 +536,107 @@ begin
 end;
 
 { several workbooks open at once, each with its own sheets, names, undo and unsaved mark }
+{ Move or Copy Sheet }
+procedure MoveChecks;
+var
+  fa, fb, s: string;
+
+  function Raw(sheet, r, c: Integer): string;
+  var
+    x: TCell;
+  begin
+    if sheet >= MainForm.Workbook.Count then Exit('no sheet');
+    x := MainForm.Workbook[sheet].Find(r, c);
+    if x = nil then Result := '' else Result := x.Raw;
+  end;
+
+  function Sheets: string;
+  var
+    i: Integer;
+  begin
+    Result := '';
+    for i := 0 to MainForm.Workbook.Count - 1 do Result := Result + MainForm.Workbook.Names[i] + ';';
+  end;
+
+  function Value(r, c: Integer): string;
+  begin
+    Result := MainForm.Grid.Model.CellText(r, c);
+  end;
+
+begin
+  fa := Dir + 'move1.ods';
+  fb := Dir + 'move2.ods';
+  MainForm.SingleDocument := True;
+  MainForm.CloseAnswer := mrNo;
+  while MainForm.DocCount > 1 do MainForm.CloseDocument(MainForm.DocCount - 1);
+  MainForm.Run(cmNew);
+  Put(0, 0, '100');
+  Check(MainForm.WriteFile(fb), 'the destination is saved');
+  MainForm.Run(cmNew);
+  Put(0, 0, '5');
+  MainForm.Run(cmInsertSheet);
+  MainForm.RenameSheetTo('Data');
+  Put(0, 0, '=Sheet1.A1*2');
+  Put(1, 0, '=A1+1');
+  MainForm.Grid.SelectCell(1, 0);
+  MainForm.Run(cmBold);
+  MainForm.SelectSheet(0);
+  Put(0, 1, '=Data.A2');
+  Check(MainForm.WriteFile(fa), 'the source is saved');
+  MainForm.SingleDocument := False;
+  MainForm.OpenUser(fb);
+  MainForm.SelectDocument(0);
+  Check((MainForm.DocCount = 2) and (Sheets = 'Sheet1;Data;'), 'two workbooks: ' + Sheets);
+
+  MainForm.SelectSheet(1);
+  s := MainForm.MoveSheetTo(1, 1, False);
+  Check((MainForm.DocIndex = 1) and (Sheets = 'Sheet1;Data;'), 'moved to the other workbook: ' + Sheets);
+  Check(Raw(1, 1, 1) = '=''[move1.ods]Sheet1''.A1*2', 'what it read there is a link: ' + Raw(1, 1, 1));
+  Check((Raw(1, 2, 1) = '=A1+1') and MainForm.Workbook[1].Layout.StyleOf(2, 1).Bold and (Value(1, 0) = '11'), 'its own cells came with their looks: ' + Value(1, 0));
+  MainForm.SelectDocument(0);
+  Check((Sheets = 'Sheet1;') and (Raw(0, 1, 2) = '=''[move2.ods]Data''.A2') and (Value(0, 1) = '11'), 'and what stayed links to it: ' + Raw(0, 1, 2) + ' ' + Value(0, 1));
+  MainForm.Run(cmUndo);
+  Check((Sheets = 'Sheet1;Data;') and (Raw(0, 1, 2) = '=Data.A2'), 'Undo there brings the sheet back: ' + Sheets + Raw(0, 1, 2));
+  MainForm.Run(cmRedo);
+  Check((Sheets = 'Sheet1;') and (Raw(0, 1, 2) = '=''[move2.ods]Data''.A2'), 'Redo moves it again: ' + Raw(0, 1, 2));
+  MainForm.Run(cmUndo);
+  MainForm.SelectDocument(1);
+  MainForm.Run(cmUndo);
+  Check(Sheets = 'Sheet1;', 'and Undo over there removes the copy: ' + Sheets);
+
+  MainForm.SelectDocument(0);
+  MainForm.SelectSheet(1);
+  s := MainForm.MoveSheetTo(0, 2, True);
+  Check((s = '') and (Sheets = 'Sheet1;Data;Data (2);'), 'a copy in the same workbook: ' + Sheets);
+  Check((Raw(2, 1, 1) = '=Sheet1.A1*2') and (Raw(2, 2, 1) = '=A1+1'), 'reads what the first reads: ' + Raw(2, 1, 1));
+  s := MainForm.MoveSheetTo(0, 0, False);
+  Check(Sheets = 'Data (2);Sheet1;Data;', 'moved to the front: ' + Sheets);
+  MainForm.Run(cmUndo);
+  Check(Sheets = 'Sheet1;Data;Data (2);', 'and back: ' + Sheets);
+
+  MainForm.SelectSheet(1);
+  s := MainForm.MoveSheetTo(-1, 0, True);
+  Check((MainForm.DocCount = 3) and (Sheets = 'Data;') and (Raw(0, 1, 1) = '=''[move1.ods]Sheet1''.A1*2'), 'a copy in a new workbook: ' + Sheets + Raw(0, 1, 1));
+  Check(Value(0, 0) = '10', 'with its values: ' + Value(0, 0));
+  s := MainForm.MoveSheetTo(-1, 0, True);
+  MainForm.SelectDocument(0);
+  MainForm.SelectSheet(0);
+  s := MainForm.MoveSheetTo(-1, 0, True);
+  Check(Sheets = 'Sheet1;', 'a sheet keeps its name in a new workbook: ' + Sheets);
+  MainForm.CloseDocument(MainForm.DocIndex);
+  MainForm.CloseDocument(MainForm.DocCount - 1);
+  MainForm.SelectDocument(2);
+  { a workbook never saved cannot be linked to }
+  s := MainForm.MoveSheetTo(1, 1, True);
+  Check(MainForm.DocIndex = 1, 'copied from the new one');
+  MainForm.CloseDocument(2);
+  MainForm.SelectDocument(0);
+  MainForm.SelectSheet(0);
+  MainForm.Workbook.Activate;
+  s := MainForm.MoveSheetTo(1, 0, False);
+  Check(Pos('never saved', s) = 0, 'a move into a saved workbook loses nothing: ' + s);
+end;
+
 procedure BookChecks;
 var
   fa, fb: string;
@@ -691,6 +792,7 @@ begin
   MainForm.Run(cmUndo);
   Check(Value(8, 0) = '3', 'and Undo there brings it back: ' + Value(8, 0));
   MainForm.SelectDocument(0);
+  MoveChecks;
   Application.ProcessMessages;
   if Shot <> '' then Snap(Shot + '.books.png');
   while MainForm.DocCount > 1 do MainForm.CloseDocument(MainForm.DocCount - 1);
