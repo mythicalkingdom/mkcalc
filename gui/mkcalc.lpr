@@ -1360,6 +1360,18 @@ begin
   g.CancelEdit;
   MainForm.SelectSheet(0);
 
+  { a hidden sheet: its tab goes, it stays hidden in the file, and Unhide brings it back }
+  MainForm.SelectSheet(1);
+  MainForm.Run(cmHideSheet);
+  Check((MainForm.CurrentSheet = 0) and (MainForm.Workbook[1].Layout.Visibility = svHidden), 'the hidden sheet is left');
+  MainForm.WriteFile(Dir + 'hidden.xlsx');
+  MainForm.OpenUser(Dir + 'hidden.xlsx');
+  Check((MainForm.Workbook.Count = 2) and (MainForm.Workbook[1].Layout.Visibility = svHidden) and (MainForm.CurrentSheet = 0), 'and is hidden after opening again');
+  MainForm.DeleteSheetAt(0, False);
+  Check(MainForm.Workbook.Count = 2, 'the only sheet that shows is not deleted');
+  MainForm.ShowSheet(1);
+  Check((MainForm.CurrentSheet = 1) and (MainForm.Workbook[1].Layout.Visibility = svShown), 'going to it shows it');
+
   { the strip above the formatting row follows the menu and the mode }
   MainForm.WriteFile(Dir + 'x.ods');      { not modified: a new document asks nothing }
   MainForm.Run(cmNew);

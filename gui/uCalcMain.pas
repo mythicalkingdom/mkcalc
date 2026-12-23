@@ -14,7 +14,7 @@ const
 type
   TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmOpen, cmPrint, cmPreview, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
           cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmChart, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
-          cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
+          cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
           cmZoomIn, cmZoomOut, cmZoom50, cmZoom75, cmZoom100, cmZoom125, cmZoom150, cmZoom200, cmZoomCustom, cmFreeze, cmUnfreeze, cmDark, cmAbout,
@@ -239,6 +239,12 @@ type
     destructor Destroy; override;
     procedure Run(Cmd: TCmd);
     procedure SelectSheet(i: Integer);
+    { a hidden sheet the user is going to is shown again }
+    procedure ShowSheet(i: Integer);
+    procedure HideSheet;
+    procedure UnhideSheet;
+    { the sheet nearest to i that is not hidden }
+    function ShownNear(i: Integer): Integer;
     function WriteFile(const fn0: string): Boolean;
     procedure SayLeftOut(data: PtrInt);
     procedure OpenUser(const fn: string);
@@ -543,6 +549,8 @@ begin
   Item('Time', cmFmtTime);
   FMenu.AddSep;
   Item('Rename Sheet...', cmRenameSheet);
+  Item('Hide Sheet', cmHideSheet);
+  Item('Unhide Sheet...', cmUnhideSheet);
   FMenu.AddSep;
   Item('Conditional Formatting...', cmCondFormat);
   FMenu.AddMenu('View', 'V');
@@ -1081,9 +1089,80 @@ begin
     m.OnBeforeObject := @BeforeChartMove;
     FModels.Add(m);
     FTabs.Add(FBook.Names[i], False);
+    FTabs.SetHidden(i, FBook[i].Layout.Visibility <> svShown);
   end;
   FCurrent := -1;
-  SelectSheet(0);
+  SelectSheet(ShownNear(0));
+end;
+
+function TMainForm.ShownNear(i: Integer): Integer;
+var
+  d: Integer;
+begin
+  for d := 0 to FBook.Count - 1 do
+  begin
+    if (i + d < FBook.Count) and (i + d >= 0) and (FBook[i + d].Layout.Visibility = svShown) then Exit(i + d);
+    if (i - d >= 0) and (i - d < FBook.Count) and (FBook[i - d].Layout.Visibility = svShown) then Exit(i - d);
+  end;
+  { a file with every sheet hidden: one has to be seen }
+  Result := Max(0, Min(i, FBook.Count - 1));
+  FBook[Result].Layout.Visibility := svShown;
+  FTabs.SetHidden(Result, False);
+end;
+
+procedure TMainForm.ShowSheet(i: Integer);
+begin
+  if (i < 0) or (i >= FBook.Count) then Exit;
+  if FBook[i].Layout.Visibility <> svShown then
+  begin
+    FBook[i].Layout.Visibility := svShown;
+    FTabs.SetHidden(i, False);
+    Touch;
+  end;
+  SelectSheet(i);
+end;
+
+procedure TMainForm.HideSheet;
+var
+  i, shown, at: Integer;
+begin
+  shown := 0;
+  for i := 0 to FBook.Count - 1 do
+    if FBook[i].Layout.Visibility = svShown then Inc(shown);
+  if shown <= 1 then
+  begin
+    MessageDlg(AppName_, 'A workbook needs one sheet that is not hidden.', mtInformation, [mbOK], 0);
+    Exit;
+  end;
+  if FGrid.Editing then FGrid.CancelEdit;
+  if FFxSheet >= 0 then EndForeign(False);
+  at := FCurrent;
+  FBook[at].Layout.Visibility := svHidden;
+  FTabs.SetHidden(at, True);
+  SelectSheet(ShownNear(at));
+  Touch;
+end;
+
+procedure TMainForm.UnhideSheet;
+var
+  list: TStringList;
+  i, k: Integer;
+begin
+  list := TStringList.Create;
+  try
+    { one that only a macro may show is not offered, as in Excel }
+    for i := 0 to FBook.Count - 1 do
+      if FBook[i].Layout.Visibility = svHidden then list.AddObject(FBook.Names[i], TObject(PtrInt(i)));
+    if list.Count = 0 then
+    begin
+      MessageDlg(AppName_, 'No sheet is hidden.', mtInformation, [mbOK], 0);
+      Exit;
+    end;
+    k := PickSheetDialog(Self, list);
+    if k >= 0 then ShowSheet(PtrInt(list.Objects[k]));
+  finally
+    list.Free;
+  end;
 end;
 
 procedure TMainForm.SetDocument(book: TWorkbook; const fileName: string);
@@ -1254,7 +1333,7 @@ begin
   else Result := FindNext(FBook, ActiveSheet, FGrid.Row + 1, FGrid.Col + 1, after, Opt, hit);
   if Result then
   begin
-    if hit.Sheet <> ActiveSheet then SelectSheet(FBook.IndexOf(hit.Sheet));
+    if hit.Sheet <> ActiveSheet then ShowSheet(FBook.IndexOf(hit.Sheet));
     FGrid.SelectCell(hit.R - 1, hit.C - 1);
     FGrid.ShowCell(hit.R - 1, hit.C - 1);
     msg := 'Found ' + CellAddress(hit.R - 1, hit.C - 1);
@@ -1362,8 +1441,19 @@ begin
 end;
 
 procedure TMainForm.DeleteSheetAt(i: Integer; ask: Boolean);
+var
+  k, shown: Integer;
 begin
   if (FBook.Count <= 1) or (i < 0) or (i >= FBook.Count) then Exit;
+  { the last sheet that shows stays }
+  shown := 0;
+  for k := 0 to FBook.Count - 1 do
+    if (k <> i) and (FBook[k].Layout.Visibility = svShown) then Inc(shown);
+  if shown = 0 then
+  begin
+    if ask then MessageDlg(AppName_, 'A workbook needs one sheet that is not hidden.', mtInformation, [mbOK], 0);
+    Exit;
+  end;
   if ask and (MessageDlg(AppName_, 'Delete the sheet ' + FBook.Names[i] + '?', mtConfirmation, [mbYes, mbNo], 0) <> mrYes) then Exit;
   FGrid.Model := nil;
   FUndo.DeleteSheet('Delete sheet', FBook[i]);
@@ -1396,7 +1486,7 @@ begin
   FCalc := TCalc.CreateBook(FBook);
   FCalc.Recalc;
   FillSheets;
-  SelectSheet(index);
+  SelectSheet(ShownNear(index));
 end;
 
 procedure TMainForm.TabClosed(Sender: TObject; Index: Integer);
@@ -1637,7 +1727,7 @@ begin
     if ParseAddress(FName.Text, r1, c1) then FGrid.SelectCell(r1, c1)
     else if FBook.FindName(ActiveSheet, Trim(FName.Text), named, g) then
     begin
-      if named <> ActiveSheet then SelectSheet(FBook.IndexOf(named));
+      if named <> ActiveSheet then ShowSheet(FBook.IndexOf(named));
       FGrid.SelectCell(g.R1 - 1, g.C1 - 1);
       FGrid.SelectCell(g.R2 - 1, g.C2 - 1, True);
     end
@@ -1937,7 +2027,7 @@ begin
   else
   begin
     FCalc.Recalc;
-    if FBook.IndexOf(sh) <> FCurrent then SelectSheet(FBook.IndexOf(sh));
+    if FBook.IndexOf(sh) <> FCurrent then ShowSheet(FBook.IndexOf(sh));
     { the cursor must not be left in a hidden row or column }
     FGrid.SelectCell(FGrid.Row, FGrid.Col);
   end;
@@ -2819,7 +2909,7 @@ begin
       ', which is not among your helper programs.', mtInformation, [mbOK], 0);
     exit;
   end;
-  if sheetNo <> FCurrent then SelectSheet(sheetNo);
+  if sheetNo <> FCurrent then ShowSheet(sheetNo);
   if not FHelperNoAsk and not IsTrusted(QueryDir, HelperPrint(hr)) then
   begin
     if MessageDlg('Run this helper?', 'This workbook wants to run "' + hr.Caption + '" of your helper program "' + info.Name +
@@ -3663,6 +3753,8 @@ begin
         end;
       end;
     cmDeleteSheet: DeleteSheetAt(FCurrent);
+    cmHideSheet: HideSheet;
+    cmUnhideSheet: UnhideSheet;
     cmRenameSheet:
       begin
         s := FBook.Names[FCurrent];

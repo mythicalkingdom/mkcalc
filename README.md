@@ -40,6 +40,14 @@ Data > Database Query... fills cells from an SQL query on PostgreSQL, MariaDB/My
 File > Print... (Ctrl+P) prints through CUPS or saves a PDF. File > Print Preview..., or Preview in the Print window, shows the
 pages as they will come out. View sets the zoom: fixed steps, Custom Zoom... (25 to 400%), or Ctrl and the mouse wheel.
 
+Print areas and repeating print titles in an Excel file are kept, saved back, and move with inserted or deleted rows and
+columns. mkcalc's own Print does not use them yet.
+
+## Hidden sheets
+
+Format > Hide Sheet takes a sheet's tab away and Format > Unhide Sheet... brings it back; the state is saved in .xlsx and .ods.
+Find and Replace pass hidden sheets by. A sheet that an Excel macro hid "very hidden" stays out of the Unhide list, as in Excel.
+
 ## Narrow columns
 
 A number or date is never shown cut off, where the part left could read as another value. A plain number is rounded or

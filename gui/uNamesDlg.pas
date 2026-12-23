@@ -9,6 +9,8 @@ uses
 
 { Changed: names were added, changed or deleted; Jump: the block to go to (JumpTo.R1 = 0 when none) }
 function NamesDialog(Owner: TComponent; sh: TSheet; const Sel: TRange; out Changed: Boolean; out JumpTo: TRange): Boolean;
+{ one of a list of hidden sheets; the index of the chosen one, or -1 }
+function PickSheetDialog(Owner: TComponent; names: TStrings): Integer;
 
 implementation
 
@@ -148,6 +150,36 @@ begin
     JumpTo := f.Jump;
     if not Result then JumpTo := NormRange(0, 0, 0, 0);
     f.Keys.Free;
+  finally
+    f.Free;
+  end;
+end;
+
+function PickSheetDialog(Owner: TComponent; names: TStrings): Integer;
+var
+  f: TForm;
+  list: TFlatListView;
+  i: Integer;
+begin
+  Result := -1;
+  f := TForm.CreateNew(Owner);
+  try
+    f.Scaled := False;
+    f.Caption := 'Unhide Sheet';
+    f.BorderStyle := bsDialog;
+    f.Position := poOwnerFormCenter;
+    f.ClientWidth := S_(340);
+    f.ClientHeight := S_(300);
+    ThemeDialog(f);
+    FlatLabel(f, 'Hidden sheets', S_(20), S_(14));
+    list := TFlatListView.Create(f);
+    list.Parent := f;
+    list.SetBounds(S_(20), S_(40), S_(300), S_(190));
+    for i := 0 to names.Count - 1 do list.Add(names[i]);
+    list.ItemIndex := 0;
+    FlatButton(f, 'Unhide', S_(120), S_(250), S_(90), True, mrOk);
+    FlatButton(f, 'Cancel', S_(220), S_(250), S_(100), False, mrCancel);
+    if f.ShowModal = mrOk then Result := list.ItemIndex;
   finally
     f.Free;
   end;
