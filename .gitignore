@@ -4,3 +4,4 @@ build/
 backup/
 lib/
 *.res
+private-samples/
