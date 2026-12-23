@@ -4,7 +4,7 @@ program mkcalc;
   mkcalc --selftest [--shot file.png]  drives the window and checks what it does (headless: xvfb-run). }
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  Interfaces, uTable, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
+  Interfaces, uTable, uTableDlg, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
   uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, BGRABitmap, BGRABitmapTypes;
 
 procedure SnapForm(f: TForm; const name: string);
@@ -667,6 +667,7 @@ end;
 
 procedure TableChecks;
 var
+  ts: TTableSettings;
   look: TGridCellStyle;
   area: TFilterArea;
   d: TTableDef;
@@ -764,6 +765,39 @@ begin
   MainForm.OpenUser(f);
   sh := MainForm.Workbook[MainForm.CurrentSheet];
   Check((Length(sh.Layout.Tables) = 1) and (sh.Layout.Tables[0].Style = 'TableStyleMedium2'), 'saved and read again');
+  { its settings }
+  MainForm.Run(cmNew);
+  sh := MainForm.Workbook[MainForm.CurrentSheet];
+  Put(0, 0, 'Fruit'); Put(0, 1, 'Sold'); Put(1, 0, 'fig'); Put(1, 1, '4'); Put(2, 0, 'date'); Put(2, 1, '6');
+  Put(0, 4, '=SUM(Table1[Sold])');
+  MainForm.Grid.SelectCell(1, 0);
+  Check(MainForm.MakeTableHere(True) = '', 'a table again');
+  MainForm.Grid.SelectCell(1, 0);
+  Check(MainForm.TableHere(ts) = 0, 'the cursor finds it');
+  ts.Name := 'A1';
+  Check((MainForm.ApplyTableSettings(ts) <> '') and (sh.Layout.Tables[0].Name = 'Table1'), 'a cell address is no name');
+  ts.Name := 'Stock';
+  ts.Totals := True;
+  ts.Style := 'TableStyleDark3';
+  Check(MainForm.ApplyTableSettings(ts) = '', 'renamed, with a totals row');
+  Check((sh.Find(1, 5).Formula.Text = '=SUM(Stock[Sold])') and (sh.Layout.Tables[0].R2 = 4)
+    and (sh.Find(4, 2).Val.Num = 10) and (sh.Find(1, 5).Val.Num = 10), 'formulas follow the name, and the column is added up');
+  MainForm.Run(cmUndo);
+  Check((sh.Layout.Tables[0].Name = 'Table1') and (sh.Layout.Tables[0].R2 = 3) and (sh.Find(1, 5).Formula.Text = '=SUM(Table1[Sold])')
+    and ((sh.Find(4, 2) = nil) or (sh.Find(4, 2).Raw = '')), 'one Undo takes it all back');
+  { a column beside it }
+  MainForm.Grid.SelectCell(0, 2);
+  Put(0, 2, 'Price');
+  Check((sh.Layout.Tables[0].C2 = 3) and (sh.Layout.Tables[0].Columns[2].Name = 'Price'), 'typing beside it adds a column');
+  MainForm.Run(cmUndo);
+  Check((sh.Layout.Tables[0].C2 = 2) and ((sh.Find(1, 3) = nil) or (sh.Find(1, 3).Raw = '')), 'which Undo takes back');
+  { plain cells again }
+  MainForm.Grid.SelectCell(1, 0);
+  MainForm.ConvertTableHere;
+  Check((Length(sh.Layout.Tables) = 0) and (sh.Find(1, 5).Formula.Text = '=SUM($B$2:$B$3)') and (sh.Find(1, 5).Val.Num = 10)
+    and (sh.Layout.StyleOf(1, 1).BackColor = $4472C4), 'converted: formulas name the cells, the colours stay');
+  MainForm.Run(cmUndo);
+  Check((Length(sh.Layout.Tables) = 1) and (sh.Find(1, 5).Formula.Text = '=SUM(Table1[Sold])'), 'and Undo brings the table back');
   MainForm.Run(cmNew);
   DeleteFile(f);
 end;

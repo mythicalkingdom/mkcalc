@@ -6,14 +6,14 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
 
 type
   TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmChart, cmTable, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmTableSettings, cmValidation, cmNote, cmChart, cmTable, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -181,6 +181,8 @@ type
     procedure DoNote;
     procedure DoInsertChart;
     procedure DoMakeTable;
+    procedure DoTableSettings;
+    procedure RememberTableChange(const what: string);
     procedure EditChart(Sender: TObject; Index: Integer);
     procedure DeleteChart(Sender: TObject; Index: Integer);
     function ChartFormat: TClipboardFormat;
@@ -200,6 +202,10 @@ type
     { a table of the selection, or of the block of data around the cursor; '' or why not }
     function MakeTableHere(hasHeader: Boolean): string;
     function TableCells(out g: TRange): Boolean;
+    { the table under the cursor: its settings, giving it new ones ('' or why not), and making it plain cells }
+    function TableHere(out s: TTableSettings): Integer;
+    function ApplyTableSettings(const s: TTableSettings): string;
+    procedure ConvertTableHere;
   private
     procedure BeforeCellEdit(Sender: TObject);
     procedure DoUndo(redo: Boolean);
@@ -756,6 +762,7 @@ begin
   Item('Sort Z to A', cmSortDesc);
   FMenu.AddSep;
   Item('AutoFilter', cmAutoFilter);
+  Item('Table Settings...', cmTableSettings);
   Item('Filter...', cmFilter);
   Item('Validation...', cmValidation);
   Item('Show All Rows', cmShowAllRows);
@@ -3490,7 +3497,16 @@ begin
     if FUndo <> nil then FUndo.Keep('Edit cell', ActiveSheet, FUndo.LayoutSnap(ActiveSheet), True);
   end
   else
-    Remember('Edit cell', FGrid.Row, FGrid.Col, FGrid.Row, FGrid.Col);
+  begin
+    t := TableBeside(ActiveSheet, FGrid.Row + 1, FGrid.Col + 1);
+    if t < 0 then Remember('Edit cell', FGrid.Row, FGrid.Col, FGrid.Row, FGrid.Col)
+    else
+    begin
+      with ActiveSheet.Layout.Tables[t] do
+        Remember('Edit cell', R1 - 1, FGrid.Col, R2 - 1, FGrid.Col);
+      if FUndo <> nil then FUndo.Keep('Edit cell', ActiveSheet, FUndo.LayoutSnap(ActiveSheet), True);
+    end;
+  end;
 end;
 
 procedure TMainForm.DoUndo(redo: Boolean);
@@ -4863,6 +4879,118 @@ begin
   if msg <> '' then MessageDlg(AppName_, msg + '.', mtInformation, [mbOK], 0);
 end;
 
+{ a formula with a [ in it: it may name a table }
+procedure SeekBracket(cell: TCell; data: Pointer);
+begin
+  if (cell.Formula <> nil) and (Pos('[', cell.Raw) > 0) then PBoolean(data)^ := True;
+end;
+
+function TMainForm.TableHere(out s: TTableSettings): Integer;
+begin
+  s := Default(TTableSettings);
+  Result := ActiveSheet.Layout.TableAt(FGrid.Row + 1, FGrid.Col + 1);
+  if Result < 0 then exit;
+  with ActiveSheet.Layout.Tables[Result] do
+  begin
+    s.Name := Name;
+    s.Style := Style;
+    s.Totals := Totals;
+    s.RowStripes := RowStripes;
+    s.ColumnStripes := ColumnStripes;
+    s.FirstColumn := FirstColumn;
+    s.LastColumn := LastColumn;
+  end;
+end;
+
+{ before a change that rewrites formulas: this sheet whole, and the others that name a table }
+procedure TMainForm.RememberTableChange(const what: string);
+var
+  i: Integer;
+  has: Boolean;
+begin
+  if FUndo = nil then Exit;
+  RememberAll(what);
+  for i := 0 to FBook.Count - 1 do
+  begin
+    if FBook[i] = ActiveSheet then continue;
+    has := False;
+    FBook[i].EachCell(@SeekBracket, @has);
+    if has then FUndo.Keep(what, FBook[i], TSheetSnap.TakeAll(FBook[i]), True);
+  end;
+end;
+
+function TMainForm.ApplyTableSettings(const s: TTableSettings): string;
+var
+  t: Integer;
+  now: TTableSettings;
+  lay: TSheetLayout;
+begin
+  t := TableHere(now);
+  if t < 0 then exit('The cursor is not in a table');
+  lay := ActiveSheet.Layout;
+  RememberTableChange('Table settings');
+  Result := FBook.RenameTable(ActiveSheet, t, s.Name);
+  if (Result = '') and (s.Totals <> now.Totals) then Result := SetTableTotals(ActiveSheet, t, s.Totals);
+  if Result <> '' then
+  begin
+    DoUndo(False);         { all or nothing }
+    exit;
+  end;
+  lay.Tables[t].Style := s.Style;
+  lay.Tables[t].RowStripes := s.RowStripes;
+  lay.Tables[t].ColumnStripes := s.ColumnStripes;
+  lay.Tables[t].FirstColumn := s.FirstColumn;
+  lay.Tables[t].LastColumn := s.LastColumn;
+  Touch;
+  FCalc.Recalc;
+  Model.Changed;
+  FGrid.Invalidate;
+  UpdateBar;
+  UpdateStatus;
+end;
+
+procedure TMainForm.ConvertTableHere;
+var
+  t: Integer;
+  s: TTableSettings;
+begin
+  t := TableHere(s);
+  if t < 0 then Exit;
+  RememberTableChange('Convert to cells');
+  FBook.ConvertTable(ActiveSheet, t);
+  Touch;
+  FCalc.Recalc;
+  Model.Changed;
+  FGrid.Invalidate;
+  UpdateBar;
+  UpdateStatus;
+  FStatus.RightText := s.Name + ' is plain cells now';
+end;
+
+procedure TMainForm.DoTableSettings;
+var
+  t: Integer;
+  s: TTableSettings;
+  msg: string;
+begin
+  t := TableHere(s);
+  if t < 0 then
+  begin
+    FStatus.RightText := 'Put the cursor in a table first';
+    Exit;
+  end;
+  with ActiveSheet.Layout.Tables[t] do msg := CellAddress(R1 - 1, C1 - 1) + ':' + CellAddress(R2 - 1, C2 - 1);
+  case TableDialog(Self, msg, s) of
+    tcApply:
+      begin
+        msg := ApplyTableSettings(s);
+        if msg <> '' then MessageDlg(AppName_, msg + '.', mtInformation, [mbOK], 0);
+      end;
+    tcConvert: ConvertTableHere;
+  end;
+  FGrid.SetFocus;
+end;
+
 procedure TMainForm.DoInsertChart;
 var
   sel, vis: TRect;
@@ -5591,6 +5719,7 @@ begin
     cmNote: DoNote;
     cmChart: DoInsertChart;
     cmTable: DoMakeTable;
+    cmTableSettings: DoTableSettings;
     cmPivot: DoPivot;
     cmPivotRefresh: DoPivotRefresh;
     cmPivotRemove: DoPivotRemove;

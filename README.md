@@ -82,8 +82,10 @@ Insert > Table (Ctrl+T) makes a table of the selection, or of the block of data 
 hold the column names, a row of them is put in above. A table is shaded by its style and has filter buttons on its header
 row (Data > AutoFilter, with the cursor in the table, takes them away and brings them back). Typing just below a table
 without a totals row adds the row to it, carrying down the formatting and any column that is a formula in every row.
-mkcalc cannot yet rename a table, turn it back into plain cells, choose its style or add a totals row, and typing to the
-right of a table does not add a column.
+Typing just right of a table, in a column with nothing in the table's rows, adds a column.
+
+Data > Table Settings, with the cursor in a table, renames it (formulas follow), chooses its style and banding, adds or
+removes a totals row, or converts it to plain cells (formulas then name the cells, and the colours stay).
 
 ## Functions
 

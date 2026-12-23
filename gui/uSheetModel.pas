@@ -483,7 +483,12 @@ begin
   if raw <> '' then
   begin
     vi := TableBelow(FSheet, r + 1, c + 1);
-    if vi >= 0 then ExtendTable(FSheet, vi, c + 1);
+    if vi >= 0 then ExtendTable(FSheet, vi, c + 1)
+    else
+    begin
+      vi := TableBeside(FSheet, r + 1, c + 1);
+      if vi >= 0 then WidenTable(FSheet, vi);
+    end;
   end;
   FSheet.Put(r + 1, c + 1, raw);
   if fmt <> '' then
