@@ -306,6 +306,7 @@ begin
   FGrid := TFlatGrid.Create(Self);
   FGrid.Parent := Self;
   FGrid.Align := alClient;
+  FGrid.ScrollBarWidth := 16;             { scrolling is much of the work in a sheet }
   FGrid.OnSelect := @GridSelect;
   FGrid.OnClear := @GridClear;
   FGrid.OnEditState := @EditState;
