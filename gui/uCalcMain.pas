@@ -2531,6 +2531,7 @@ begin
   if before.ViewDiffers(ActiveSheet) then FUndo.Keep(what, ActiveSheet, before) else before.Free;
   { the cell must not be left in a hidden row or column }
   FGrid.SelectCell(FGrid.Row, FGrid.Col);
+  FCalc.RecalcChanged;        { a subtotal follows what shows }
   Model.Changed;
   Touch;
   UpdateStatus;
@@ -2756,6 +2757,7 @@ begin
     SetLength(lay.AutoVals, 0);
   end;
   FUndo.Keep('AutoFilter', ActiveSheet, before);
+  FCalc.RecalcChanged;
   Model.Changed;
   Touch;
   UpdateStatus;
@@ -2849,6 +2851,7 @@ begin
     end
     else before.Free;
     FGrid.SelectCell(FGrid.Row, FGrid.Col);
+    FCalc.RecalcChanged;
     Model.Changed;
     Touch;
     UpdateBar;
