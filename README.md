@@ -45,8 +45,9 @@ A formula can read a sheet of another workbook: `='[Prices.xlsx]Sheet1'.B2`, or 
 rest. Type `=` and click the other workbook's tab and then the cell; the file has to have been saved, as the formula names
 it. While both are open the values follow, rows and columns put in or taken out of the source are followed (and Undo there
 takes that back), and so is renaming its sheet. A workbook keeps the values of just the cells it reads, so it shows them
-when the other file is not open; a new formula naming a file that is not open shows `#REF!` until it is opened. Excel and
-LibreOffice links are read and written in `.xlsx` and `.ods`. Not yet: reading a closed file afresh, named ranges of
+when the other file is not open. Opening a workbook never reads other files; **Data > Update Links** reads them again,
+and a formula you type that names a closed file reads it then. A closed file is looked for where it was, then beside the
+workbook that reads it. Excel and LibreOffice links are read and written in `.xlsx` and `.ods`. Not yet: named ranges of
 another workbook, and `INDIRECT` across workbooks.
 
 Cells copied from one tab paste into another as plain text.

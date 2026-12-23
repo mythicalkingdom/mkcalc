@@ -25,6 +25,7 @@ type
     FOnBeforeObject: TNotifyEvent;
   public
     Book: TWorkbook;               { charts may show the cells of other sheets }
+    EditedR, EditedC: Integer;     { the cell last typed into (from 0) }
     ActiveR, ActiveC: Integer;     { the cell with the cursor: a list rule shows its drop-down button there }
     property OnValidate: TValidateEvent read FOnValidate write FOnValidate;
     constructor Create(ASheet: TSheet; ACalc: TCalc);
@@ -436,6 +437,8 @@ var
   st: TCellStyle;
   vi: Integer;
 begin
+  EditedR := r;
+  EditedC := c;
   vi := FSheet.Layout.ValAt(r + 1, c + 1);
   if (vi >= 0) and not ValAllows(FSheet, FSheet.Layout.Val(vi), text, msg, FCalc, r + 1, c + 1) then
   begin

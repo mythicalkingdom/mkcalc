@@ -642,7 +642,26 @@ begin
   MainForm.Run(cmUndo);
   MainForm.SelectDocument(0);
   Check(Value(1, 3) = '100', 'and back: ' + Value(1, 3));
-  MainForm.SelectDocument(0);
+  { files that are not open: read when a formula naming them is typed, or with Update Links }
+  MainForm.CloseDocument(1);
+  Put(0, 6, '=''[first.ods]Nothing''.A1');
+  Check(Value(0, 6) = '#REF!', 'a sheet the file does not have: ' + Value(0, 6));
+  Put(0, 6, '=''[first.ods]Sheet1''.A1*10');
+  Check((MainForm.DocCount = 1) and (Value(0, 6) = '50'), 'a closed file is read for a typed formula: ' + Value(0, 6));
+  MainForm.OpenUser(fa);
+  Put(0, 0, '8');
+  Check(MainForm.WriteFile(fa), 'the source is changed and saved');
+  MainForm.CloseDocument(MainForm.DocIndex);
+  Check(Value(0, 6) = '80', 'the open tab passed it on: ' + Value(0, 6));
+  MainForm.SingleDocument := True;
+  MainForm.Run(cmNew);
+  Put(0, 0, '9');
+  Check(MainForm.WriteFile(fa), 'the source changes while this is closed');
+  MainForm.OpenUser(fb);
+  MainForm.SingleDocument := False;
+  Check(Value(0, 3) = '41', 'opening reads no other file: ' + Value(0, 3));
+  MainForm.Run(cmUpdateLinks);
+  Check((Value(0, 3) = '10') and MainForm.Modified, 'Update Links reads it again: ' + Value(0, 3));
   Application.ProcessMessages;
   if Shot <> '' then Snap(Shot + '.books.png');
   while MainForm.DocCount > 1 do MainForm.CloseDocument(MainForm.DocCount - 1);

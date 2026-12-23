@@ -12,7 +12,7 @@ const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
+  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
           cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmChart, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
@@ -20,12 +20,21 @@ type
           cmZoomIn, cmZoomOut, cmZoom50, cmZoom75, cmZoom100, cmZoom125, cmZoom150, cmZoom200, cmZoomCustom, cmFreeze, cmUnfreeze, cmDark, cmAbout,
           cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmBorderMenu, cmWrap, cmFunction, cmRunMacro);
 
+  { a file that was read for its values only, because a formula names it and it is not open }
+  TSourceBook = class
+    Path: string;
+    Book: TWorkbook;
+    Calc: TCalc;
+    destructor Destroy; override;
+  end;
+
   { a workbook that is open but not the one shown: what the window holds for the one it shows }
   TDocState = class
     Book: TWorkbook;
     Calc: TCalc;
     Undo: TUndoStack;
     Models: TList;
+    Sources: TList;           { the closed files read for this workbook (TSourceBook) }
     FileName, LeftOut: string;
     Modified: Boolean;
     Current, Row, Col, TopRow, LeftCol: Integer;
@@ -89,6 +98,7 @@ type
     FPtOldUsed: Boolean;
     FFxBook: TDocState;       { the workbook that formula belongs to, when another one is shown to point into; nil none }
     FLinking: Boolean;
+    FSources: TList;           { the closed files read for the workbook shown }
     FFxSheet, FFxR, FFxC: Integer;   { a formula typed for a cell of another sheet than the one shown (pointing across sheets): -1 none }
     FInEnd: Boolean;
     FNoRemember: Boolean;
@@ -128,6 +138,14 @@ type
     procedure Unfollow(id: Integer; redo: Boolean);
     procedure RefreshDoc(i, depth: Integer);
     function Pointing: Boolean;
+    function ReadBook(const fn: string; out note: string): TWorkbook;
+    function LinkFile(e: TExternalSheet): string;
+    function OpenDocOf(const fn: string): Integer;
+    function ReadSource(const fn: string): Boolean;
+    function SourceOf(const fn: string): TObject;
+    procedure DropSources(const fn: string);
+    procedure ReadTyped;
+    procedure UpdateLinks;
     function ClosedSourceNote: string;
     procedure BuildMenus;
     procedure BuildBars;
@@ -347,6 +365,7 @@ implementation
 uses Process, StrUtils, uFill, uLimits, uCsv, uOds, uXlsx, uNumFmt;
 
 function CellAddress(r, c: Integer): string; forward;
+procedure FreeSources(l: TList); forward;
 
 const
   AppName_ = 'mkcalc';
@@ -366,6 +385,7 @@ begin
   OnCloseQuery := @CloseQuery;
   Color := Theme.Bg;
   FModels := TList.Create;
+  FSources := TList.Create;
   FDocs := TList.Create;
   FSteps := TList.Create;
   uEditOps.RefsMoved := @RefsMoved;
@@ -472,6 +492,7 @@ begin
     begin
       while (Models <> nil) and (Models.Count > 0) do begin TObject(Models[0]).Free; Models.Delete(0); end;
       Models.Free;
+      FreeSources(Sources);
       Undo.Free;
       Calc.Free;
       Book.Free;
@@ -691,6 +712,8 @@ begin
   Item('Hide Rows', cmHideRows);
   Item('Hide Columns', cmHideCols);
   Item('Unhide', cmUnhide);
+  FMenu.AddSep;
+  Item('Update Links', cmUpdateLinks);
   FMenu.AddSep;
   Item('Database Query...', cmQuery);
   Item('Edit Query...', cmQueryEdit);
@@ -1185,6 +1208,7 @@ begin
   d.Calc := FCalc;
   d.Undo := FUndo;
   d.Models := FModels;
+  d.Sources := FSources;
   d.FileName := FFile;
   d.LeftOut := FLeftOut;
   d.Modified := FModified;
@@ -1205,6 +1229,7 @@ begin
   FCalc := d.Calc;
   FUndo := d.Undo;
   FModels := d.Models;
+  FSources := d.Sources;
   FFile := d.FileName;
   FLeftOut := d.LeftOut;
   FModified := d.Modified;
@@ -1235,6 +1260,170 @@ end;
 
 { ---- formulas that read another workbook ---- }
 
+destructor TSourceBook.Destroy;
+begin
+  Calc.Free;
+  Book.Free;
+  inherited Destroy;
+end;
+
+procedure FreeSources(l: TList);
+var
+  i: Integer;
+begin
+  if l = nil then Exit;
+  for i := 0 to l.Count - 1 do TObject(l[i]).Free;
+  l.Free;
+end;
+
+function TMainForm.OpenDocOf(const fn: string): Integer;
+var
+  i: Integer;
+  have: string;
+begin
+  for i := 0 to FDocs.Count - 1 do
+  begin
+    if i = FDoc then have := FFile else have := TDocState(FDocs[i]).FileName;
+    if (have <> '') and (ExpandFileName(have) = ExpandFileName(fn)) then Exit(i);
+  end;
+  Result := -1;
+end;
+
+{ where the file a link names is: at its own path, else beside the workbook that reads it; '' nowhere }
+function TMainForm.LinkFile(e: TExternalSheet): string;
+begin
+  if (e.Path <> '') and FileExists(e.Path) then Exit(e.Path);
+  if (FFile <> '') and FileExists(ExtractFilePath(ExpandFileName(FFile)) + e.Book) then
+    Exit(ExtractFilePath(ExpandFileName(FFile)) + e.Book);
+  Result := '';
+end;
+
+{ a closed file read for its values: nothing of it is run or shown.  The workbook shown is the active one again after }
+function TMainForm.ReadSource(const fn: string): Boolean;
+var
+  s: TSourceBook;
+  note: string;
+begin
+  Result := False;
+  DropSources(fn);
+  try
+    try
+      s := TSourceBook.Create;
+      s.Path := ExpandFileName(fn);
+      try
+        s.Book := ReadBook(fn, note);
+        s.Calc := TCalc.CreateBook(s.Book);
+        s.Calc.Recalc;
+      except
+        s.Free;
+        raise;
+      end;
+      FSources.Add(s);
+      Result := True;
+    except
+      on E: Exception do FStatus.RightText := ExtractFileName(fn) + ' could not be read: ' + E.Message;
+    end;
+  finally
+    FBook.Activate;
+  end;
+end;
+
+{ what was read of a file is out of date once it is opened, saved or closed }
+procedure TMainForm.DropSources(const fn: string);
+var
+  i: Integer;
+  l: TList;
+
+  procedure Drop(list: TList);
+  var
+    k: Integer;
+  begin
+    if list = nil then Exit;
+    for k := list.Count - 1 downto 0 do
+      if TSourceBook(list[k]).Path = ExpandFileName(fn) then
+      begin
+        TObject(list[k]).Free;
+        list.Delete(k);
+      end;
+  end;
+
+begin
+  if fn = '' then Exit;
+  l := FSources;
+  Drop(l);
+  for i := 0 to FDocs.Count - 1 do
+    if i <> FDoc then Drop(TDocState(FDocs[i]).Sources);
+end;
+
+{ a formula just typed that names a file which is not open: the file is read for it }
+procedure TMainForm.ReadTyped;
+var
+  cell: TCell;
+  i: Integer;
+  fn: string;
+  done: TStringList;
+begin
+  if FBook.ExternalCount = 0 then Exit;
+  cell := ActiveSheet.Find(Model.EditedR + 1, Model.EditedC + 1);
+  if (cell = nil) or (cell.Formula = nil) then Exit;
+  done := TStringList.Create;
+  try
+    for i := 0 to FBook.ExternalCount - 1 do
+    begin
+      if Pos('[' + LowerCase(FBook.Externals[i].Book) + ']', LowerCase(cell.Raw)) = 0 then Continue;
+      fn := LinkFile(FBook.Externals[i]);
+      if (fn = '') or (OpenDocOf(fn) >= 0) or (done.IndexOf(fn) >= 0) then Continue;
+      done.Add(fn);
+      ReadSource(fn);
+    end;
+  finally
+    done.Free;
+  end;
+end;
+
+{ Data > Update Links: every file that is read and is not open is read again }
+procedure TMainForm.UpdateLinks;
+var
+  i: Integer;
+  fn, missing: string;
+  done: TStringList;
+  count: Integer;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  done := TStringList.Create;
+  count := 0;
+  missing := '';
+  try
+    for i := 0 to FBook.ExternalCount - 1 do
+    begin
+      if not ReadsFile(FBook, FBook.Externals[i].Book) then Continue;
+      fn := LinkFile(FBook.Externals[i]);
+      if fn = '' then
+      begin
+        if Pos(FBook.Externals[i].Book, missing) = 0 then
+        begin
+          if missing <> '' then missing := missing + ', ';
+          missing := missing + FBook.Externals[i].Book;
+        end;
+        Continue;
+      end;
+      if done.IndexOf(fn) >= 0 then Continue;
+      done.Add(fn);
+      if (OpenDocOf(fn) >= 0) or ReadSource(fn) then Inc(count);
+    end;
+    { Touch brings the values in and marks the workbook when they differ }
+    RefreshLinks;
+    UpdateTitle;
+    if missing <> '' then FStatus.RightText := 'Not found: ' + missing
+    else if done.Count = 0 then FStatus.RightText := 'This workbook reads no other files'
+    else if count = 1 then FStatus.RightText := 'Read 1 linked file'
+    else if count > 1 then FStatus.RightText := 'Read ' + IntToStr(count) + ' linked files';
+  finally
+    done.Free;
+  end;
+  FGrid.SetFocus;
+end;
+
 procedure TMainForm.RefreshDoc(i, depth: Integer);
 var
   j: Integer;
@@ -1242,6 +1431,8 @@ var
   fn: string;
   calc: TCalc;
   moved: Boolean;
+  read: TList;
+  src: TSourceBook;
 begin
   if i = FDoc then begin book := FBook; calc := FCalc; end
   else begin book := TDocState(FDocs[i]).Book; calc := TDocState(FDocs[i]).Calc; end;
@@ -1258,6 +1449,17 @@ begin
     book.Activate;
     if RefreshExternals(book, source, fn) then moved := True;
   end;
+  { then what was read from files that are not open }
+  if i = FDoc then read := FSources else read := TDocState(FDocs[i]).Sources;
+  if read <> nil then
+    for j := 0 to read.Count - 1 do
+    begin
+      { no "with" here: its Book would hide the workbook being refreshed, as case does not tell them apart }
+      src := TSourceBook(read[j]);
+      if OpenDocOf(src.Path) >= 0 then Continue;
+      book.Activate;
+      if RefreshExternals(book, src.Book, src.Path) then moved := True;
+    end;
   if not moved then Exit;
   book.Activate;
   calc.Recalc;
@@ -1404,15 +1606,34 @@ begin
   FBook.Activate;
 end;
 
-{ a word for a formula that reads a workbook which is not open and of which nothing is known }
+{ a word for a formula that reads a workbook of which nothing is known }
 function TMainForm.ClosedSourceNote: string;
 var
   i: Integer;
+  e: TExternalSheet;
+  fn: string;
 begin
   Result := '';
   for i := 0 to FBook.ExternalCount - 1 do
-    if (FBook.Externals[i].Data = nil) and ReadsFile(FBook, FBook.Externals[i].Book) then
-      exit('Open ' + FBook.Externals[i].Book + ' to bring its values in');
+  begin
+    e := FBook.Externals[i];
+    if (e.Data <> nil) or not ReadsFile(FBook, e.Book) then Continue;
+    fn := LinkFile(e);
+    if fn = '' then Exit(e.Book + ' was not found: its values show once it is opened');
+    { a file that has been read, or is open, and gave nothing has no such sheet }
+    if (OpenDocOf(fn) >= 0) or (SourceOf(fn) <> nil) then Exit(e.Book + ' has no sheet called ' + e.Sheet);
+    Exit('Data > Update Links reads ' + e.Book);
+  end;
+end;
+
+{ what has been read of a closed file for the workbook shown }
+function TMainForm.SourceOf(const fn: string): TObject;
+var
+  i: Integer;
+begin
+  for i := 0 to FSources.Count - 1 do
+    if TSourceBook(FSources[i]).Path = ExpandFileName(fn) then Exit(TObject(FSources[i]));
+  Result := nil;
 end;
 
 function TMainForm.Pointing: Boolean;
@@ -1530,6 +1751,7 @@ begin
   FGrid.Model := nil;
   d := TDocState.Create;
   d.Models := TList.Create;
+  d.Sources := TList.Create;
   FDocs.Add(d);
   FetchDocument(FDocs.Count - 1);
 end;
@@ -1544,6 +1766,7 @@ procedure TMainForm.CloseDocument(i: Integer);
 var
   d: TDocState;
   n, k: Integer;
+  d_name: string;
 begin
   if (i < 0) or (i >= FDocs.Count) or FHelperBusy then Exit;
   if FFxSheet >= 0 then EndForeign(False);
@@ -1562,9 +1785,11 @@ begin
   d := TDocState(FDocs[FDoc]);
   while d.Models.Count > 0 do begin TObject(d.Models[0]).Free; d.Models.Delete(0); end;
   d.Models.Free;
+  FreeSources(d.Sources);
   d.Undo.Free;
   d.Calc.Free;
   d.Book.Free;
+  d_name := d.FileName;
   d.Free;
   { steps must not reach into a workbook that is gone, or another made at the same address }
   for n := 0 to FSteps.Count - 1 do
@@ -1573,6 +1798,7 @@ begin
         if Pointer(Items[k].Doc) = FDocs[FDoc] then Items[k].SheetId := -1;
   FDocs.Delete(FDoc);
   FetchDocument(Min(FDoc, FDocs.Count - 1));
+  DropSources(d_name);
   ShowDocument;
 end;
 
@@ -1724,6 +1950,7 @@ begin
   FCalc.Free;
   FBook.Free;
   FBook := book;
+  while FSources.Count > 0 do begin TObject(FSources[0]).Free; FSources.Delete(0); end;
   FCalc := TCalc.CreateBook(FBook);
   FCalc.Recalc;
   FUndo := TUndoStack.Create(FBook);
@@ -2135,6 +2362,7 @@ end;
 procedure TMainForm.SheetEdited(Sender: TObject);
 begin
   WrapIfBroken;
+  ReadTyped;
   Touch;
   UpdateBar;
   UpdateStatus;
@@ -4389,6 +4617,7 @@ begin
   PutSetting('dir', ExtractFilePath(fn));
   RecentAdd(fn);
   FModified := False;
+  DropSources(fn);
   RefreshLinks;                       { others may read it under its new name }
   UpdateTitle;
   Result := True;
@@ -4417,19 +4646,57 @@ begin
     'Saving over the file would remove them or change them. To keep the original, use Save As with a new name.', mtWarning, [mbOK], 0);
 end;
 
+{ the workbook a file holds; note: what of an Excel file was not read }
+function TMainForm.ReadBook(const fn: string; out note: string): TWorkbook;
+var
+  ext: string;
+  txt, skipped: TStringList;
+  calc: TCalc;
+begin
+  note := '';
+  ext := LowerCase(ExtractFileExt(fn));
+  Result := TWorkbook.Create;
+  Result.Add('Sheet1');
+  try
+    if (ext = '.xlsx') or (ext = '.xlsm') then
+    begin
+      skipped := TStringList.Create;
+      try
+        LoadXlsx(Result, fn, skipped);
+        note := LeftOutText(skipped);
+      finally
+        skipped.Free;
+      end;
+    end
+    else if ext = '.ods' then LoadOds(Result, fn)
+    else
+    begin
+      txt := TStringList.Create;
+      try
+        txt.LoadFromFile(fn);
+        calc := TCalc.CreateBook(Result);
+        try
+          LoadCsvText(Result[0], txt.Text, DefaultCsvOptions);
+        finally
+          calc.Free;
+        end;
+      finally
+        txt.Free;
+      end;
+    end;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
 procedure TMainForm.OpenUser(const fn: string);
 var
   book: TWorkbook;
-  ext: string;
-  txt: TStringList;
-  calc: TCalc;
-  skipped: TStringList;
   note: string;
   i: Integer;
   have: string;
 begin
-  note := '';
-  ext := LowerCase(ExtractFileExt(fn));
   { a file that is open is gone to }
   if not FSingle then
     for i := 0 to FDocs.Count - 1 do
@@ -4443,42 +4710,7 @@ begin
     end;
   if FGrid.Editing then FGrid.CommitEdit;
   try
-    book := TWorkbook.Create;
-    book.Add('Sheet1');
-    try
-      if (ext = '.xlsx') or (ext = '.xlsm') then
-      begin
-        skipped := TStringList.Create;
-        try
-          LoadXlsx(book, fn, skipped);
-          note := LeftOutText(skipped);
-        finally
-          skipped.Free;
-        end;
-      end
-      else if ext = '.ods' then
-      begin
-        LoadOds(book, fn);
-      end
-      else
-      begin
-        txt := TStringList.Create;
-        try
-          txt.LoadFromFile(fn);
-          calc := TCalc.CreateBook(book);
-          try
-            LoadCsvText(book[0], txt.Text, DefaultCsvOptions);
-          finally
-            calc.Free;
-          end;
-        finally
-          txt.Free;
-        end;
-      end;
-    except
-      book.Free;
-      raise;
-    end;
+    book := ReadBook(fn, note);
     if not FSingle and not Untouched then
     begin
       FBook.Activate;                 { what is half typed is put where it was typed }
@@ -4486,6 +4718,7 @@ begin
     end;
     book.Activate;
     SetDocument(book, fn);
+    DropSources(fn);
     RefreshLinks;
     UpdateTitle;
     PutSetting('dir', ExtractFilePath(fn));
@@ -4556,6 +4789,7 @@ begin
         NewDocument;
       end;
     cmClose: CloseDocument(FDoc);
+    cmUpdateLinks: UpdateLinks;
     cmNextBook: SelectDocument((FDoc + 1) mod FDocs.Count);
     cmOpen: DoOpen;
     cmNewWindow: StartWindow('');
