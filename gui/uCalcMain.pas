@@ -192,6 +192,7 @@ type
     procedure ApplyStyle(Cmd: TCmd);
     procedure ApplyNumberFormat(const code: string);
     procedure InsertDelete(Cmd: TCmd);
+    procedure RememberReferring(const what: string; sh: TSheet);
     function ParseAddress(const s: string; out r, c: Integer): Boolean;
     function QueryCancelCheck: Boolean;
     procedure QueryCancelClick(Sender: TObject);
@@ -247,6 +248,7 @@ type
     procedure SelectSheet(i: Integer);
     { a hidden sheet the user is going to is shown again }
     procedure ShowSheet(i: Integer);
+    property SheetIndex: Integer read FCurrent;
     procedure HideSheet;
     procedure UnhideSheet;
     { the sheet nearest to i that is not hidden }
@@ -1802,7 +1804,11 @@ begin
   c := FGrid.Col + 1;
   h := FClipRange.R2 - FClipRange.R1 + 1;
   w := FClipRange.C2 - FClipRange.C1 + 1;
-  if FClipCut and (FClipSheet = ActiveSheet) then RememberAll('Paste')
+  if FClipCut and (FClipSheet = ActiveSheet) then
+  begin
+    RememberAll('Paste');
+    RememberReferring('Paste', ActiveSheet);
+  end
   else
   begin
     Remember('Paste', r - 1, c - 1, r - 2 + h, c - 2 + w);
@@ -3576,6 +3582,32 @@ begin
   Touch;
 end;
 
+type
+  TNameSought = record Name: string; Found: Boolean; end;
+  PNameSought = ^TNameSought;
+
+procedure SeekName(cell: TCell; data: Pointer);
+begin
+  if (cell.Formula <> nil) and (Pos(PNameSought(data)^.Name, UpperCase(cell.Raw)) > 0) then PNameSought(data)^.Found := True;
+end;
+
+{ the other sheets whose formulas name sh: moving its cells rewrites them, so they are part of the same step }
+procedure TMainForm.RememberReferring(const what: string; sh: TSheet);
+var
+  i: Integer;
+  f: TNameSought;
+begin
+  if FUndo = nil then Exit;
+  f.Name := UpperCase(StringReplace(FBook.Names[FBook.IndexOf(sh)], '''', '''''', [rfReplaceAll]));
+  for i := 0 to FBook.Count - 1 do
+  begin
+    if FBook[i] = sh then continue;
+    f.Found := False;
+    FBook[i].EachCell(@SeekName, @f);
+    if f.Found then FUndo.Keep(what, FBook[i], TSheetSnap.TakeAll(FBook[i]), True);
+  end;
+end;
+
 procedure TMainForm.InsertDelete(Cmd: TCmd);
 var
   sel: TRect;
@@ -3583,6 +3615,7 @@ var
 begin
   sel := FGrid.Selection;
   RememberAll('Insert or delete');
+  RememberReferring('Insert or delete', ActiveSheet);
   case Cmd of
     cmInsertRow: msg := InsertRows(ActiveSheet, sel.Top + 1, sel.Bottom - sel.Top + 1);
     cmInsertCol: msg := InsertCols(ActiveSheet, sel.Left + 1, sel.Right - sel.Left + 1);

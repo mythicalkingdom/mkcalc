@@ -471,6 +471,31 @@ begin
   book.Macros := '';
 end;
 
+{ a row put in: formulas of another sheet follow, and Undo takes both back }
+procedure OtherSheetChecks;
+var
+  book: TWorkbook;
+  a, b: TSheet;
+  name: string;
+begin
+  book := MainForm.Workbook;
+  a := book[MainForm.SheetIndex];
+  name := book.Names[book.IndexOf(a)];
+  Put(5, 0, '7');
+  MainForm.Run(cmInsertSheet);
+  b := book[MainForm.SheetIndex];
+  Put(0, 0, '=' + name + '.A6');
+  MainForm.ShowSheet(book.IndexOf(a));
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Run(cmInsertRow);
+  Check(b.Find(1, 1).Raw = '=' + name + '.A7', 'another sheet follows a row put in: ' + b.Find(1, 1).Raw);
+  MainForm.Run(cmUndo);
+  Check((b.Find(1, 1).Raw = '=' + name + '.A6') and (MainForm.SheetIndex = book.IndexOf(a)), 'Undo puts both back, showing the sheet worked on');
+  MainForm.Run(cmRedo);
+  Check((b.Find(1, 1).Raw = '=' + name + '.A7') and (MainForm.SheetIndex = book.IndexOf(a)), 'and Redo does both');
+  MainForm.Run(cmUndo);
+end;
+
 procedure SelfTest;
 var
   g: TFlatGrid;
@@ -1527,6 +1552,7 @@ begin
     ChartChecks;
     ChartKinds;
     MacroChecks;
+    OtherSheetChecks;
     if Shot <> '' then Snap(Shot);
     WriteLn(Total - Fails, '/', Total, ' checks passed');
     MainForm.Free;
