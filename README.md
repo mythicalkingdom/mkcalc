@@ -107,10 +107,26 @@ without knowing. Comments (as cell notes), hidden rows and columns, and AutoFilt
 kept. Links, pictures, shapes, and names that are not cells are neither shown nor usable here, but are held while the file
 is open and written back when you save as XLSX (they move with rows and columns); saving as another format asks first.
 Macros are
-never run; they are kept and written back when you save as `.xlsm` (buttons and other form controls are not). See *Pivot tables* above for
-those.
+never run on their own; they are kept and written back when you save as `.xlsm` (buttons and other form controls are not),
+and can be run with Helpers > Run Macro (see *Macros* below). See *Pivot tables* above for those.
 
 In formulas `DATE` takes the full year and `YEAR` gives it, as in Excel and LibreOffice.
+
+## Macros
+
+Helpers > Run Macro... (Alt+F8) lists the macros of an `.xlsm` workbook that can be started by hand, shows what each one
+does, and runs the one you choose. Nothing runs when a file is opened. One Undo takes a whole run back, and a macro that
+runs on has a Stop button. This is a first version of a VBA interpreter, so expect macros that it cannot run yet; it says
+which line stopped it and why.
+
+* The language: variables and arrays, `If`, `Select Case`, the loops, `With`, `Sub` and `Function`, `On Error`, the usual
+  text, number and date functions, `Collection` and `Scripting.Dictionary`, `MsgBox` and `InputBox`.
+* The workbook: `Range`, `Cells`, `Rows`, `Columns`, `Selection`, `ActiveCell`, values and formulas (also R1C1), `Offset`,
+  `Resize`, `End`, inserting and deleting whole rows and columns, copy, paste, fill, sort, filter, find and replace, number
+  formats, fonts, fills, borders, alignment, widths, merged and hidden cells, sheets, and `WorksheetFunction`.
+* A macro is given no files, no other programs and no network. It cannot save the workbook.
+* Not yet: forms and controls, events, classes and user types, inserting or deleting a block of cells that is not whole
+  rows or columns, deleting sheets, charts and pivot tables from a macro, formulas that read another workbook.
 
 ## Charts
 

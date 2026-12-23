@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -18,7 +18,7 @@ type
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
           cmZoomIn, cmZoomOut, cmZoom50, cmZoom75, cmZoom100, cmZoom125, cmZoom150, cmZoom200, cmZoomCustom, cmFreeze, cmUnfreeze, cmDark, cmAbout,
-          cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmBorderMenu, cmWrap, cmFunction);
+          cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmBorderMenu, cmWrap, cmFunction, cmRunMacro);
 
   TMainForm = class(TForm)
   private
@@ -52,6 +52,7 @@ type
     FBorderItems: TStringList;
     FFuncs: TStringList;
     FUndo: TUndoStack;
+    FMacroError: string;       { what the last macro stopped with, '' when it ran }
     FEditR, FEditC: Integer;
     FPtStart, FPtLen: Integer;       { the address that pointing put into the formula: where, how long (-1 none) }
     FPtText: string;                 { the text as pointing left it: when it differs, the user typed }
@@ -112,6 +113,11 @@ type
     procedure Remember(const what: string; r1, c1, r2, c2: Integer);
     procedure RememberSel(const what: string);
     procedure RememberAll(const what: string);
+    procedure DoRunMacro;
+    procedure ShowMacroSheet(Sender: TObject);
+  public
+    procedure RunMacroNamed(host: TGuiMacroHost; runner: TVbaRunner; const full, title: string);
+  private
     procedure BeforeCellEdit(Sender: TObject);
     procedure DoUndo(redo: Boolean);
     function PointEditor: TCustomEdit;
@@ -263,6 +269,8 @@ type
     property ContextGroup: Integer read FCtxGroup;       { 0..5 the menus, 6 the functions while a formula is typed }
     procedure ShowMenuGroup(i: Integer);
     property Workbook: TWorkbook read FBook;
+    property Calculator: TCalc read FCalc;
+    property MacroError: string read FMacroError;
     property Modified: Boolean read FModified;
     property FileName: string read FFile;
   end;
@@ -593,6 +601,8 @@ begin
   Item('Refresh Pivot Table', cmPivotRefresh);
   Item('Remove Pivot Table', cmPivotRemove);
   FMenu.AddMenu('Helpers', 'P');
+  Item('Run Macro...', cmRunMacro, VK_F8, [ssAlt]);
+  FMenu.AddSep;
   Item('Run Again', cmHelperAgain);
   Item('Input Cells...', cmHelperInput);
   Item('Helper Programs...', cmHelpers);
@@ -2004,6 +2014,140 @@ end;
 procedure TMainForm.RememberAll(const what: string);
 begin
   if FUndo <> nil then FUndo.RememberAll(what, ActiveSheet);
+end;
+
+{ lists the workbook's macros and runs the one chosen; the whole run is one step to undo }
+procedure TMainForm.DoRunMacro;
+var
+  modules: TVbaModules;
+  macros: array of TVbaProcInfo;
+  host: TGuiMacroHost;
+  runner: TVbaRunner;
+
+  { a runner with the modules read in }
+  procedure Prepare;
+  var
+    i: Integer;
+  begin
+    FreeAndNil(runner);
+    FreeAndNil(host);
+    host := TGuiMacroHost.CreateGui(Self, FBook, FCalc, ActiveSheet);
+    runner := TVbaRunner.Create(host);
+    host.Pool := runner.Pool;
+    for i := 0 to High(modules) do runner.AddModule(modules[i].Name, modules[i].Source);
+  end;
+
+var
+  k: Integer;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  if FFxSheet >= 0 then EndForeign(True);
+  if FBook.Macros = '' then
+  begin
+    MessageForm(Self, 'Run Macro', 'This workbook has no macros. Excel keeps them in .xlsm files.', ['OK']);
+    FGrid.SetFocus;
+    Exit;
+  end;
+  host := nil;
+  runner := nil;
+  try
+    try
+      modules := ReadVbaProject(FBook.Macros);
+      Prepare;
+      macros := runner.Macros;
+    except
+      on e: Exception do
+      begin
+        MessageForm(Self, 'Run Macro', 'The macros of this workbook cannot be read: ' + e.Message, ['OK']);
+        Exit;
+      end;
+    end;
+    if Length(macros) = 0 then
+    begin
+      MessageForm(Self, 'Run Macro', 'This workbook has no macro that can be started by hand (a Sub without arguments).', ['OK']);
+      Exit;
+    end;
+    k := MacroDialog(Self, macros, modules);
+    if k >= 0 then RunMacroNamed(host, runner, macros[k].Module + '.' + macros[k].Name, macros[k].Name);
+  finally
+    runner.Free;
+    host.Free;
+    FGrid.SetFocus;
+  end;
+end;
+
+procedure TMainForm.RunMacroNamed(host: TGuiMacroHost; runner: TVbaRunner; const full, title: string);
+var
+  i, k: Integer;
+  before: array of record Sh: TSheet; Name: string; end;
+  sel: TRect;
+  s: TVbaSelection;
+  ran, known: Boolean;
+  what, msg: string;
+begin
+  what := 'Macro ' + title;
+  { every sheet as it is now, so that Undo can put the whole run back }
+  SetLength(before, FBook.Count);
+  for i := 0 to FBook.Count - 1 do
+  begin
+    before[i].Sh := FBook[i];
+    before[i].Name := FBook.Names[i];
+    FUndo.Keep(what, FBook[i], TSheetSnap.TakeAll(FBook[i]), i > 0);
+  end;
+  { the macro starts from what is selected }
+  sel := FGrid.Selection;
+  SetLength(s.Areas, 1);
+  s.Areas[0] := NormRange(sel.Top, sel.Left, sel.Bottom, sel.Right);
+  s.ActR := FGrid.Row;
+  s.ActC := FGrid.Col;
+  host.SetSelection(ActiveSheet, s);
+
+  host.OnShowSheet := @ShowMacroSheet;
+  try
+    ran := runner.Execute(full);
+  finally
+    host.Done;
+    for i := 0 to High(before) do
+      if FBook.Names[FBook.IndexOf(before[i].Sh)] <> before[i].Name then
+        FUndo.RenamedSheet(what, before[i].Sh, before[i].Name, True);
+    for k := 0 to FBook.Count - 1 do
+    begin
+      known := False;
+      for i := 0 to High(before) do
+        if before[i].Sh = FBook[k] then known := True;
+      if not known then FUndo.AddedSheet(what, FBook[k], True);
+    end;
+    RebuildSheets(FBook.IndexOf(host.Active));
+    s := host.Selection(host.Active);
+    FGrid.SelectCell(s.ActR, s.ActC);
+    Model.Changed;
+    Touch;
+    UpdateBar;
+    UpdateStatus;
+  end;
+  if not ran then
+  begin
+    msg := 'The macro stopped';
+    if runner.ErrorLine > 0 then msg := msg + ' at line ' + IntToStr(runner.ErrorLine) + ' of ' + runner.ErrorModule;
+    msg := msg + ':' + LineEnding + runner.ErrorText + LineEnding + LineEnding +
+      'What it had done before that is still there. Edit, Undo takes it back.';
+    if not host.Quiet then MessageForm(Self, what, msg, ['OK']);
+    FMacroError := msg;
+  end
+  else
+  begin
+    FMacroError := '';
+    if (host.Ignored.Count > 0) and not host.Quiet then
+      MessageForm(Self, what, 'The macro ran. These settings it asked for have no counterpart here and were left out:' +
+        LineEnding + host.Ignored.Text, ['OK']);
+  end;
+end;
+
+{ while a macro waits for an answer the sheet shows what it has done so far }
+procedure TMainForm.ShowMacroSheet(Sender: TObject);
+begin
+  Model.Changed;
+  FGrid.Invalidate;
 end;
 
 procedure TMainForm.BeforeCellEdit(Sender: TObject);
@@ -3723,6 +3867,7 @@ begin
     cmDbConnections: begin ConnectionsDialog(Self, QueryDir); FGrid.SetFocus; end;
     cmNames: DoNames;
     cmCondFormat: DoCondFormat;
+    cmRunMacro: DoRunMacro;
     cmFunction2: DoFunctionWizard;
     cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide: DoFilter(TCmd(Cmd));
     cmFillDown, cmFillRight, cmFillSeries: DoFill(TCmd(Cmd));

@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, BGRABitmap, BGRABitmapTypes;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, BGRABitmap, BGRABitmapTypes;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -371,6 +371,63 @@ begin
   end;
   for i := 0 to f.Count do f.ShowPage(i);
   Check(f.Page = f.Count - 1, 'the preview does not go past the last page');
+end;
+
+{$I ../mksheet/tests/vbafixture.inc}
+
+{ a macro run as from the window, with no boxes shown, and taken back with Undo }
+procedure MacroChecks;
+const
+  Src: AnsiString = 'Sub Report()'#10'Range("A1") = "Total"'#10'Range("B1").Formula = "=2*21"'#10'ActiveSheet.Name = "Done"'#10 +
+    'Worksheets.Add'#10'MsgBox "ok"'#10'End Sub'#10;
+var
+  book: TWorkbook;
+  host: TGuiMacroHost;
+  runner: TVbaRunner;
+  mods: TVbaModules;
+  count, i: Integer;
+  name: string;
+
+  procedure Run_(const macro: string);
+  var
+    k: Integer;
+  begin
+    host := TGuiMacroHost.CreateGui(MainForm, MainForm.Workbook, nil, MainForm.Workbook[0]);
+    host.Quiet := True;
+    runner := TVbaRunner.Create(host);
+    host.Pool := runner.Pool;
+    for k := 0 to High(mods) do runner.AddModule(mods[k].Name, mods[k].Source);
+  end;
+
+begin
+  MainForm.Run(cmNew);
+  book := MainForm.Workbook;
+  book.Macros := Fixture(Src);
+  mods := ReadVbaProject(book.Macros);
+  count := book.Count;
+  name := book.Names[0];
+  Run_('Report');
+  host.Calc := MainForm.Calculator;
+  try
+    MainForm.RunMacroNamed(host, runner, 'Report', 'Report');
+  finally
+    runner.Free;
+    host.Free;
+  end;
+  Application.ProcessMessages;
+  book := MainForm.Workbook;
+  Check(MainForm.MacroError = '', 'the macro ran: ' + MainForm.MacroError);
+  Check((book.Count = count + 1) and (book.Find('Done') <> nil), 'it renamed a sheet and added one');
+  i := book.IndexOf(book.Find('Done'));
+  Check((book[i].Find(1, 2) <> nil) and (book[i].Find(1, 2).Val.Num = 42), 'and wrote a formula');
+  MainForm.Run(cmUndo);
+  Application.ProcessMessages;
+  Check((book.Count = count) and (book.Names[0] = name) and (book[0].Find(1, 1) = nil), 'one Undo takes the whole run back');
+  MainForm.Run(cmRedo);
+  Application.ProcessMessages;
+  Check((book.Count = count + 1) and (book.Find('Done') <> nil) and (book.Find('Done').Find(1, 1) <> nil), 'and Redo does it again');
+  MainForm.Run(cmUndo);
+  book.Macros := '';
 end;
 
 procedure SelfTest;
@@ -1428,6 +1485,7 @@ begin
     SelfTest;
     ChartChecks;
     ChartKinds;
+    MacroChecks;
     if Shot <> '' then Snap(Shot);
     WriteLn(Total - Fails, '/', Total, ' checks passed');
     MainForm.Free;
