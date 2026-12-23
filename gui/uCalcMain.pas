@@ -91,6 +91,7 @@ type
     FQueryStart: QWord;
     FQueryWait: TForm;
     FQueryError: string;
+    FAutoArea: TFilterArea;
     FListCell: Boolean;      { the pop-up list under the cursor is the list of a validation rule, not an AutoFilter }
     FBorderItems: TStringList;
     FFuncs: TStringList;
@@ -4232,12 +4233,31 @@ var
   sel: TRect;
   g: TRange;
   lay: TSheetLayout;
-  r: Integer;
+  r, t: Integer;
+  area: TFilterArea;
   before: TSheetSnap;
 begin
   lay := ActiveSheet.Layout;
   before := FUndo.LayoutSnap(ActiveSheet);
-  if lay.AutoOn then
+  { in a table it is the table's own buttons that come and go }
+  t := lay.TableAt(FGrid.Row + 1, FGrid.Col + 1);
+  if (t >= 0) and lay.Tables[t].Header then
+  begin
+    area := TableFilterArea(ActiveSheet, t);
+    lay.Tables[t].Filter := not lay.Tables[t].Filter;
+    if not lay.Tables[t].Filter then
+    begin
+      lay.Tables[t].Columns := Copy(lay.Tables[t].Columns);
+      for r := 0 to High(lay.Tables[t].Columns) do
+      begin
+        lay.Tables[t].Columns[r].Filtered := False;
+        lay.Tables[t].Columns[r].FilterRaw := '';
+      end;
+      for r := area.Head + 1 to area.Last do lay.SetRowHidden(r, False);
+    end;
+    Inc(lay.TablesVersion);
+  end
+  else if lay.AutoOn then
   begin
     for r := lay.AutoR1 + 1 to lay.AutoR2 do lay.SetRowHidden(r, False);
     lay.AutoR1 := 0;
@@ -4264,12 +4284,12 @@ end;
 { a click on a button of the AutoFilter row }
 procedure TMainForm.GridCellButton(Sender: TObject; r, c: Integer);
 var
+  chosen: string;
   rc: TRect;
   vals: TStringList;
   i: Integer;
 begin
-  with ActiveSheet.Layout do
-    FListCell := not (AutoOn and (r + 1 = AutoR1) and (c + 1 >= AutoC1) and (c + 1 <= AutoC2));
+  FListCell := not FilterAreaAt(ActiveSheet, r + 1, c + 1, FAutoArea);
   FAutoCol := c + 1;
   vals := TStringList.Create;
   try
@@ -4283,7 +4303,7 @@ begin
     end
     else
     begin
-      AutoValues(ActiveSheet, FAutoCol, vals);
+      AreaValues(ActiveSheet, FAutoArea, FAutoCol, vals);
       FAutoItems.Add('Sort A to Z');
       FAutoItems.Add('Sort Z to A');
       FAutoItems.Add('(All)');
@@ -4296,8 +4316,7 @@ begin
   if FListCell then i := FAutoItems.IndexOf(Model.CellText(r, c))
   else
   begin
-    i := ActiveSheet.Layout.AutoCrit(FAutoCol);
-    if i >= 0 then i := FAutoItems.IndexOf(ActiveSheet.Layout.AutoVals[i]) else i := 2;
+    if AreaCriterion(ActiveSheet, FAutoArea, FAutoCol, chosen) then i := FAutoItems.IndexOf(chosen) else i := 2;
   end;
   FAutoList.Popup(Self, FGrid.ClientToScreen(Point(rc.Left, rc.Bottom)), Max(S_(200), rc.Right - rc.Left), FAutoItems, i);
 end;
@@ -4322,14 +4341,15 @@ begin
     FGrid.SetFocus;
     Exit;
   end;
-  if (FAutoList.Picked >= 0) and lay.AutoOn then
+  if (FAutoList.Picked >= 0) and ((FAutoArea.Table >= 0) or lay.AutoOn) and (FAutoArea.Table <= High(lay.Tables)) then
   begin
     before := FUndo.LayoutSnap(ActiveSheet);
     sorted := FAutoList.Picked <= 1;
     case FAutoList.Picked of
       0, 1:
         begin
-          g := NormRange(lay.AutoR1, lay.AutoC1, lay.AutoR2, lay.AutoC2);
+          { (a table's totals row stays where it is) }
+          g := NormRange(FAutoArea.Head, FAutoArea.C1, FAutoArea.Last, FAutoArea.C2);
           keys[0].Col := FAutoCol;
           keys[0].Descending := FAutoList.Picked = 1;
           Remember('Sort', g.R1 - 1, g.C1 - 1, g.R2 - 1, g.C2 - 1);
@@ -4337,11 +4357,11 @@ begin
           if msg <> '' then FStatus.RightText := msg;
           FCalc.Recalc;
         end;
-      2: lay.SetAutoCrit(FAutoCol, '', False);
+      2: SetAreaCriterion(ActiveSheet, FAutoArea, FAutoCol, '', False);
     else
-      lay.SetAutoCrit(FAutoCol, FAutoItems[FAutoList.Picked], True);
+      SetAreaCriterion(ActiveSheet, FAutoArea, FAutoCol, FAutoItems[FAutoList.Picked], True);
     end;
-    FStatus.RightText := IntToStr(ApplyAutoFilter(ActiveSheet)) + ' of ' + IntToStr(lay.AutoR2 - lay.AutoR1) + ' rows shown';
+    FStatus.RightText := IntToStr(ApplyFilters(ActiveSheet, FAutoArea)) + ' of ' + IntToStr(FAutoArea.Last - FAutoArea.Head) + ' rows shown';
     { after a sort other rows may be hidden: that goes back together with the cells }
     if before.ViewDiffers(ActiveSheet) then
     begin

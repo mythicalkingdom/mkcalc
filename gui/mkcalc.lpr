@@ -667,6 +667,8 @@ end;
 
 procedure TableChecks;
 var
+  look: TGridCellStyle;
+  area: TFilterArea;
   d: TTableDef;
   sh: TSheet;
   f: string;
@@ -695,6 +697,25 @@ begin
   MainForm.OpenUser(f);
   sh := MainForm.Workbook[0];
   Check((Length(sh.Layout.Tables) = 1) and (sh.Find(1, 4).Val.Num = 5), 'saved and read again');
+  sh.Layout.Tables[0].Style := 'TableStyleMedium2';
+  sh.Layout.Tables[0].RowStripes := True;
+  look := DefaultGridStyle;
+  MainForm.Grid.Model.CellStyle(0, 0, look);
+  Check((look.BackColor = $4472C4) and look.Bold, 'the table is shaded');
+  Check(MainForm.Grid.Model.CellButton(0, 1) = 0, 'no filter buttons yet');
+  MainForm.Grid.SelectCell(1, 0);
+  MainForm.Run(cmAutoFilter);
+  Check((MainForm.Grid.Model.CellButton(0, 1) = 1) and not sh.Layout.AutoOn, 'AutoFilter in a table gives the table its buttons');
+  area := TableFilterArea(sh, 0);
+  SetAreaCriterion(sh, area, 2, '3', True);
+  ApplyFilters(sh, area);
+  Check(sh.Layout.RowHidden(2) and (MainForm.Grid.Model.CellButton(0, 1) = 2), 'a choice hides the others');
+  if Shot2 <> '' then Snap(Shot2 + '.table.png');
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Run(cmAutoFilter);
+  Check(not sh.Layout.RowHidden(2) and (MainForm.Grid.Model.CellButton(0, 1) = 0), 'and taking the buttons away shows them');
+  MainForm.Run(cmUndo);
+  Check(sh.Layout.RowHidden(2) and (MainForm.Grid.Model.CellButton(0, 1) = 2), 'which Undo takes back');
   MainForm.Run(cmNew);
   DeleteFile(f);
 end;

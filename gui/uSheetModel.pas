@@ -72,7 +72,7 @@ function EditTextOf(sh: TSheet; r, c: Integer): string;
 
 implementation
 
-uses uArray, Math, uLimits, uFormula, uCsv, uValidate, uTheme, uChartPaint, uNumFmt;
+uses uArray, uTable, uFilter, Math, uLimits, uFormula, uCsv, uValidate, uTheme, uChartPaint, uNumFmt;
 
 function EditTextOf(sh: TSheet; r, c: Integer): string;
 var
@@ -250,11 +250,12 @@ begin
 end;
 
 function TSheetModel.CellButton(r, c: Integer): Integer;
+var
+  area: TFilterArea;
 begin
   Result := 0;
-  with FSheet.Layout do
-    if AutoOn and (r + 1 = AutoR1) and (c + 1 >= AutoC1) and (c + 1 <= AutoC2) then
-      if AutoCrit(c + 1) >= 0 then Result := 2 else Result := 1;
+  if FilterAreaAt(FSheet, r + 1, c + 1, area) then
+    if AreaFiltered(FSheet, area, c + 1) then Result := 2 else Result := 1;
   if (Result = 0) and (r = ActiveR) and (c = ActiveC) then
   begin
     c := FSheet.Layout.ValAt(r + 1, c + 1);
@@ -308,6 +309,8 @@ var
   d: Double;
   isNum: Boolean;
   vis: TCondVisual;
+  back, font: Integer;
+  strong: Boolean;
 begin
   s := FSheet.Layout.StyleOf(r + 1, c + 1);
   if (FSheet.Layout.QueryCount > 0) and (s.BackColor < 0) then
@@ -315,6 +318,18 @@ begin
     i := FSheet.Layout.QueryAt(r + 1, c + 1);
     if (i >= 0) and (FSheet.Layout.Query(i).R = r + 1) and (FSheet.Layout.Query(i).Rows > 0) then
       if Dark then s.BackColor := $2A3550 else s.BackColor := $E4EBF7;
+  end;
+  { a table's style, where the cell has no colours of its own }
+  if Length(FSheet.Layout.Tables) > 0 then
+  begin
+    i := FSheet.Layout.TableAt(r + 1, c + 1);
+    if i >= 0 then
+    begin
+      TableLook(FSheet.Layout.Tables[i], r + 1, c + 1, Dark, back, font, strong);
+      if s.BackColor < 0 then s.BackColor := back;
+      if s.FontColor < 0 then s.FontColor := font;
+      if strong then s.Bold := True;
+    end;
   end;
   if FSheet.Layout.CondCount > 0 then
   begin
