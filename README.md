@@ -68,8 +68,12 @@ linked to a moved sheet are not pointed at its new place.
 Cells copied or cut in one tab paste into another with their formulas, fonts, fills, borders and number formats. A formula
 reads the same places relative to its new cell; what it reads on another sheet of the workbook it came from becomes a
 link back to that file (or, if that was never saved, the cell gets the value). A range name the other sheet lacks comes
-with its cells, or is written out as a link. Column widths, merged cells, notes, validation and conditional formats do
-not come along. A cut clears the source; each workbook has its own Undo for its half.
+with its cells, or is written out as a link. Column widths do not come along. A cut clears the source; each workbook has
+its own Undo for its half.
+
+Any paste, within a sheet or between tabs, also brings merged areas, conditional formats, validation rules and notes.
+Paste Special brings merged areas and conditional formats with Formats, all four with All, and none with Values or
+Formulas.
 
 ## Tables
 
@@ -86,6 +90,8 @@ Typing just right of a table, in a column with nothing in the table's rows, adds
 
 Data > Table Settings, with the cursor in a table, renames it (formulas follow), chooses its style and banding, adds or
 removes a totals row, or converts it to plain cells (formulas then name the cells, and the colours stay).
+
+A filter button, on a table or an AutoFilter, lists the column's values; "(Choose several...)" ticks any number of them.
 
 ## Functions
 
@@ -185,8 +191,8 @@ a message beside the cell while it is selected, also without any limit (Any valu
 that is refused. Saved in ODS and XLSX.
 
 Opening an XLSX file says what it holds that mkcalc does not keep or cannot use, so that the original is not saved over
-without knowing. Comments (as cell notes), hidden rows and columns, and AutoFilter with one chosen value a column are
-kept. Links, pictures, shapes, and names that are not cells are neither shown nor usable here, but are held while the file
+without knowing. Comments (as cell notes), hidden rows and columns, and AutoFilter choices (one or several values, or
+one comparison) are kept. Links, pictures, shapes, and names that are not cells are neither shown nor usable here, but are held while the file
 is open and written back when you save as XLSX (they move with rows and columns); saving as another format asks first.
 Macros are
 never run on their own; they are kept and written back when you save as `.xlsm` (buttons and other form controls are not),

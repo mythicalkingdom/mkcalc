@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -182,6 +182,12 @@ type
     procedure DoInsertChart;
     procedure DoMakeTable;
     procedure DoTableSettings;
+    procedure Filtered(before: TSheetSnap; sorted: Boolean);
+    procedure SortFiltered(descending: Boolean);
+    procedure FilterColumn(const criterion: string; on_: Boolean);
+    procedure ChoiceLists(values, ticked: TStrings);
+    procedure ShowChosen(values, ticked: TStrings);
+    procedure ChooseSeveral;
     procedure RememberTableChange(const what: string);
     procedure EditChart(Sender: TObject; Index: Integer);
     procedure DeleteChart(Sender: TObject; Index: Integer);
@@ -206,6 +212,7 @@ type
     function TableHere(out s: TTableSettings): Integer;
     function ApplyTableSettings(const s: TTableSettings): string;
     procedure ConvertTableHere;
+    procedure ChooseAt(r, c: Integer; const picked: array of string);
   private
     procedure BeforeCellEdit(Sender: TObject);
     procedure DoUndo(redo: Boolean);
@@ -4382,6 +4389,7 @@ begin
       FAutoItems.Add('Sort A to Z');
       FAutoItems.Add('Sort Z to A');
       FAutoItems.Add('(All)');
+      FAutoItems.Add('(Choose several...)');
       for i := 0 to Min(vals.Count, 300) - 1 do FAutoItems.Add(vals[i]);
     end;
   finally
@@ -4391,19 +4399,124 @@ begin
   if FListCell then i := FAutoItems.IndexOf(Model.CellText(r, c))
   else
   begin
-    if AreaCriterion(ActiveSheet, FAutoArea, FAutoCol, chosen) then i := FAutoItems.IndexOf(chosen) else i := 2;
+    if not AreaCriterion(ActiveSheet, FAutoArea, FAutoCol, chosen) then i := 2
+    else if Copy(chosen, 1, 1) = AutoAny then i := 3
+    else i := FAutoItems.IndexOf(chosen);
   end;
   FAutoList.Popup(Self, FGrid.ClientToScreen(Point(rc.Left, rc.Bottom)), Max(S_(200), rc.Right - rc.Left), FAutoItems, i);
+end;
+
+{ after a sort or a choice under a filter button: the rows that show, the Undo step, the screen }
+procedure TMainForm.Filtered(before: TSheetSnap; sorted: Boolean);
+begin
+  FStatus.RightText := IntToStr(ApplyFilters(ActiveSheet, FAutoArea)) + ' of ' + IntToStr(FAutoArea.Last - FAutoArea.Head) + ' rows shown';
+  { after a sort other rows may be hidden: that goes back together with the cells }
+  if before.ViewDiffers(ActiveSheet) then
+  begin
+    if sorted then FUndo.Keep('Sort', ActiveSheet, before, True) else FUndo.Keep('Filter', ActiveSheet, before);
+  end
+  else before.Free;
+  FGrid.SelectCell(FGrid.Row, FGrid.Col);
+  FCalc.RecalcChanged;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+end;
+
+procedure TMainForm.SortFiltered(descending: Boolean);
+var
+  keys: array[0..0] of TSortKeySpec;
+  g: TRange;
+  msg: string;
+  before: TSheetSnap;
+begin
+  before := FUndo.LayoutSnap(ActiveSheet);
+  { (a table's totals row stays where it is) }
+  g := NormRange(FAutoArea.Head, FAutoArea.C1, FAutoArea.Last, FAutoArea.C2);
+  keys[0].Col := FAutoCol;
+  keys[0].Descending := descending;
+  Remember('Sort', g.R1 - 1, g.C1 - 1, g.R2 - 1, g.C2 - 1);
+  msg := SortBlock(ActiveSheet, g, keys, True);
+  if msg <> '' then FStatus.RightText := msg;
+  FCalc.Recalc;
+  Filtered(before, True);
+end;
+
+procedure TMainForm.FilterColumn(const criterion: string; on_: Boolean);
+var
+  before: TSheetSnap;
+begin
+  before := FUndo.LayoutSnap(ActiveSheet);
+  SetAreaCriterion(ActiveSheet, FAutoArea, FAutoCol, criterion, on_);
+  Filtered(before, False);
+end;
+
+{ what the column of the last button holds, '' standing for blank cells, and which of it shows now }
+procedure TMainForm.ChoiceLists(values, ticked: TStrings);
+var
+  r: Integer;
+  criterion: string;
+begin
+  AreaValues(ActiveSheet, FAutoArea, FAutoCol, values);
+  for r := FAutoArea.Head + 1 to FAutoArea.Last do
+    if AutoText(ActiveSheet, r, FAutoCol) = '' then
+    begin
+      values.Add('');
+      Break;
+    end;
+  if AreaCriterion(ActiveSheet, FAutoArea, FAutoCol, criterion) and (Copy(criterion, 1, 1) <> AutoRule) then
+    ChoicesIn(criterion, ticked)
+  else ticked.Assign(values);
+end;
+
+{ the choice made: all of them is no filter at all }
+procedure TMainForm.ShowChosen(values, ticked: TStrings);
+begin
+  if ticked.Count = 0 then Exit;
+  if ticked.Count >= values.Count then FilterColumn('', False)
+  else FilterColumn(ChoiceOf(ticked), True);
+end;
+
+procedure TMainForm.ChooseSeveral;
+var
+  values, ticked: TStringList;
+begin
+  values := TStringList.Create;
+  ticked := TStringList.Create;
+  try
+    ChoiceLists(values, ticked);
+    if ChooseValuesDialog(Self, values, ticked) then ShowChosen(values, ticked);
+  finally
+    values.Free;
+    ticked.Free;
+  end;
+end;
+
+{ for a test: the button at (r, c) from 0, and these values ticked }
+procedure TMainForm.ChooseAt(r, c: Integer; const picked: array of string);
+var
+  values, ticked: TStringList;
+  i: Integer;
+begin
+  if not FilterAreaAt(ActiveSheet, r + 1, c + 1, FAutoArea) then Exit;
+  FAutoCol := c + 1;
+  values := TStringList.Create;
+  ticked := TStringList.Create;
+  try
+    ChoiceLists(values, ticked);
+    ticked.Clear;
+    for i := 0 to High(picked) do ticked.Add(picked[i]);
+    ShowChosen(values, ticked);
+  finally
+    values.Free;
+    ticked.Free;
+  end;
 end;
 
 procedure TMainForm.AutoPicked(Sender: TObject);
 var
   lay: TSheetLayout;
-  keys: array[0..0] of TSortKeySpec;
-  g: TRange;
-  msg: string;
-  before: TSheetSnap;
-  sorted: Boolean;
 begin
   lay := ActiveSheet.Layout;
   if FListCell then
@@ -4417,38 +4530,13 @@ begin
     Exit;
   end;
   if (FAutoList.Picked >= 0) and ((FAutoArea.Table >= 0) or lay.AutoOn) and (FAutoArea.Table <= High(lay.Tables)) then
-  begin
-    before := FUndo.LayoutSnap(ActiveSheet);
-    sorted := FAutoList.Picked <= 1;
     case FAutoList.Picked of
-      0, 1:
-        begin
-          { (a table's totals row stays where it is) }
-          g := NormRange(FAutoArea.Head, FAutoArea.C1, FAutoArea.Last, FAutoArea.C2);
-          keys[0].Col := FAutoCol;
-          keys[0].Descending := FAutoList.Picked = 1;
-          Remember('Sort', g.R1 - 1, g.C1 - 1, g.R2 - 1, g.C2 - 1);
-          msg := SortBlock(ActiveSheet, g, keys, True);
-          if msg <> '' then FStatus.RightText := msg;
-          FCalc.Recalc;
-        end;
-      2: SetAreaCriterion(ActiveSheet, FAutoArea, FAutoCol, '', False);
+      0, 1: SortFiltered(FAutoList.Picked = 1);
+      2: FilterColumn('', False);
+      3: ChooseSeveral;
     else
-      SetAreaCriterion(ActiveSheet, FAutoArea, FAutoCol, FAutoItems[FAutoList.Picked], True);
+      FilterColumn(FAutoItems[FAutoList.Picked], True);
     end;
-    FStatus.RightText := IntToStr(ApplyFilters(ActiveSheet, FAutoArea)) + ' of ' + IntToStr(FAutoArea.Last - FAutoArea.Head) + ' rows shown';
-    { after a sort other rows may be hidden: that goes back together with the cells }
-    if before.ViewDiffers(ActiveSheet) then
-    begin
-      if sorted then FUndo.Keep('Sort', ActiveSheet, before, True) else FUndo.Keep('Filter', ActiveSheet, before);
-    end
-    else before.Free;
-    FGrid.SelectCell(FGrid.Row, FGrid.Col);
-    FCalc.RecalcChanged;
-    Model.Changed;
-    Touch;
-    UpdateBar;
-  end;
   FGrid.SetFocus;
 end;
 

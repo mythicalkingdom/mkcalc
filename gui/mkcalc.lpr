@@ -765,6 +765,28 @@ begin
   MainForm.Run(cmNew);
 end;
 
+{ several values under one filter button }
+procedure ChooseChecks;
+var
+  sh: TSheet;
+begin
+  MainForm.Run(cmNew);
+  sh := MainForm.Workbook[MainForm.CurrentSheet];
+  Put(0, 0, 'Fruit'); Put(1, 0, 'fig'); Put(2, 0, 'date'); Put(3, 0, 'plum'); Put(5, 0, 'kiwi');
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Grid.SelectCell(5, 0, True);
+  MainForm.Run(cmAutoFilter);
+  MainForm.ChooseAt(0, 0, ['fig', 'plum', '']);
+  Check(sh.Layout.RowHidden(3) and sh.Layout.RowHidden(6) and not sh.Layout.RowHidden(2) and not sh.Layout.RowHidden(4)
+    and not sh.Layout.RowHidden(5) and (MainForm.Grid.Model.CellButton(0, 0) = 2), 'two values and the blanks show');
+  MainForm.Run(cmUndo);
+  Check(not sh.Layout.RowHidden(3) and not sh.Layout.RowHidden(6) and (MainForm.Grid.Model.CellButton(0, 0) = 1), 'Undo shows all again');
+  MainForm.Run(cmRedo);
+  MainForm.ChooseAt(0, 0, ['fig', 'date', 'plum', 'kiwi', '']);
+  Check(not sh.Layout.RowHidden(3) and (sh.Layout.AutoCrit(1) < 0), 'ticking everything is no filter');
+  MainForm.Run(cmNew);
+end;
+
 procedure TableChecks;
 var
   ts: TTableSettings;
@@ -2271,6 +2293,7 @@ begin
     PageSetupChecks;
     TableChecks;
     CarryChecks;
+    ChooseChecks;
     if Shot <> '' then Snap(Shot);
     WriteLn(Total - Fails, '/', Total, ' checks passed');
     MainForm.Free;
