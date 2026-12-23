@@ -129,11 +129,11 @@ begin
   for k := 0 to 3 do begin keep[k] := Boxes[k].ItemIndex; Boxes[k].Clear; end;
   for s in Def.RowFields do Boxes[Rows_].Add(s);
   for s in Def.ColFields do Boxes[Cols_].Add(s);
-  for i := 0 to High(Def.Values) do Boxes[Vals_].Add(PivotFuncNames[Def.Values[i].Func] + ' of ' + Def.Values[i].Field);
+  for i := 0 to High(Def.Values) do Boxes[Vals_].Add(PivotValueTitle(Def.Values[i]));
   for i := 0 to High(Def.Filters) do
   begin
     s := Def.Filters[i].Field;
-    if Def.Filters[i].Hidden <> #1 then s := s + '  (some)' else s := s + '  (all)';
+    if Def.Filters[i].Hidden <> PivotAllItems then s := s + '  (some)' else s := s + '  (all)';
     Boxes[Filts_].Add(s);
   end;
   for k := 0 to 3 do
@@ -157,7 +157,7 @@ begin
   Preview;
 end;
 
-{ a filter that leaves nothing out is marked with #1, as '' stands for the empty item }
+{ filters that leave nothing out are dropped }
 function Tidy(const def: TPivotDef): TPivotDef;
 var
   i, n: Integer;
@@ -166,7 +166,7 @@ begin
   Result.Filters := nil;
   n := 0;
   for i := 0 to High(def.Filters) do
-    if def.Filters[i].Hidden <> #1 then
+    if def.Filters[i].Hidden <> PivotAllItems then
     begin
       SetLength(Result.Filters, n + 1);
       Result.Filters[n] := def.Filters[i];
@@ -248,6 +248,7 @@ begin
     n := Length(Def.Values);
     SetLength(Def.Values, n + 1);
     Def.Values[n].Field := field;
+    Def.Values[n].Title := '';
     if numbers > 0 then Def.Values[n].Func := pfSum else Def.Values[n].Func := pfCount;
     FillBoxes;
     Boxes[Vals_].ItemIndex := n;
@@ -269,7 +270,7 @@ begin
       begin
         SetLength(Def.Filters, n + 1);
         Def.Filters[n].Field := field;
-        Def.Filters[n].Hidden := #1;
+        Def.Filters[n].Hidden := PivotAllItems;
       end;
     end;
     FillBoxes;
@@ -329,6 +330,7 @@ begin
   i := Boxes[Vals_].ItemIndex;
   if (i < 0) or (i > High(Def.Values)) or (CFunc.ItemIndex < 0) then exit;
   Def.Values[i].Func := TPivotFunc(CFunc.ItemIndex);
+  Def.Values[i].Title := '';
   FillBoxes;
   Preview;
 end;
@@ -353,7 +355,7 @@ begin
   f := TForm.CreateNew(Self);
   try
     PivotItems(Book.ById(Def.SourceSheet), Def, Def.Filters[i].Field, names);
-    if Def.Filters[i].Hidden <> #1 then
+    if Def.Filters[i].Hidden <> PivotAllItems then
       for s in Def.Filters[i].Hidden.Split([#10]) do hidden.Add(s);
     if Def.Filters[i].Hidden = '' then hidden.Add('');
     f.Scaled := False;
@@ -385,7 +387,7 @@ begin
         s := s + names[k];
         Inc(n);
       end;
-    if n = 0 then s := #1;
+    if n = 0 then s := PivotAllItems;
     Def.Filters[i].Hidden := s;
     FillBoxes;
     Preview;

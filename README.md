@@ -49,8 +49,10 @@ a new sheet or at a cell you name. It is made of ordinary cells, so formulas and
 After the data changes, use **Data > Refresh Pivot Table**; rows added inside the block are included, rows typed below it
 are not (open the table again and widen *Data*). *Pivot Table...* with the cursor in a table edits it.
 
-Pivot tables are saved in `.ods` files, which LibreOffice also reads. Saving as `.xlsx` keeps only the cells, and pivot
-tables in an Excel file are not read yet.
+Pivot tables are saved in `.ods` and `.xlsx` files. Excel builds the table again, in its own layout, when it opens a file
+mkcalc saved. Pivot tables from Excel files can be refreshed and edited. One that uses something mkcalc does not have
+(grouped dates, calculated fields, percentages, outside data, value or label filters) stays as plain cells, and the message
+on opening says why; saving such a workbook as `.xlsx` drops that pivot table but keeps its cells.
 
 ## Named ranges
 
@@ -81,8 +83,8 @@ without knowing. Comments (as cell notes), hidden rows and columns, and AutoFilt
 kept. Links, pictures, shapes, and names that are not cells are neither shown nor usable here, but are held while the file
 is open and written back when you save as XLSX (they move with rows and columns); saving as another format asks first.
 Macros are
-never run; they are kept and written back when you save as `.xlsm` (buttons and other form controls are not). Pivot tables
-from Excel are not kept.
+never run; they are kept and written back when you save as `.xlsm` (buttons and other form controls are not). See *Pivot tables* above for
+those.
 
 In formulas `DATE` takes the full year and `YEAR` gives it, as in Excel and LibreOffice.
 

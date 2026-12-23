@@ -3438,8 +3438,8 @@ begin
   if (FBook.Macros <> '') and (ext <> '.xlsm') and (not FQueryNoAsk) and
      (MessageDlg('Save', 'This workbook has macros. Only a .xlsm file keeps them; saved as this kind of file they are lost.' +
        LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
-  if (ext <> '.ods') and HasPivots(FBook) and (not FQueryNoAsk) and
-     (MessageDlg('Save', 'Only a .ods file keeps pivot tables so far. In this kind of file their cells are saved, but they can no ' +
+  if (ext <> '.ods') and (ext <> '.xlsx') and (ext <> '.xlsm') and HasPivots(FBook) and (not FQueryNoAsk) and
+     (MessageDlg('Save', 'Only .ods and .xlsx files keep pivot tables. In this kind of file their cells are saved, but they can no ' +
        'longer be refreshed.' + LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
   if (ext <> '.xlsx') and (ext <> '.xlsm') and HoldsForExcel(FBook) and (not FQueryNoAsk) and
      (MessageDlg('Save', 'The Excel file this came from holds things mkcalc can only write back to .xlsx (links, pictures or names that are not cells); ' +
@@ -4206,7 +4206,8 @@ begin
     begin
       FUndo.AddedSheet('Pivot Table', sh);
       RebuildSheets(FBook.Count - 1);
-      def.R := 1;
+      { Excel shows the filters above a table: the rows for them are left free }
+      if PivotPageCount(def) > 0 then def.R := PivotPageCount(def) + 2 else def.R := 1;
       def.C := 1;
       ApplyPivot(-1, def, 'Pivot Table', False);
     end;

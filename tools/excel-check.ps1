@@ -16,6 +16,13 @@ try {
       $wb = $xl.Workbooks.Open($local, 0, $true)
       say "OPENED $($f.Name)"
       foreach ($ws in $wb.Worksheets) {
+        foreach ($pt in $ws.PivotTables()) {
+          try {
+            $r = $pt.TableRange2
+            say "  $($ws.Name) pivot '$($pt.Name)' at $($r.Address())"
+            foreach ($row in $r.Rows) { say ("    " + (($row.Cells | ForEach-Object { $_.Text }) -join ' | ')) }
+          } catch { say "    pivot: $($_.Exception.Message)" }
+        }
         $n = 0
         foreach ($co in $ws.ChartObjects()) {
           $n++
