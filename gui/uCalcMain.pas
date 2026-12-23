@@ -115,6 +115,7 @@ type
     FClipRange: TRange;
     FClipText: string;
     FClipCut: Boolean;
+    FClipDoc: TObject;           { the workbook (TDocState) it was copied in }
     FChartClip: TChartDef;       { a copied chart }
     FHasChartClip: Boolean;
     procedure ParkDocument;
@@ -261,6 +262,9 @@ type
     procedure CopySelection(cut: Boolean);
     procedure PasteClipboard;
     procedure PasteInternal;
+    function ClipBook(out book: TWorkbook; out fileName: string): Boolean;
+    function ClipElsewhere: Boolean;
+    function PasteAcross(const what: string; r, c: Integer; asValues, formats, contents, transposed: Boolean): Integer;
     procedure PasteSpecial;
     procedure ClearSelection;
     procedure ApplyStyle(Cmd: TCmd);
@@ -1773,7 +1777,7 @@ begin
   if FGrid.Editing then FGrid.CancelEdit;
   SelectDocument(i);
   if not Confirm then Exit;
-  FClipSheet := nil;                  { it may be a sheet of the workbook that goes }
+  if FClipDoc = TObject(FDocs[i]) then FClipSheet := nil;      { what was copied goes with its workbook }
   if FDocs.Count = 1 then
   begin
     NewDocument;
@@ -1950,6 +1954,7 @@ begin
   FCalc.Free;
   FBook.Free;
   FBook := book;
+  if (FDoc < FDocs.Count) and (FClipDoc = TObject(FDocs[FDoc])) then FClipSheet := nil;
   while FSources.Count > 0 do begin TObject(FSources[0]).Free; FSources.Delete(0); end;
   FCalc := TCalc.CreateBook(FBook);
   FCalc.Recalc;
@@ -2574,6 +2579,83 @@ begin
   FClipSheet := ActiveSheet;
   FClipRange := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
   FClipCut := cut;
+  FClipDoc := TObject(FDocs[FDoc]);
+end;
+
+{ the workbook what was copied is in, if it is still open and still has that sheet }
+function TMainForm.ClipBook(out book: TWorkbook; out fileName: string): Boolean;
+var
+  i: Integer;
+begin
+  book := nil;
+  fileName := '';
+  Result := False;
+  if FClipSheet = nil then Exit;
+  i := FDocs.IndexOf(Pointer(FClipDoc));
+  if i < 0 then Exit;
+  if i = FDoc then begin book := FBook; fileName := FFile; end
+  else begin book := TDocState(FDocs[i]).Book; fileName := TDocState(FDocs[i]).FileName; end;
+  Result := book.IndexOf(FClipSheet) >= 0;
+end;
+
+function TMainForm.ClipElsewhere: Boolean;
+var
+  book: TWorkbook;
+  fn: string;
+begin
+  Result := ClipBook(book, fn) and (book <> FBook);
+end;
+
+{ pastes what was copied in another workbook, with its top left at (r, c).  Returns how many formulas became values }
+function TMainForm.PasteAcross(const what: string; r, c: Integer; asValues, formats, contents, transposed: Boolean): Integer;
+var
+  a: TAcrossCopy;
+  i, j, h, w, tr, tc, rh, rw: Integer;
+  src: TDocState;
+  fn: string;
+begin
+  Result := -1;
+  if not ClipBook(a.SrcBook, fn) then Exit;
+  h := FClipRange.R2 - FClipRange.R1 + 1;
+  w := FClipRange.C2 - FClipRange.C1 + 1;
+  if transposed then begin rh := w; rw := h; end else begin rh := h; rw := w; end;
+  if (r + rh - 1 > MaxRow) or (c + rw - 1 > MaxCol) then begin FStatus.RightText := 'That does not fit on the sheet'; Exit; end;
+  Remember(what, r - 1, c - 1, r - 2 + rh, c - 2 + rw);
+  a.DstBook := FBook;
+  a.SrcSheet := FClipSheet;
+  a.DstSheet := ActiveSheet;
+  a.SrcFile := fn;
+  a.DstFile := FFile;
+  a.Cell := FClipRange;
+  a.AsValues := asValues;
+  a.KeptAsValue := 0;
+  for i := 0 to h - 1 do
+    for j := 0 to w - 1 do
+    begin
+      if transposed then begin tr := r + j; tc := c + i; end
+      else begin tr := r + i; tc := c + j; end;
+      if contents then CopyCellAcross(a, FClipRange.R1 + i, FClipRange.C1 + j, tr, tc);
+      { a style is a number of its own workbook's table: hand over what it says }
+      if formats then ActiveSheet.Layout.SetStyle(tr, tc, FClipSheet.Layout.StyleOf(FClipRange.R1 + i, FClipRange.C1 + j));
+    end;
+  FBook.Activate;
+  Result := a.KeptAsValue;
+  if FClipCut then
+  begin
+    { a cut: the source is cleared, and that is undone over there }
+    src := TDocState(FClipDoc);
+    src.Book.Activate;
+    if src.Undo <> nil then src.Undo.Remember(what, FClipSheet, FClipRange);
+    ClearBlock(FClipSheet, FClipRange);
+    src.Calc.Recalc;
+    src.Modified := True;
+    FBook.Activate;
+    FClipSheet := nil;
+  end;
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
 end;
 
 procedure TMainForm.PasteInternal;
@@ -2586,6 +2668,12 @@ begin
   c := FGrid.Col + 1;
   h := FClipRange.R2 - FClipRange.R1 + 1;
   w := FClipRange.C2 - FClipRange.C1 + 1;
+  if ClipElsewhere then
+  begin
+    i := PasteAcross('Paste', r, c, False, True, True, False);
+    if i > 0 then FStatus.RightText := IntToStr(i) + ' formulas were pasted as values: save the workbook they came from to link to it';
+    Exit;
+  end;
   if FClipCut and (FClipSheet = ActiveSheet) then
   begin
     RememberAll('Paste');
@@ -2622,8 +2710,10 @@ procedure TMainForm.PasteSpecial;
 var
   what: TPasteWhat;
   tr: Boolean;
+  book: TWorkbook;
+  fn: string;
 begin
-  if (FClipSheet = nil) or (FBook.IndexOf(FClipSheet) < 0) then
+  if not ClipBook(book, fn) then
   begin
     FStatus.RightText := 'Copy some cells first (Paste Special works with cells copied in this program)';
     Exit;
@@ -2638,8 +2728,16 @@ var
   msg: string;
   one: TRange;
 begin
-  if (FClipSheet = nil) or (FBook.IndexOf(FClipSheet) < 0) then Exit;
   r := FGrid.Row + 1;
+  if ClipElsewhere then
+  begin
+    { a cut counts as a copy here too }
+    FClipCut := False;
+    i := PasteAcross('Paste Special', r, FGrid.Col + 1, what = pwValues, what in [pwAll, pwFormats], what <> pwFormats, tr);
+    if i > 0 then FStatus.RightText := IntToStr(i) + ' formulas were pasted as values: save the workbook they came from to link to it';
+    Exit;
+  end;
+  if (FClipSheet = nil) or (FBook.IndexOf(FClipSheet) < 0) then Exit;
   c := FGrid.Col + 1;
   h := FClipRange.R2 - FClipRange.R1 + 1;
   w := FClipRange.C2 - FClipRange.C1 + 1;
@@ -2672,7 +2770,8 @@ end;
 
 procedure TMainForm.PasteClipboard;
 var
-  txt: string;
+  book: TWorkbook;
+  fn, txt: string;
   opt: TCsvOptions;
   n, nr, nc, i, j, k, p: Integer;
 begin
@@ -2685,7 +2784,7 @@ begin
   txt := Clipboard.AsText;
   if txt = '' then Exit;
   { what this program copied itself: formulas shift like copying in a sheet, with the looks of the cells }
-  if (txt = FClipText) and (FClipSheet <> nil) and (FBook.IndexOf(FClipSheet) >= 0) then
+  if (txt = FClipText) and ClipBook(book, fn) then
   begin
     PasteInternal;
     Exit;

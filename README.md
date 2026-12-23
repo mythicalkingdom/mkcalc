@@ -50,7 +50,11 @@ and a formula you type that names a closed file reads it then. A closed file is 
 workbook that reads it. Excel and LibreOffice links are read and written in `.xlsx` and `.ods`. Not yet: named ranges of
 another workbook, and `INDIRECT` across workbooks.
 
-Cells copied from one tab paste into another as plain text.
+Cells copied or cut in one tab paste into another with their formulas, fonts, fills, borders and number formats. A formula
+reads the same places relative to its new cell; what it reads on another sheet of the workbook it came from becomes a
+link back to that file (or, if that was never saved, the cell gets the value). A range name the other sheet lacks comes
+with its cells, or is written out as a link. Column widths, merged cells, notes, validation and conditional formats do
+not come along. A cut clears the source; each workbook has its own Undo for its half.
 
 ## Printing and zoom
 
