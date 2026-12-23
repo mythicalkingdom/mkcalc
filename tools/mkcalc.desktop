@@ -2,10 +2,10 @@
 Type=Application
 Name=mkcalc
 GenericName=Spreadsheet
-Comment=A spreadsheet that saves OpenDocument (.ods) and reads and writes Excel (.xlsx) and CSV
+Comment=A spreadsheet that saves OpenDocument (.ods) and reads and writes Excel (.xlsx, .xlsm) and CSV
 Exec=mkcalc %F
 Icon=mkcalc
 Terminal=false
 Categories=Office;Spreadsheet;
 MimeType=application/vnd.oasis.opendocument.spreadsheet;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;text/csv;
-Keywords=spreadsheet;ods;xlsx;csv;calc;
+Keywords=spreadsheet;ods;xlsx;xlsm;csv;calc;

@@ -68,7 +68,9 @@ Opening an XLSX file says what it holds that mkcalc does not keep or cannot use,
 without knowing. Comments (as cell notes), hidden rows and columns, and AutoFilter with one chosen value a column are
 kept. Links, pictures, shapes, and names that are not cells are neither shown nor usable here, but are held while the file
 is open and written back when you save as XLSX (they move with rows and columns); saving as another format asks first.
-Pivot tables and macros are not kept.
+Macros are
+never run; they are kept and written back when you save as `.xlsm` (buttons and other form controls are not). Pivot tables
+are not kept.
 
 In formulas `DATE` takes the full year and `YEAR` gives it, as in Excel and LibreOffice.
 

@@ -2384,7 +2384,7 @@ var
 begin
   d := TOpenDialog.Create(Self);
   try
-    d.Filter := 'Spreadsheets (*.ods;*.xlsx;*.csv;*.tsv;*.txt)|*.ods;*.xlsx;*.csv;*.tsv;*.txt|All files|*';
+    d.Filter := 'Spreadsheets (*.ods;*.xlsx;*.xlsm;*.csv;*.tsv;*.txt)|*.ods;*.xlsx;*.xlsm;*.csv;*.tsv;*.txt|All files|*';
     d.InitialDir := GetSetting('dir', GetUserDir);
     if d.Execute then StartWindow(d.FileName);
   finally
@@ -3383,8 +3383,9 @@ begin
   begin
     d := TSaveDialog.Create(Self);
     try
-      d.Filter := 'OpenDocument spreadsheet (*.ods)|*.ods|Excel workbook (*.xlsx)|*.xlsx|Comma separated text (*.csv)|*.csv|Tab separated text (*.tsv)|*.tsv';
+      d.Filter := 'OpenDocument spreadsheet (*.ods)|*.ods|Excel workbook (*.xlsx)|*.xlsx|Excel workbook with macros (*.xlsm)|*.xlsm|Comma separated text (*.csv)|*.csv|Tab separated text (*.tsv)|*.tsv';
       d.DefaultExt := 'ods';
+      if FBook.Macros <> '' then begin d.FilterIndex := 3; d.DefaultExt := 'xlsm'; end;
       d.Options := d.Options + [ofOverwritePrompt];
       if fn <> '' then d.FileName := ChangeFileExt(ExtractFileName(fn), '');
       d.InitialDir := GetSetting('dir', GetUserDir);
@@ -3414,12 +3415,15 @@ begin
   Result := False;
   fn := fn0;
   ext := LowerCase(ExtractFileExt(fn));
-  if (ext <> '.xlsx') and HoldsForExcel(FBook) and (not FQueryNoAsk) and
+  if (FBook.Macros <> '') and (ext <> '.xlsm') and (not FQueryNoAsk) and
+     (MessageDlg('Save', 'This workbook has macros. Only a .xlsm file keeps them; saved as this kind of file they are lost.' +
+       LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
+  if (ext <> '.xlsx') and (ext <> '.xlsm') and HoldsForExcel(FBook) and (not FQueryNoAsk) and
      (MessageDlg('Save', 'The Excel file this came from holds things mkcalc can only write back to .xlsx (links, pictures or names that are not cells); ' +
        'saved as this kind of file they are lost.' + LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
   try
     FCalc.Recalc;
-    if ext = '.xlsx' then SaveXlsx(FBook, fn)
+    if (ext = '.xlsx') or (ext = '.xlsm') then SaveXlsx(FBook, fn)
     else if (ext = '.csv') or (ext = '.tsv') then
     begin
       txt := TStringList.Create;
@@ -3486,7 +3490,7 @@ begin
     book := TWorkbook.Create;
     book.Add('Sheet1');
     try
-      if ext = '.xlsx' then
+      if (ext = '.xlsx') or (ext = '.xlsm') then
       begin
         skipped := TStringList.Create;
         try
@@ -3541,7 +3545,7 @@ begin
   if not Confirm then Exit;
   d := TOpenDialog.Create(Self);
   try
-    d.Filter := 'Spreadsheets (*.ods;*.xlsx;*.csv;*.tsv;*.txt)|*.ods;*.xlsx;*.csv;*.tsv;*.txt|All files|*';
+    d.Filter := 'Spreadsheets (*.ods;*.xlsx;*.xlsm;*.csv;*.tsv;*.txt)|*.ods;*.xlsx;*.xlsm;*.csv;*.tsv;*.txt|All files|*';
     d.InitialDir := GetSetting('dir', GetUserDir);
     if d.Execute then OpenUser(d.FileName);
   finally
@@ -3666,7 +3670,7 @@ begin
       begin
         CloseFlatPopups;
         AboutDialog(Self, VERSION, 'mkcalc', 'github.com/mythicalkingdom/mkcalc',
-          'A spreadsheet that saves OpenDocument (.ods) and reads and writes Excel (.xlsx), CSV and tab separated text. ' +
+          'A spreadsheet that saves OpenDocument (.ods) and reads and writes Excel (.xlsx, .xlsm), CSV and tab separated text. ' +
           'OpenFormula, with the engine of mkspread (mksheet). Drawn with BGRABitmap on Lazarus.');
       end;
     cmZoomIn, cmZoomOut, cmZoom50, cmZoom75, cmZoom100, cmZoom125, cmZoom150, cmZoom200:
