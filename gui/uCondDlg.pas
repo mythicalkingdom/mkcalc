@@ -349,7 +349,12 @@ begin
       begin
         q.V1 := '';
         q.V2 := '';
-        if f.Kept.Op = q.Op then q.Stops := f.Kept.Stops;
+        if f.Kept.Op = q.Op then
+        begin
+          q.Stops := f.Kept.Stops;
+          q.Reverse := f.Kept.Reverse;
+          q.HideValue := f.Kept.HideValue;
+        end;
         if (q.Op = coIcons) and (IconCount(f.Style.ItemIndex) <> IconCount(f.Kept.IconSet)) then q.Stops := '';
         case q.Op of
           coScale:

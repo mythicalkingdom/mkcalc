@@ -3405,6 +3405,9 @@ begin
   Result := False;
   fn := fn0;
   ext := LowerCase(ExtractFileExt(fn));
+  if (ext <> '.xlsx') and (Length(FBook.KeptNames) > 0) and (not FQueryNoAsk) and
+     (MessageDlg('Save', 'The Excel file this came from holds names that are not cells. mkcalc can write them back to .xlsx only; ' +
+       'saved as this kind of file they are lost.' + LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
   try
     FCalc.Recalc;
     if ext = '.xlsx' then SaveXlsx(FBook, fn)
@@ -3453,7 +3456,7 @@ end;
 procedure TMainForm.SayLeftOut(data: PtrInt);
 begin
   if FLeftOut = '' then Exit;
-  MessageDlg('Open', 'This Excel workbook holds things mkcalc does not keep:' + LineEnding + FLeftOut + LineEnding + LineEnding +
+  MessageDlg('Open', 'This Excel workbook holds things mkcalc does not keep or cannot use:' + LineEnding + FLeftOut + LineEnding + LineEnding +
     'Saving over the file would remove them or change them. To keep the original, use Save As with a new name.', mtWarning, [mbOK], 0);
 end;
 
