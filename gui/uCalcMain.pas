@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -3070,7 +3070,9 @@ var
   a: TAcrossCopy;
   i, j, h, w, tr, tc, rh, rw: Integer;
   src: TDocState;
-  fn: string;
+  fn, msg: string;
+  carry: TCarry;
+  into: TRange;
 begin
   Result := -1;
   if not ClipBook(a.SrcBook, fn) then Exit;
@@ -3078,7 +3080,18 @@ begin
   w := FClipRange.C2 - FClipRange.C1 + 1;
   if transposed then begin rh := w; rw := h; end else begin rh := h; rw := w; end;
   if (r + rh - 1 > MaxRow) or (c + rw - 1 > MaxCol) then begin FStatus.RightText := 'That does not fit on the sheet'; Exit; end;
-  Remember(what, r - 1, c - 1, r - 2 + rh, c - 2 + rw);
+  { what else is to come: merged areas and rules of the formats, validation and notes only with everything }
+  carry := [];
+  if formats then carry := CarryLooks;
+  if formats and contents and not asValues then carry := CarryAll;
+  into := NormRange(r, c, r + rh - 1, c + rw - 1);
+  if carry <> [] then
+  begin
+    msg := CarryRefusal(FClipSheet, FClipRange, ActiveSheet, r, c, transposed, False);
+    if msg <> '' then begin MessageDlg(what, msg + '.', mtInformation, [mbOK], 0); Exit; end;
+  end;
+  if (carry <> []) and (HasCarried(FClipSheet, FClipRange) or HasCarried(ActiveSheet, into)) then RememberAll(what)
+  else Remember(what, r - 1, c - 1, r - 2 + rh, c - 2 + rw);
   a.DstBook := FBook;
   a.SrcSheet := FClipSheet;
   a.DstSheet := ActiveSheet;
@@ -3098,13 +3111,18 @@ begin
     end;
   FBook.Activate;
   Result := a.KeptAsValue;
+  if carry <> [] then CarryExtras(FClipSheet, FClipRange, ActiveSheet, r, c, transposed, False, carry);
   if FClipCut then
   begin
     { a cut: the source is cleared, and that is undone over there }
     src := TDocState(FClipDoc);
     src.Book.Activate;
-    if src.Undo <> nil then src.Undo.Remember(what, FClipSheet, FClipRange);
+    if src.Undo <> nil then
+      if HasCarried(FClipSheet, FClipRange) then src.Undo.RememberAll(what, FClipSheet)
+      else src.Undo.Remember(what, FClipSheet, FClipRange);
     ClearBlock(FClipSheet, FClipRange);
+    { (what came is here already: this only takes it off the source) }
+    TakeCarried(FClipSheet, FClipRange);
     src.Calc.Recalc;
     src.Modified := True;
     FBook.Activate;
@@ -3132,6 +3150,8 @@ begin
     if i > 0 then FStatus.RightText := IntToStr(i) + ' formulas were pasted as values: save the workbook they came from to link to it';
     Exit;
   end;
+  msg := CarryRefusal(FClipSheet, FClipRange, ActiveSheet, r, c, False, FClipCut);
+  if msg <> '' then begin MessageDlg('Paste', msg + '.', mtInformation, [mbOK], 0); Exit; end;
   if FClipCut and (FClipSheet = ActiveSheet) then
   begin
     RememberAll('Paste');
@@ -3139,8 +3159,18 @@ begin
   end
   else
   begin
-    Remember('Paste', r - 1, c - 1, r - 2 + h, c - 2 + w);
-    if FClipCut and (FUndo <> nil) then FUndo.RememberAlso('Paste', FClipSheet, FClipRange);   { the source is cleared too }
+    { an area kept for Undo holds cells and looks only: merged areas and rules need the sheet whole }
+    if HasCarried(FClipSheet, FClipRange) or HasCarried(ActiveSheet, NormRange(r, c, r + h - 1, c + w - 1)) then
+    begin
+      RememberAll('Paste');
+      if FClipCut and (FClipSheet <> ActiveSheet) and (FUndo <> nil) then
+        FUndo.Keep('Paste', FClipSheet, TSheetSnap.TakeAll(FClipSheet), True);
+    end
+    else
+    begin
+      Remember('Paste', r - 1, c - 1, r - 2 + h, c - 2 + w);
+      if FClipCut and (FUndo <> nil) then FUndo.RememberAlso('Paste', FClipSheet, FClipRange);   { the source is cleared too }
+    end;
   end;
   SetLength(st, h * w);
   for i := 0 to h - 1 do
@@ -3156,6 +3186,7 @@ begin
         for j := 0 to w - 1 do ActiveSheet.Layout.SetStyleIndex(r + i, c + j, st[i * w + j]);
   end;
   if msg <> '' then begin MessageDlg('Paste', msg, mtInformation, [mbOK], 0); Exit; end;
+  CarryExtras(FClipSheet, FClipRange, ActiveSheet, r, c, False, FClipCut, CarryAll);
   if FClipCut then FClipSheet := nil;
   FCalc.Recalc;
   Model.Changed;
@@ -3184,7 +3215,8 @@ procedure TMainForm.PasteSpecialWith(what: TPasteWhat; tr: Boolean);
 var
   r, c, i, j, h, w, rh, rw: Integer;
   msg: string;
-  one: TRange;
+  one, into: TRange;
+  carry: TCarry;
 begin
   r := FGrid.Row + 1;
   if ClipElsewhere then
@@ -3201,7 +3233,17 @@ begin
   w := FClipRange.C2 - FClipRange.C1 + 1;
   if tr then begin rh := w; rw := h; end else begin rh := h; rw := w; end;
   if (r + rh - 1 > MaxRow) or (c + rw - 1 > MaxCol) then begin FStatus.RightText := 'That does not fit on the sheet'; Exit; end;
-  Remember('Paste Special', r - 1, c - 1, r - 2 + rh, c - 2 + rw);
+  carry := [];
+  if what = pwAll then carry := CarryAll;
+  if what = pwFormats then carry := CarryLooks;
+  into := NormRange(r, c, r + rh - 1, c + rw - 1);
+  if carry <> [] then
+  begin
+    msg := CarryRefusal(FClipSheet, FClipRange, ActiveSheet, r, c, tr, False);
+    if msg <> '' then begin MessageDlg('Paste Special', msg + '.', mtInformation, [mbOK], 0); Exit; end;
+  end;
+  if (carry <> []) and (HasCarried(FClipSheet, FClipRange) or HasCarried(ActiveSheet, into)) then RememberAll('Paste Special')
+  else Remember('Paste Special', r - 1, c - 1, r - 2 + rh, c - 2 + rw);
   msg := '';
   for i := 0 to h - 1 do
     for j := 0 to w - 1 do
@@ -3220,6 +3262,7 @@ begin
       end;
     end;
   if msg <> '' then begin MessageDlg('Paste Special', msg, mtInformation, [mbOK], 0); Exit; end;
+  if carry <> [] then CarryExtras(FClipSheet, FClipRange, ActiveSheet, r, c, tr, False, carry);
   FCalc.Recalc;
   Model.Changed;
   Touch;

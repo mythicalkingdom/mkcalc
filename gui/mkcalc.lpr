@@ -665,6 +665,106 @@ begin
   DeleteFile(Dir + 'rec.ods');
 end;
 
+{ merged areas, rules and notes go with copied and cut cells }
+procedure CarryChecks;
+var
+  sh, other: TSheet;
+  cf: TCondRule;
+  va: TValRule;
+  single: Boolean;
+
+  procedure Build;
+  begin
+    MainForm.Run(cmNew);
+    sh := MainForm.Workbook[MainForm.CurrentSheet];
+    Put(0, 0, '5'); Put(1, 0, '7'); Put(0, 1, 'x');
+    cf := Default(TCondRule);
+    cf.R1 := 1; cf.C1 := 1; cf.R2 := 2; cf.C2 := 1;
+    cf.Op := 13; cf.V1 := '=A1>6';
+    cf.BackColor := $FF0000; cf.FontColor := -1;
+    sh.Layout.AddCond(cf);
+    va := Default(TValRule);
+    va.R1 := 1; va.C1 := 1; va.R2 := 1; va.C2 := 1;
+    va.Kind := 1; va.Op := 4; va.V1 := '0';
+    sh.Layout.AddVal(va);
+    sh.Layout.SetNote(1, 1, 'hello');
+    sh.Layout.AddMerge(1, 2, 1, 3);
+    MainForm.Grid.SelectCell(0, 0);
+    MainForm.Grid.SelectCell(1, 2, True);
+  end;
+
+  { the four things at row r, column c }
+  function There(s: TSheet; r, c: Integer): Boolean;
+  var
+    i: Integer;
+    m: TMerge;
+    rule: Boolean;
+  begin
+    rule := False;
+    for i := 0 to s.Layout.CondCount - 1 do
+      with s.Layout.Cond(i) do
+        if (R1 <= r) and (R2 >= r + 1) and (C1 = c) then rule := True;
+    Result := rule and (s.Layout.ValAt(r, c) >= 0) and (s.Layout.NoteAt(r, c) = 'hello') and s.Layout.MergeAt(r, c + 1, m)
+      and (m.C2 = c + 2);
+  end;
+
+begin
+  single := MainForm.SingleDocument;
+  Build;
+  MainForm.Run(cmCopy);
+  MainForm.Grid.SelectCell(4, 4);
+  MainForm.Run(cmPaste);
+  Check(There(sh, 5, 5) and There(sh, 1, 1), 'a paste brings merged cells, rules and the note');
+  Check((sh.Layout.CondCount = 2) and (sh.Layout.Cond(1).V1 = '=E5>6'), 'and the rule''s formula moves with it');
+  MainForm.Run(cmUndo);
+  Check(not There(sh, 5, 5) and (sh.Layout.CondCount = 1) and (sh.Layout.MergeCount = 1) and There(sh, 1, 1), 'Undo takes them back');
+  { pasting just below joins the rule instead of adding one }
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Grid.SelectCell(1, 2, True);
+  MainForm.Run(cmCopy);
+  MainForm.Grid.SelectCell(2, 0);
+  MainForm.Run(cmPaste);
+  Check((sh.Layout.CondCount = 1) and (sh.Layout.Cond(0).R2 = 4), 'a rule pasted beside itself becomes one range');
+  Build;
+  MainForm.Run(cmCut);
+  MainForm.Grid.SelectCell(4, 4);
+  MainForm.Run(cmPaste);
+  Check(There(sh, 5, 5) and (sh.Layout.CondCount = 1) and (sh.Layout.ValCount = 1) and (sh.Layout.NoteCount = 1)
+    and (sh.Layout.MergeCount = 1), 'a cut takes them along');
+  MainForm.Run(cmUndo);
+  Check(There(sh, 1, 1) and (sh.Layout.MergeCount = 1) and (sh.Layout.NoteCount = 1), 'and Undo puts them back');
+  Build;
+  MainForm.Run(cmCopy);
+  MainForm.Grid.SelectCell(4, 4);
+  MainForm.PasteSpecialWith(pwFormats, False);
+  Check((sh.Layout.CondCount = 2) and (sh.Layout.MergeCount = 2) and (sh.Layout.ValCount = 1) and (sh.Layout.NoteCount = 1),
+    'Paste Special, formats: merged cells and conditional formats only');
+  { into another tab }
+  MainForm.SingleDocument := False;
+  Build;
+  other := sh;
+  MainForm.Run(cmCopy);
+  MainForm.Run(cmNew);
+  sh := MainForm.Workbook[MainForm.CurrentSheet];
+  MainForm.Grid.SelectCell(2, 2);
+  MainForm.Run(cmPaste);
+  Check((sh <> other) and There(sh, 3, 3), 'pasted into another workbook''s tab they come too');
+  MainForm.Run(cmUndo);
+  Check((sh.Layout.CondCount = 0) and (sh.Layout.MergeCount = 0) and (sh.Layout.NoteCount = 0), 'and Undo there');
+  MainForm.SelectDocument(MainForm.DocIndex - 1);
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Grid.SelectCell(1, 2, True);
+  MainForm.Run(cmCut);
+  MainForm.SelectDocument(MainForm.DocIndex + 1);
+  MainForm.Grid.SelectCell(2, 2);
+  MainForm.Run(cmPaste);
+  Check(There(sh, 3, 3) and (other.Layout.CondCount = 0) and (other.Layout.MergeCount = 0) and (other.Layout.NoteCount = 0)
+    and (other.Layout.ValCount = 0), 'a cut to another tab takes them off the source');
+  while MainForm.DocCount > 1 do MainForm.CloseDocument(MainForm.DocCount - 1);
+  MainForm.SingleDocument := single;
+  MainForm.Run(cmNew);
+end;
+
 procedure TableChecks;
 var
   ts: TTableSettings;
@@ -2170,6 +2270,7 @@ begin
     RecoveryChecks;
     PageSetupChecks;
     TableChecks;
+    CarryChecks;
     if Shot <> '' then Snap(Shot);
     WriteLn(Total - Fails, '/', Total, ' checks passed');
     MainForm.Free;
