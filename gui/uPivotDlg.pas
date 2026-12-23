@@ -5,7 +5,7 @@ unit uPivotDlg;
 interface
 
 uses
-  Classes, SysUtils, Math, Forms, Controls, StdCtrls, ExtCtrls, Grids, CheckLst, uTheme, uFlat,
+  Classes, SysUtils, Math, Forms, Controls, StdCtrls, ExtCtrls, Grids, CheckLst, Dialogs, uTheme, uFlat,
   uSheet, uWorkbook, uStyles, uPivot, uNumFmt;
 
 { def is the table to start with (home: the sheet it is on, or the one the window was opened from).  True with def
@@ -33,6 +33,19 @@ const
     (Cap: 'Quarters'; Y: False; Q: True; M: False), (Cap: 'Months'; Y: False; Q: False; M: True),
     (Cap: 'Years, quarters'; Y: True; Q: True; M: False), (Cap: 'Years, months'; Y: True; Q: False; M: True),
     (Cap: 'All three'; Y: True; Q: True; M: True));
+
+  { the choices of the filter window, after "no filter" }
+  LabelWays: array[0..13] of record Cap: string; Op: TPivotOp; end = (
+    (Cap: 'equals'; Op: poEquals), (Cap: 'does not equal'; Op: poNotEquals), (Cap: 'begins with'; Op: poBegins),
+    (Cap: 'does not begin with'; Op: poNotBegins), (Cap: 'ends with'; Op: poEnds), (Cap: 'does not end with'; Op: poNotEnds),
+    (Cap: 'contains'; Op: poContains), (Cap: 'does not contain'; Op: poNotContains), (Cap: 'comes after'; Op: poGreater),
+    (Cap: 'is that or after'; Op: poGreaterEq), (Cap: 'comes before'; Op: poLess), (Cap: 'is that or before'; Op: poLessEq),
+    (Cap: 'is between'; Op: poBetween), (Cap: 'is not between'; Op: poNotBetween));
+  ValueWays: array[0..9] of record Cap: string; Op: TPivotOp; end = (
+    (Cap: 'equals'; Op: poEquals), (Cap: 'does not equal'; Op: poNotEquals), (Cap: 'is greater than'; Op: poGreater),
+    (Cap: 'is at least'; Op: poGreaterEq), (Cap: 'is less than'; Op: poLess), (Cap: 'is at most'; Op: poLessEq),
+    (Cap: 'is between'; Op: poBetween), (Cap: 'is not between'; Op: poNotBetween), (Cap: 'the largest, how many:'; Op: poTop),
+    (Cap: 'the smallest, how many:'; Op: poBottom));
 
 type
   TPivotForm = class(TForm)
@@ -62,6 +75,8 @@ type
     procedure ValuePicked(Sender: TObject);
     procedure FuncPicked(Sender: TObject);
     procedure Items(Sender: TObject);
+    procedure FilterField(Sender: TObject);
+    procedure PruneConds;
     procedure WherePicked(Sender: TObject);
     procedure ChoicePicked(Sender: TObject);
     procedure RowPicked(Sender: TObject);
@@ -134,6 +149,158 @@ begin
   if Fields.Count > 0 then Fields.ItemIndex := 0;
 end;
 
+function Filtered(const def: TPivotDef; const field: string): string;
+var
+  i: Integer;
+begin
+  Result := '';
+  for i := 0 to High(def.Conds) do
+    if def.Conds[i].Field = field then Result := '  (filtered)';
+end;
+
+{ a filter goes with its field: one that is no longer among the rows or columns takes it along.  The list is made
+  anew, as the one before may be shared. }
+procedure TPivotForm.PruneConds;
+var
+  kept: array of TPivotCond;
+  i: Integer;
+  s: string;
+  there: Boolean;
+begin
+  kept := nil;
+  for i := 0 to High(Def.Conds) do
+  begin
+    there := False;
+    for s in Def.RowFields do there := there or (s = Def.Conds[i].Field);
+    for s in Def.ColFields do there := there or (s = Def.Conds[i].Field);
+    if there and not (Def.Conds[i].ByValue and ((Def.Conds[i].Value < 0) or (Def.Conds[i].Value > High(Def.Values)))) then
+      Insert(Def.Conds[i], kept, Length(kept));
+  end;
+  Def.Conds := kept;
+end;
+
+{ the filters of a field of the rows or columns: one on its labels, one on a value it totals }
+procedure TPivotForm.FilterField(Sender: TObject);
+var
+  f: TForm;
+  k, i, n: Integer;
+  list: array of string;
+  field, err: string;
+  cLabel, cValue, cWay: TFlatCombo;
+  la, lb, va, vb: TEdit;
+  lab, val, c: TPivotCond;
+  hasLab, hasVal, ok: Boolean;
+  kept: array of TPivotCond;
+  x: Double;
+
+  function Combo(y, x_, w: Integer): TFlatCombo;
+  begin
+    Result := TFlatCombo.Create(f);
+    Result.Parent := f;
+    Result.SetBounds(S_(x_), S_(y), S_(w), S_(32));
+  end;
+
+begin
+  k := TControl(Sender).Tag;
+  i := Boxes[k].ItemIndex;
+  if k = Rows_ then list := Def.RowFields else list := Def.ColFields;
+  if (i < 0) or (i > High(list)) then
+  begin
+    Msg.Caption := 'Pick a field in Rows or Columns first, then filter it.';
+    exit;
+  end;
+  field := list[i];
+  hasLab := False;
+  hasVal := False;
+  lab := Default(TPivotCond);
+  val := Default(TPivotCond);
+  for c in Def.Conds do
+    if c.Field = field then
+      if c.ByValue then begin val := c; hasVal := True; end
+      else begin lab := c; hasLab := True; end;
+  f := TForm.CreateNew(Self);
+  try
+    f.Scaled := False;
+    f.Caption := 'Filter: ' + PivotCaption(field);
+    f.BorderStyle := bsDialog;
+    f.Position := poOwnerFormCenter;
+    f.ClientWidth := S_(520);
+    f.ClientHeight := S_(520);
+    ThemeDialog(f);
+    FlatLabel(f, 'Show the items whose label', S_(20), S_(20));
+    cLabel := Combo(44, 20, 230);
+    cLabel.Items.Add('(any)');
+    for n := 0 to High(LabelWays) do cLabel.Items.Add(LabelWays[n].Cap);
+    cLabel.ItemIndex := 0;
+    for n := 0 to High(LabelWays) do
+      if hasLab and (LabelWays[n].Op = lab.Op) then cLabel.ItemIndex := n + 1;
+    la := FlatField(f, S_(260), S_(44), S_(115));
+    lb := FlatField(f, S_(385), S_(44), S_(115));
+    la.Text := lab.A;
+    lb.Text := lab.B;
+    FlatLabel(f, 'and whose', S_(20), S_(100));
+    cValue := Combo(94, 110, 390);
+    for n := 0 to High(Def.Values) do cValue.Items.Add(PivotValueTitle(Def.Values[n]));
+    if Length(Def.Values) > 0 then cValue.ItemIndex := EnsureRange(val.Value, 0, High(Def.Values));
+    cWay := Combo(136, 20, 230);
+    cWay.Items.Add('(any)');
+    for n := 0 to High(ValueWays) do cWay.Items.Add(ValueWays[n].Cap);
+    cWay.ItemIndex := 0;
+    for n := 0 to High(ValueWays) do
+      if hasVal and (ValueWays[n].Op = val.Op) then cWay.ItemIndex := n + 1;
+    va := FlatField(f, S_(260), S_(136), S_(115));
+    vb := FlatField(f, S_(385), S_(136), S_(115));
+    va.Text := val.A;
+    vb.Text := val.B;
+    FlatLabel(f, 'The second box is for "between".', S_(20), S_(190)).Font.Color := Theme.Muted;
+    FlatButton(f, 'OK', S_(310), S_(470), S_(90), True, mrOk);
+    FlatButton(f, 'Cancel', S_(410), S_(470), S_(90), False, mrCancel);
+    repeat
+      if f.ShowModal <> mrOk then exit;
+      err := '';
+      if cWay.ItemIndex > 0 then
+      begin
+        ok := PivotNumber(va.Text, x);
+        if Length(Def.Values) = 0 then err := 'Put a field in Values before filtering by one.'
+        else if not ok then err := 'A filter on a value needs a number.'
+        else if (ValueWays[cWay.ItemIndex - 1].Op in [poTop, poBottom]) and ((x < 1) or (Frac(x) <> 0)) then
+          err := 'Say how many as a whole number, such as 10.'
+        else if (ValueWays[cWay.ItemIndex - 1].Op in [poBetween, poNotBetween]) and not PivotNumber(vb.Text, x) then
+          err := '"Between" needs a number in both boxes.';
+      end;
+      if err <> '' then MessageDlg('Filter', err, mtInformation, [mbOK], 0);
+    until err = '';
+    kept := nil;
+    for c in Def.Conds do
+      if c.Field <> field then Insert(c, kept, Length(kept));
+    if cLabel.ItemIndex > 0 then
+    begin
+      lab := Default(TPivotCond);
+      lab.Field := field;
+      lab.Op := LabelWays[cLabel.ItemIndex - 1].Op;
+      lab.A := la.Text;
+      if lab.Op in [poBetween, poNotBetween] then lab.B := lb.Text;
+      Insert(lab, kept, Length(kept));
+    end;
+    if cWay.ItemIndex > 0 then
+    begin
+      val := Default(TPivotCond);
+      val.Field := field;
+      val.ByValue := True;
+      val.Value := Max(0, cValue.ItemIndex);
+      val.Op := ValueWays[cWay.ItemIndex - 1].Op;
+      val.A := Trim(va.Text);
+      if val.Op in [poBetween, poNotBetween] then val.B := Trim(vb.Text);
+      Insert(val, kept, Length(kept));
+    end;
+    Def.Conds := kept;
+    FillBoxes;
+    Preview;
+  finally
+    f.Free;
+  end;
+end;
+
 procedure TPivotForm.FillBoxes;
 var
   i, k: Integer;
@@ -142,8 +309,8 @@ var
 begin
   Filling := True;
   for k := 0 to 3 do begin keep[k] := Boxes[k].ItemIndex; Boxes[k].Clear; end;
-  for s in Def.RowFields do Boxes[Rows_].Add(PivotCaption(s));
-  for s in Def.ColFields do Boxes[Cols_].Add(PivotCaption(s));
+  for s in Def.RowFields do Boxes[Rows_].Add(PivotCaption(s) + Filtered(Def, s));
+  for s in Def.ColFields do Boxes[Cols_].Add(PivotCaption(s) + Filtered(Def, s));
   for i := 0 to High(Def.Values) do Boxes[Vals_].Add(PivotValueTitle(Def.Values[i]));
   for i := 0 to High(Def.Filters) do
   begin
@@ -256,6 +423,7 @@ begin
   for i := 0 to High(Def.Filters) do
     if not SameText(PivotBase(Def.Filters[i].Field), base) then begin Def.Filters[n] := Def.Filters[i]; Inc(n); end;
   SetLength(Def.Filters, n);
+  PruneConds;
   Boxes[Axis].ItemIndex := at;
   FillBoxes;
   Preview;
@@ -393,6 +561,7 @@ begin
         Def.Filters[n].Hidden := PivotAllItems;
       end;
     end;
+    PruneConds;
     if to_ in [Rows_, Cols_] then Axis := to_;
     FillBoxes;
     if to_ = Rows_ then Boxes[Rows_].ItemIndex := High(Def.RowFields)
@@ -404,17 +573,33 @@ end;
 
 procedure TPivotForm.RemoveFrom(Sender: TObject);
 var
-  k, i: Integer;
+  k, i, n: Integer;
+  kept: array of TPivotCond;
+  c: TPivotCond;
 begin
   k := TControl(Sender).Tag;
   i := Boxes[k].ItemIndex;
   if i < 0 then exit;
+  if k = Vals_ then
+  begin
+    { the filters that go by a value follow it }
+    kept := nil;
+    for n := 0 to High(Def.Conds) do
+    begin
+      c := Def.Conds[n];
+      if c.ByValue and (c.Value = i) then continue;
+      if c.ByValue and (c.Value > i) then Dec(c.Value);
+      Insert(c, kept, Length(kept));
+    end;
+    Def.Conds := kept;
+  end;
   case k of
     Rows_: Delete(Def.RowFields, i, 1);
     Cols_: Delete(Def.ColFields, i, 1);
     Vals_: Delete(Def.Values, i, 1);
     Filts_: Delete(Def.Filters, i, 1);
   end;
+  PruneConds;
   FillBoxes;
   Preview;
 end;
@@ -424,6 +609,8 @@ var
   k, i: Integer;
   s: string;
   v: TPivotValue;
+  n: Integer;
+  kept: array of TPivotCond;
 begin
   k := TControl(Sender).Tag;
   i := Boxes[k].ItemIndex;
@@ -431,7 +618,16 @@ begin
   case k of
     Rows_: begin s := Def.RowFields[i]; Def.RowFields[i] := Def.RowFields[i - 1]; Def.RowFields[i - 1] := s; end;
     Cols_: begin s := Def.ColFields[i]; Def.ColFields[i] := Def.ColFields[i - 1]; Def.ColFields[i - 1] := s; end;
-    Vals_: begin v := Def.Values[i]; Def.Values[i] := Def.Values[i - 1]; Def.Values[i - 1] := v; end;
+    Vals_:
+      begin
+        v := Def.Values[i]; Def.Values[i] := Def.Values[i - 1]; Def.Values[i - 1] := v;
+        kept := Copy(Def.Conds);
+        for n := 0 to High(kept) do
+          if kept[n].ByValue then
+            if kept[n].Value = i then kept[n].Value := i - 1
+            else if kept[n].Value = i - 1 then kept[n].Value := i;
+        Def.Conds := kept;
+      end;
   end;
   Boxes[k].ItemIndex := i - 1;
   FillBoxes;
@@ -571,6 +767,7 @@ begin
     SetLength(f.Def.ColFields, Length(f.Def.ColFields));
     SetLength(f.Def.Values, Length(f.Def.Values));
     SetLength(f.Def.Filters, Length(f.Def.Filters));
+    SetLength(f.Def.Conds, Length(f.Def.Conds));
     f.Editing := editing;
     f.Axis := Rows_;
     f.Scaled := False;
@@ -620,10 +817,21 @@ begin
       f.Boxes[k] := TFlatListView.Create(f);
       f.Boxes[k].Parent := f;
       f.Boxes[k].SetBounds(x, y + S_(24), S_(220), S_(96));
-      b := FlatButton(f, 'Remove', x, y + S_(126), S_(100), False);
+      { the boxes of rows and columns have three buttons }
+      if k in [Rows_, Cols_] then i := 70 else i := 100;
+      b := FlatButton(f, 'Remove', x, y + S_(126), S_(i), False);
       b.Tag := k;
       b.OnClick := @f.RemoveFrom;
-      if k <> Filts_ then
+      if k in [Rows_, Cols_] then
+      begin
+        b := FlatButton(f, 'Up', x + S_(74), y + S_(126), S_(56), False);
+        b.Tag := k;
+        b.OnClick := @f.MoveUp;
+        b := FlatButton(f, 'Filter...', x + S_(134), y + S_(126), S_(86), False);
+        b.Tag := k;
+        b.OnClick := @f.FilterField;
+      end
+      else if k = Vals_ then
       begin
         b := FlatButton(f, 'Move up', x + S_(110), y + S_(126), S_(110), False);
         b.Tag := k;
