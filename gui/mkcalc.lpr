@@ -540,6 +540,7 @@ procedure BookChecks;
 var
   fa, fb: string;
   n: Integer;
+  k: Word;
 
   function Value(r, c: Integer): string;
   begin
@@ -590,6 +591,39 @@ begin
   MainForm.CloseAnswer := mrNo;
   MainForm.CloseDocument(MainForm.DocIndex);
   Check(MainForm.DocCount = n, 'No closes it');
+  { a formula that reads the other workbook: first.ods is shown second, second.ods first }
+  MainForm.SelectDocument(0);
+  Put(0, 3, '=''[first.ods]Sheet1''.A1+1');
+  Check(Value(0, 3) = '6', 'a cell of the other workbook: ' + Value(0, 3));
+  MainForm.SelectDocument(1);
+  Put(0, 0, '40');
+  MainForm.SelectDocument(0);
+  Check(Value(0, 3) = '41', 'and follows it: ' + Value(0, 3));
+  { pointing: the formula is begun here and the address clicked over there }
+  MainForm.Grid.SelectCell(1, 3);
+  MainForm.Grid.BeginEdit('=', True);
+  MainForm.SelectDocument(1);
+  Check((MainForm.DocIndex = 1) and (MainForm.FormulaText = '='), 'typing goes on in the other workbook');
+  MainForm.Grid.OnPoint(MainForm.Grid, 1, 0, 1, 0, True);
+  Check(MainForm.FormulaText = '=''[first.ods]Sheet1''.A2', 'the address names the file: ' + MainForm.FormulaText);
+  k := 13;
+  MainForm.FormulaKey(k);
+  Check((MainForm.DocIndex = 0) and (Value(1, 3) = '80'), 'Enter comes back with the value: ' + Value(1, 3));
+  MainForm.Workbook.Activate;
+  MainForm.Grid.SelectCell(0, 4);
+  Put(0, 4, '=''[nowhere.ods]Sheet1''.A1');
+  Check(Value(0, 4) = '#REF!', 'a file that is not open: ' + Value(0, 4));
+  Put(0, 4, '');
+  Check(MainForm.WriteFile(fb), 'saved with its links');
+  MainForm.CloseDocument(1);
+  MainForm.CloseDocument(0);
+  MainForm.OpenUser(fb);
+  Check((MainForm.DocCount = 1) and (Value(0, 3) = '41') and (Value(1, 3) = '80'), 'read again without the other file');
+  MainForm.OpenUser(fa);
+  MainForm.SelectDocument(1);
+  Put(0, 0, '50');
+  MainForm.SelectDocument(0);
+  Check(Value(0, 3) = '51', 'and live again once it is open: ' + Value(0, 3));
   MainForm.SelectDocument(0);
   Application.ProcessMessages;
   if Shot <> '' then Snap(Shot + '.books.png');

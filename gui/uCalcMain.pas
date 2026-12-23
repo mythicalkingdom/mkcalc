@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uExternal, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -74,6 +74,8 @@ type
     FPtText: string;                 { the text as pointing left it: when it differs, the user typed }
     FPtOld: TRefSpan;
     FPtOldUsed: Boolean;
+    FFxBook: TDocState;       { the workbook that formula belongs to, when another one is shown to point into; nil none }
+    FLinking: Boolean;
     FFxSheet, FFxR, FFxC: Integer;   { a formula typed for a cell of another sheet than the one shown (pointing across sheets): -1 none }
     FInEnd: Boolean;
     FNoRemember: Boolean;
@@ -104,6 +106,11 @@ type
     function DocCaption(i: Integer): string;
     { the sheet tabs of the workbook shown, from its models }
     procedure FillTabs;
+    { brings what formulas read from the other open workbooks up to date }
+    procedure RefreshLinks;
+    procedure RefreshDoc(i, depth: Integer);
+    function Pointing: Boolean;
+    function ClosedSourceNote: string;
     procedure BuildMenus;
     procedure BuildBars;
     function AddButton(host: TWinControl; const Cap, Tip: string; Cmd: TCmd; x, w: Integer; Style: TFontStyles = []): TFlatTool;
@@ -1188,6 +1195,7 @@ var
 begin
   d := TDocState(FDocs[FDoc]);
   FBook.Activate;
+  RefreshLinks;
   FHasChartClip := False;
   sheet := FCurrent;
   FillTabs;
@@ -1201,6 +1209,76 @@ begin
   UpdateStatus;
 end;
 
+{ ---- formulas that read another workbook ---- }
+
+procedure TMainForm.RefreshDoc(i, depth: Integer);
+var
+  j: Integer;
+  book, source: TWorkbook;
+  fn: string;
+  calc: TCalc;
+  moved: Boolean;
+begin
+  if i = FDoc then begin book := FBook; calc := FCalc; end
+  else begin book := TDocState(FDocs[i]).Book; calc := TDocState(FDocs[i]).Calc; end;
+  if (book = nil) or (book.ExternalCount = 0) then Exit;
+  moved := False;
+  for j := 0 to FDocs.Count - 1 do
+  begin
+    if j = i then Continue;
+    if j = FDoc then begin source := FBook; fn := FFile; end
+    else begin source := TDocState(FDocs[j]).Book; fn := TDocState(FDocs[j]).FileName; end;
+    if (source = nil) or (fn = '') or not ReadsFile(book, fn) then Continue;
+    { a source that reads yet another file is brought up to date first }
+    if depth < 4 then RefreshDoc(j, depth + 1);
+    book.Activate;
+    if RefreshExternals(book, source, fn) then moved := True;
+  end;
+  if not moved then Exit;
+  book.Activate;
+  calc.Recalc;
+  if i = FDoc then
+  begin
+    FModified := True;
+    if Model <> nil then Model.Changed;
+  end
+  else TDocState(FDocs[i]).Modified := True;
+end;
+
+procedure TMainForm.RefreshLinks;
+var
+  i: Integer;
+begin
+  if FLinking or (FBook = nil) then Exit;
+  FLinking := True;
+  try
+    for i := 0 to FDocs.Count - 1 do RefreshDoc(i, 0);
+  finally
+    FBook.Activate;
+    FLinking := False;
+  end;
+end;
+
+{ a word for a formula that reads a workbook which is not open and of which nothing is known }
+function TMainForm.ClosedSourceNote: string;
+var
+  i: Integer;
+begin
+  Result := '';
+  for i := 0 to FBook.ExternalCount - 1 do
+    if (FBook.Externals[i].Data = nil) and ReadsFile(FBook, FBook.Externals[i].Book) then
+      exit('Open ' + FBook.Externals[i].Book + ' to bring its values in');
+end;
+
+function TMainForm.Pointing: Boolean;
+var
+  ed: TCustomEdit;
+begin
+  if FFxSheet >= 0 then Exit(True);
+  ed := PointEditor;
+  Result := (ed <> nil) and CanPoint(ed.Text, ed.SelStart + 1);
+end;
+
 { what is half done belongs to the workbook it was begun in }
 procedure TMainForm.SelectDocument(i: Integer);
 begin
@@ -1209,10 +1287,53 @@ begin
     UpdateBooks;
     Exit;
   end;
-  if FFxSheet >= 0 then EndForeign(True);
-  if FGrid.Editing then FGrid.CommitEdit;
   CloseFlatPopups;
   FPalette.Visible := False;
+  if Pointing and ((FFxBook <> nil) or (FFile <> '')) then
+  begin
+    { a formula is being typed and may take an address: the other workbook is looked at, the typing goes on in the
+      formula bar.  Only a file that has been saved can be named }
+    if (Pointer(FFxBook) <> FDocs[i]) and (TDocState(FDocs[i]).FileName = '') then
+    begin
+      FStatus.RightText := 'Save that workbook first to link to it';
+      UpdateBooks;
+      FFx.SetFocus;
+      Exit;
+    end;
+    FInEnd := True;                   { the formula bar losing the focus for a moment does not end it }
+    try
+      if FFxSheet < 0 then
+      begin
+        FFxSheet := FCurrent;
+        FFxR := FGrid.Row;
+        FFxC := FGrid.Col;
+        if FGrid.Editing then
+        begin
+          FFx.Text := FGrid.Editor.Text;
+          FGrid.CancelEdit;
+        end;
+      end;
+      if FFxBook = nil then FFxBook := TDocState(FDocs[FDoc]);
+      FPtLen := -1;
+      FGrid.EndPoint;
+      FGrid.SetHighlights([]);
+      ParkDocument;
+      FGrid.Model := nil;
+      FetchDocument(i);
+      ShowDocument;
+      if Pointer(FFxBook) = FDocs[FDoc] then FFxBook := nil;
+      FSettingFx := True;
+      FFx.SetFocus;
+      FFx.SelStart := Length(FFx.Text);
+      FSettingFx := False;
+      UpdateHighlights(FFx);
+    finally
+      FInEnd := False;
+    end;
+    Exit;
+  end;
+  if FFxSheet >= 0 then EndForeign(True);
+  if FGrid.Editing then FGrid.CommitEdit;
   ParkDocument;                       { before the model goes: that resets the grid's cursor }
   FGrid.Model := nil;
   FetchDocument(i);
@@ -1279,6 +1400,8 @@ var
   d: TDocState;
 begin
   if (i < 0) or (i >= FDocs.Count) or FHelperBusy then Exit;
+  if FFxSheet >= 0 then EndForeign(False);
+  if FGrid.Editing then FGrid.CancelEdit;
   SelectDocument(i);
   if not Confirm then Exit;
   FClipSheet := nil;                  { it may be a sheet of the workbook that goes }
@@ -1802,6 +1925,14 @@ begin
   if FFxSheet < 0 then Exit;
   sh := FFxSheet; r := FFxR; c := FFxC;
   txt := FFx.Text;
+  if FFxBook <> nil then
+  begin
+    ParkDocument;
+    FGrid.Model := nil;
+    FetchDocument(FDocs.IndexOf(FFxBook));
+    FFxBook := nil;
+    ShowDocument;
+  end;
   FFxSheet := -1;
   FPtLen := -1;
   FGrid.EndPoint;
@@ -1823,9 +1954,17 @@ begin
 end;
 
 procedure TMainForm.Touch;
+var
+  note: string;
 begin
   FModified := True;
   UpdateTitle;
+  if (FBook <> nil) and ((FBook.ExternalCount > 0) or (FDocs.Count > 1)) then
+  begin
+    RefreshLinks;
+    note := ClosedSourceNote;
+    if note <> '' then FStatus.RightText := note;
+  end;
 end;
 
 procedure TMainForm.UpdateTitle;
@@ -2481,7 +2620,10 @@ begin
     end;
   end;
   prefix := '';
-  if FCurrent <> OriginSheet then prefix := SheetRefName(FCurrent) + '.' else FPtOld.Sheet := '';
+  if FFxBook <> nil then
+    prefix := '''[' + StringReplace(ExtractFileName(FFile), '''', '''''', [rfReplaceAll]) + ']' +
+      StringReplace(FBook.Names[FCurrent], '''', '''''', [rfReplaceAll]) + '''.'
+  else if FCurrent <> OriginSheet then prefix := SheetRefName(FCurrent) + '.' else FPtOld.Sheet := '';
   ref := ReferenceText(r1 + 1, c1 + 1, r2 + 1, c2 + 1, FPtOld, FPtOldUsed, prefix);
   txt := Copy(txt, 1, s - 1) + ref + Copy(txt, e, MaxInt);
   FPtStart := s;
@@ -2528,7 +2670,7 @@ var
   nm: string;
 begin
   SetLength(h, 0);
-  if (ed.Text <> '') and (ed.Text[1] in ['=', '+', '-']) then
+  if (FFxBook = nil) and (ed.Text <> '') and (ed.Text[1] in ['=', '+', '-']) then
   begin
     refs := FindReferences(ed.Text);
     SetLength(h, Length(refs));
@@ -4091,6 +4233,7 @@ begin
   PutSetting('dir', ExtractFilePath(fn));
   RecentAdd(fn);
   FModified := False;
+  RefreshLinks;                       { others may read it under its new name }
   UpdateTitle;
   Result := True;
 end;
@@ -4187,6 +4330,8 @@ begin
     end;
     book.Activate;
     SetDocument(book, fn);
+    RefreshLinks;
+    UpdateTitle;
     PutSetting('dir', ExtractFilePath(fn));
     RecentAdd(fn);
     FLeftOut := note;
