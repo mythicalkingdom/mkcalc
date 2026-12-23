@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uExternal, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uExternal, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -31,8 +31,21 @@ type
     Current, Row, Col, TopRow, LeftCol: Integer;
   end;
 
+  { a formula of another workbook that moved with cells of the one being changed }
+  TFollowed = record
+    Doc: TDocState;
+    SheetId, R, C: Integer;
+    Before, After: string;
+  end;
+  TFollowStep = class
+    Id: Integer;
+    Items: array of TFollowed;
+  end;
+
   TMainForm = class(TForm)
   private
+    FSteps: TList;              { one TFollowStep for each undoable change that other workbooks followed }
+    FPending: TFollowStep;
     FDocs: TList;               { one TDocState for each open workbook, in tab order }
     FDoc: Integer;              { the one shown: its state is in FBook, FCalc ... and not in the list }
     FBooks: TFlatTabs;          { the workbook tabs, there when two or more are open }
@@ -108,6 +121,11 @@ type
     procedure FillTabs;
     { brings what formulas read from the other open workbooks up to date }
     procedure RefreshLinks;
+    procedure RefsMoved(sh: TSheet; m: TRefMapper);
+    procedure SheetWasRenamed(const oldName, newName: string);
+    procedure FollowIn(i: Integer; sheetName: string; m: TRefMapper; const newName: string);
+    procedure KeepFollowed;
+    procedure Unfollow(id: Integer; redo: Boolean);
     procedure RefreshDoc(i, depth: Integer);
     function Pointing: Boolean;
     function ClosedSourceNote: string;
@@ -326,7 +344,7 @@ type
 
 implementation
 
-uses Process, StrUtils, uFill, uLimits, uFormula, uEditOps, uCsv, uOds, uXlsx, uNumFmt;
+uses Process, StrUtils, uFill, uLimits, uCsv, uOds, uXlsx, uNumFmt;
 
 function CellAddress(r, c: Integer): string; forward;
 
@@ -349,6 +367,8 @@ begin
   Color := Theme.Bg;
   FModels := TList.Create;
   FDocs := TList.Create;
+  FSteps := TList.Create;
+  uEditOps.RefsMoved := @RefsMoved;
   FDocs.Add(TDocState.Create);
   FMenu := TFlatMenuBar.Create(Self);
   FMenu.Parent := Self;
@@ -458,6 +478,10 @@ begin
       Free;
     end;
   FDocs.Free;
+  uEditOps.RefsMoved := nil;
+  for i := 0 to FSteps.Count - 1 do TObject(FSteps[i]).Free;
+  FSteps.Free;
+  FPending.Free;
   FFuncs.Free;
   inherited Destroy;
 end;
@@ -1259,6 +1283,127 @@ begin
   end;
 end;
 
+{ cells of a sheet shown here moved: the open workbooks that read them follow, as Excel does }
+procedure TMainForm.RefsMoved(sh: TSheet; m: TRefMapper);
+var
+  i: Integer;
+begin
+  if (FFile = '') or (FBook.IndexOf(sh) < 0) then Exit;
+  for i := 0 to FDocs.Count - 1 do
+    if i <> FDoc then FollowIn(i, FBook.Names[FBook.IndexOf(sh)], m, '');
+  FBook.Activate;
+end;
+
+procedure TMainForm.SheetWasRenamed(const oldName, newName: string);
+var
+  i: Integer;
+begin
+  if (FFile = '') or SameText(oldName, newName) then Exit;
+  for i := 0 to FDocs.Count - 1 do
+    if i <> FDoc then FollowIn(i, oldName, nil, newName);
+  FBook.Activate;
+end;
+
+procedure CollectFormulaList(cell: TCell; data: Pointer);
+begin
+  if cell.Formula <> nil then TList(data).Add(cell);
+end;
+
+procedure TMainForm.FollowIn(i: Integer; sheetName: string; m: TRefMapper; const newName: string);
+var
+  d: TDocState;
+  k, s, n: Integer;
+  e: TExternalSheet;
+  list: TList;
+  was: array of TFollowed;
+  cell: TCell;
+begin
+  d := TDocState(FDocs[i]);
+  for k := 0 to d.Book.ExternalCount - 1 do
+  begin
+    e := d.Book.Externals[k];
+    if not SameText(e.Book, ExtractFileName(FFile)) or not SameText(e.Sheet, sheetName) then Continue;
+    if (e.Path <> '') and not SameText(e.Path, ExpandFileName(FFile)) and FileExists(e.Path) then Continue;
+    d.Book.Activate;
+    was := nil;
+    list := TList.Create;
+    try
+      for s := 0 to d.Book.Count - 1 do
+      begin
+        list.Clear;
+        d.Book[s].EachCell(@CollectFormulaList, list);
+        for n := 0 to list.Count - 1 do
+        begin
+          cell := TCell(list[n]);
+          SetLength(was, Length(was) + 1);
+          with was[High(was)] do
+          begin
+            Doc := d;
+            SheetId := d.Book[s].SheetId;
+            R := cell.Row;
+            C := cell.Col;
+            Before := cell.Raw;
+          end;
+        end;
+      end;
+    finally
+      list.Free;
+    end;
+    if m <> nil then FollowExternal(d.Book, e.Id, m) else d.Book.RenameExternal(e, newName);
+    for n := 0 to High(was) do
+    begin
+      cell := d.Book.ById(was[n].SheetId).Find(was[n].R, was[n].C);
+      if (cell = nil) or (cell.Raw = was[n].Before) then Continue;
+      was[n].After := cell.Raw;
+      if FPending = nil then FPending := TFollowStep.Create;
+      SetLength(FPending.Items, Length(FPending.Items) + 1);
+      FPending.Items[High(FPending.Items)] := was[n];
+      d.Modified := True;
+    end;
+    d.Calc.Recalc;
+    Exit;
+  end;
+end;
+
+{ ties what was followed to the step that Undo will take back }
+procedure TMainForm.KeepFollowed;
+begin
+  if (FPending = nil) or (FUndo = nil) then Exit;
+  FPending.Id := FSteps.Count + 1;
+  FSteps.Add(FPending);
+  FUndo.LinkTop(FPending.Id);
+  FPending := nil;
+end;
+
+procedure TMainForm.Unfollow(id: Integer; redo: Boolean);
+var
+  n: Integer;
+  step: TFollowStep;
+  sh: TSheet;
+  cell: TCell;
+  have, want: string;
+begin
+  if (id < 1) or (id > FSteps.Count) then Exit;
+  step := TFollowStep(FSteps[id - 1]);
+  for n := 0 to High(step.Items) do
+    with step.Items[n] do
+    begin
+      if FDocs.IndexOf(Doc) < 0 then Continue;            { that workbook is closed }
+      if redo then begin have := Before; want := After; end
+      else begin have := After; want := Before; end;
+      Doc.Book.Activate;
+      sh := Doc.Book.ById(SheetId);
+      if sh = nil then Continue;
+      cell := sh.Find(R, C);
+      { only what has not been edited since }
+      if (cell = nil) or (cell.Raw <> have) then Continue;
+      sh.Put(R, C, want).Fmt := cell.Fmt;
+      Doc.Calc.Recalc;
+      Doc.Modified := True;
+    end;
+  FBook.Activate;
+end;
+
 { a word for a formula that reads a workbook which is not open and of which nothing is known }
 function TMainForm.ClosedSourceNote: string;
 var
@@ -1398,6 +1543,7 @@ end;
 procedure TMainForm.CloseDocument(i: Integer);
 var
   d: TDocState;
+  n, k: Integer;
 begin
   if (i < 0) or (i >= FDocs.Count) or FHelperBusy then Exit;
   if FFxSheet >= 0 then EndForeign(False);
@@ -1420,6 +1566,11 @@ begin
   d.Calc.Free;
   d.Book.Free;
   d.Free;
+  { steps must not reach into a workbook that is gone, or another made at the same address }
+  for n := 0 to FSteps.Count - 1 do
+    with TFollowStep(FSteps[n]) do
+      for k := 0 to High(Items) do
+        if Pointer(Items[k].Doc) = FDocs[FDoc] then Items[k].SheetId := -1;
   FDocs.Delete(FDoc);
   FetchDocument(Min(FDoc, FDocs.Count - 1));
   ShowDocument;
@@ -1869,6 +2020,7 @@ begin
     Exit;
   end;
   FUndo.RenamedSheet('Rename sheet', FBook[FCurrent], old);
+  SheetWasRenamed(old, newName);
   FTabs.SetTab(FCurrent, newName, False);
   Touch;
   UpdateStatus;
@@ -1958,6 +2110,7 @@ var
   note: string;
 begin
   FModified := True;
+  KeepFollowed;
   UpdateTitle;
   if (FBook <> nil) and ((FBook.ExternalCount > 0) or (FDocs.Count > 1)) then
   begin
@@ -2555,12 +2708,15 @@ procedure TMainForm.DoUndo(redo: Boolean);
 var
   sh: TSheet;
   ok: Boolean;
+  link: Integer;
 begin
   if FUndo = nil then Exit;
   if FGrid.Editing then FGrid.CancelEdit;
   if FFxSheet >= 0 then EndForeign(False);
+  link := FUndo.NextLink(redo);
   if redo then ok := FUndo.Redo(sh) else ok := FUndo.Undo(sh);
   if not ok then Exit;
+  Unfollow(link, redo);
   if FUndo.SheetsChanged then RebuildSheets(FBook.IndexOf(sh))
   else
   begin

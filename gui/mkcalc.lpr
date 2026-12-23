@@ -624,6 +624,24 @@ begin
   Put(0, 0, '50');
   MainForm.SelectDocument(0);
   Check(Value(0, 3) = '51', 'and live again once it is open: ' + Value(0, 3));
+  { rows put in and a sheet renamed in the source are followed, and Undo takes that back }
+  MainForm.SelectDocument(1);
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Run(cmInsertRow);
+  MainForm.SelectDocument(0);
+  Check((MainForm.Workbook[0].Find(2, 4).Raw = '=''[first.ods]Sheet1''.A3') and (Value(1, 3) = '100'), 'an inserted row is followed: ' + MainForm.Workbook[0].Find(2, 4).Raw);
+  MainForm.SelectDocument(1);
+  MainForm.Run(cmUndo);
+  MainForm.SelectDocument(0);
+  Check((MainForm.Workbook[0].Find(2, 4).Raw = '=''[first.ods]Sheet1''.A2') and (Value(1, 3) = '100'), 'and Undo there puts it back: ' + MainForm.Workbook[0].Find(2, 4).Raw);
+  MainForm.SelectDocument(1);
+  MainForm.RenameSheetTo('Data');
+  MainForm.SelectDocument(0);
+  Check((MainForm.Workbook[0].Find(2, 4).Raw = '=''[first.ods]Data''.A2') and (Value(1, 3) = '100'), 'a renamed sheet is followed: ' + MainForm.Workbook[0].Find(2, 4).Raw);
+  MainForm.SelectDocument(1);
+  MainForm.Run(cmUndo);
+  MainForm.SelectDocument(0);
+  Check(Value(1, 3) = '100', 'and back: ' + Value(1, 3));
   MainForm.SelectDocument(0);
   Application.ProcessMessages;
   if Shot <> '' then Snap(Shot + '.books.png');

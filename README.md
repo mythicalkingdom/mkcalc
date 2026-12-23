@@ -41,7 +41,15 @@ New and Open add a tab, shown under the formula bar when two or more workbooks a
 goes to its tab. Each keeps its own sheets, undo, cursor and unsaved mark. File > Close (Ctrl+W) or the cross on a tab closes
 one, Ctrl+Tab goes to the next, and Quit asks about each that has changes. *New Window* still starts a separate window.
 
-Formulas cannot yet read another workbook, and cells copied from one tab paste into another as plain text.
+A formula can read a sheet of another workbook: `='[Prices.xlsx]Sheet1'.B2`, or a range of it in `SUM`, `VLOOKUP` and the
+rest. Type `=` and click the other workbook's tab and then the cell; the file has to have been saved, as the formula names
+it. While both are open the values follow, rows and columns put in or taken out of the source are followed (and Undo there
+takes that back), and so is renaming its sheet. A workbook keeps the values of just the cells it reads, so it shows them
+when the other file is not open; a new formula naming a file that is not open shows `#REF!` until it is opened. Excel and
+LibreOffice links are read and written in `.xlsx` and `.ods`. Not yet: reading a closed file afresh, named ranges of
+another workbook, and `INDIRECT` across workbooks.
+
+Cells copied from one tab paste into another as plain text.
 
 ## Printing and zoom
 
