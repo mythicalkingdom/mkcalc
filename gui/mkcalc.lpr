@@ -744,6 +744,26 @@ begin
     and ((sh.Find(3, 1) = nil) or (sh.Find(3, 1).Raw = '')), 'Undo takes the row back out');
   MainForm.Run(cmRedo);
   Check((sh.Layout.Tables[0].R2 = 3) and (sh.Find(3, 3) <> nil) and (sh.Find(3, 3).Formula <> nil), 'and Redo puts it back');
+  { making one }
+  MainForm.Run(cmNew);
+  sh := MainForm.Workbook[MainForm.CurrentSheet];
+  Put(0, 0, 'Fruit'); Put(0, 1, 'Sold'); Put(1, 0, 'fig'); Put(1, 1, '4'); Put(2, 0, 'date'); Put(2, 1, '6');
+  Put(0, 4, '=SUM(Table1[Sold])');
+  MainForm.Grid.SelectCell(1, 0);
+  Check(MainForm.MakeTableHere(True) = '', 'a table is made of the data around the cursor');
+  Check((Length(sh.Layout.Tables) = 1) and (sh.Layout.Tables[0].Name = 'Table1') and (sh.Layout.Tables[0].R2 = 3)
+    and (sh.Layout.Tables[0].C2 = 2) and (sh.Layout.Tables[0].Columns[1].Name = 'Sold'), 'its columns named by the first row');
+  Check((sh.Find(1, 5).Val.Num = 10) and (MainForm.Grid.Model.CellButton(0, 0) = 1), 'formulas find it, and it has buttons');
+  Check(MainForm.MakeTableHere(True) <> '', 'not twice');
+  MainForm.Run(cmUndo);
+  Check(Length(sh.Layout.Tables) = 0, 'Undo takes it away');
+  Check(MainForm.MakeTableHere(False) = '', 'and one without column names');
+  Check((Length(sh.Layout.Tables) = 1) and (sh.Layout.Tables[0].R2 = 4) and (sh.Find(1, 1).Raw = '''Column1')
+    and (sh.Find(2, 1).Raw <> '') and (sh.Layout.Tables[0].Columns[0].Name = 'Column1'), 'gets a row of names above its data');
+  MainForm.WriteFile(f);
+  MainForm.OpenUser(f);
+  sh := MainForm.Workbook[MainForm.CurrentSheet];
+  Check((Length(sh.Layout.Tables) = 1) and (sh.Layout.Tables[0].Style = 'TableStyleMedium2'), 'saved and read again');
   MainForm.Run(cmNew);
   DeleteFile(f);
 end;

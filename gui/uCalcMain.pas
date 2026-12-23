@@ -13,7 +13,7 @@ const
 
 type
   TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmChart, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmChart, cmTable, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -180,6 +180,7 @@ type
     function HelperKeyCheck(const Combo, Who: string): string;
     procedure DoNote;
     procedure DoInsertChart;
+    procedure DoMakeTable;
     procedure EditChart(Sender: TObject; Index: Integer);
     procedure DeleteChart(Sender: TObject; Index: Integer);
     function ChartFormat: TClipboardFormat;
@@ -196,6 +197,9 @@ type
     procedure ShowMacroSheet(Sender: TObject);
   public
     procedure RunMacroNamed(host: TGuiMacroHost; runner: TVbaRunner; const full, title: string);
+    { a table of the selection, or of the block of data around the cursor; '' or why not }
+    function MakeTableHere(hasHeader: Boolean): string;
+    function TableCells(out g: TRange): Boolean;
   private
     procedure BeforeCellEdit(Sender: TObject);
     procedure DoUndo(redo: Boolean);
@@ -693,6 +697,7 @@ begin
   Item('Sheet', cmInsertSheet);
   Item('Chart...', cmChart);
   Item('Pivot Table...', cmPivot);
+  Item('Table', cmTable, VK_T, [ssCtrl]);
   FMenu.AddSep;
   Item('AutoSum', cmAutoSum, VK_OEM_PLUS, [ssAlt]);
   Item('Date', cmInsertDate, VK_OEM_1, [ssCtrl]);
@@ -4779,6 +4784,85 @@ end;
 { ---------------------------------------------------------------- charts }
 
 { Insert > Chart: of the selection, or of the block of data around the cell }
+{ the cells a new table would be made of; False when there is nothing in them }
+function TMainForm.TableCells(out g: TRange): Boolean;
+var
+  sel: TRect;
+  lastRow, lastCol, r, c: Integer;
+  cell: TCell;
+begin
+  sel := FGrid.Selection;
+  if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then g := CurrentRegion(ActiveSheet, FGrid.Row + 1, FGrid.Col + 1)
+  else
+  begin
+    g := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
+    { whole columns or rows: only as far as there is anything }
+    Model.UsedExtent(lastRow, lastCol);
+    if g.R2 - g.R1 > 1000 then g.R2 := Max(g.R1, Min(g.R2, lastRow + 1));
+    if g.C2 - g.C1 > 100 then g.C2 := Max(g.C1, Min(g.C2, lastCol + 1));
+  end;
+  for r := g.R1 to g.R2 do
+    for c := g.C1 to g.C2 do
+    begin
+      cell := ActiveSheet.Find(r, c);
+      if (cell <> nil) and ((cell.Formula <> nil) or (cell.Raw <> '')) then exit(True);
+    end;
+  Result := False;
+end;
+
+function TMainForm.MakeTableHere(hasHeader: Boolean): string;
+var
+  g: TRange;
+  sh: TSheet;
+  n, i: Integer;
+  called: string;
+begin
+  if not TableCells(g) then exit('There is nothing here to make a table of');
+  n := 1;
+  repeat
+    called := 'Table' + IntToStr(n);
+    Inc(n);
+  until not FBook.FindTable(called, sh, i);
+  Result := CanMakeTable(ActiveSheet, g, hasHeader);
+  if Result <> '' then exit;
+  RememberAll('Make table');
+  { putting a header row in moves cells other sheets may refer to }
+  if not hasHeader then RememberReferring('Make table', ActiveSheet);
+  Result := MakeTable(ActiveSheet, g, hasHeader, called);
+  if Result <> '' then
+  begin
+    DoUndo(False);         { the cells below could not be moved: everything goes back }
+    exit;
+  end;
+  Touch;
+  FCalc.Recalc;
+  Model.Changed;
+  FGrid.SelectCell(g.R1 - 1, g.C1 - 1);
+  FGrid.Invalidate;
+  UpdateBar;
+  UpdateStatus;
+  FStatus.RightText := called + ' made';
+end;
+
+procedure TMainForm.DoMakeTable;
+var
+  g: TRange;
+  answer: Integer;
+  msg: string;
+begin
+  if not TableCells(g) then
+  begin
+    FStatus.RightText := 'There is nothing here to make a table of';
+    Exit;
+  end;
+  answer := MessageDlg(AppName_, 'Make a table of ' + CellAddress(g.R1 - 1, g.C1 - 1) + ':' + CellAddress(g.R2 - 1, g.C2 - 1) + '.' +
+    LineEnding + LineEnding + 'Does its first row hold the column names?' + LineEnding +
+    '(With No, a row of names is put in above it.)', mtConfirmation, [mbYes, mbNo, mbCancel], 0);
+  if (answer <> mrYes) and (answer <> mrNo) then Exit;
+  msg := MakeTableHere(answer = mrYes);
+  if msg <> '' then MessageDlg(AppName_, msg + '.', mtInformation, [mbOK], 0);
+end;
+
 procedure TMainForm.DoInsertChart;
 var
   sel, vis: TRect;
@@ -5506,6 +5590,7 @@ begin
     cmHelperInput: DoHelperInput;
     cmNote: DoNote;
     cmChart: DoInsertChart;
+    cmTable: DoMakeTable;
     cmPivot: DoPivot;
     cmPivotRefresh: DoPivotRefresh;
     cmPivotRemove: DoPivotRemove;

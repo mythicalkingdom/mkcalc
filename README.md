@@ -76,7 +76,14 @@ not come along. A cut clears the source; each workbook has its own Undo for its 
 Excel tables in an `.xlsx` file are kept, and formulas can name their columns: `Sales[Amount]`, `[@Qty]` for the same row,
 `Sales[[#Totals];[Amount]]`, and `#All`, `#Data` and `#Headers`. A table grows and shrinks with rows and columns inserted or
 deleted inside it, and renaming a header cell renames the column in the formulas. `.ods` files do not keep tables: the
-formulas are saved with the cells they mean. mkcalc cannot yet create a table, shade it, or extend it when you type below it.
+formulas are saved with the cells they mean.
+
+Insert > Table (Ctrl+T) makes a table of the selection, or of the block of data around the cursor; if the first row does not
+hold the column names, a row of them is put in above. A table is shaded by its style and has filter buttons on its header
+row (Data > AutoFilter, with the cursor in the table, takes them away and brings them back). Typing just below a table
+without a totals row adds the row to it, carrying down the formatting and any column that is a formula in every row.
+mkcalc cannot yet rename a table, turn it back into plain cells, choose its style or add a totals row, and typing to the
+right of a table does not add a column.
 
 ## Functions
 
