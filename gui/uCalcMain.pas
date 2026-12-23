@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -220,6 +220,7 @@ type
     function PrintRange(selection: Boolean): TRect;
     { the paper's choices with the sheet's print area and repeated titles }
     function SheetSetup(const Ps: TSheetPageSetup; Selection: Boolean): TSheetPageSetup;
+    function CurrentPage: TSheetPageSetup;
     procedure PrintSetting(Cmd: TCmd);
     function PrintTitle: string;
     procedure PreviewSetup(const Ps: TSheetPageSetup; Selection: Boolean);
@@ -334,6 +335,8 @@ type
     { what to answer to "Save changes first?" without asking; mrNone asks }
     property CloseAnswer: TModalResult read FCloseAnswer write FCloseAnswer;
     function PrintToPdf(const fn: string; const Ps: TSheetPageSetup; Selection: Boolean): Integer;
+    procedure KeepPage(const chosen: TSheetPageSetup);
+    function PageNow: TSheetPageSetup;
     procedure RecentAdd(const fn: string);
     procedure RecentOpen(i: Integer);
     procedure InsertText(const s: string);
@@ -3927,6 +3930,7 @@ var
 begin
   Result := Ps;
   Result.Areas := nil;
+  Result.SheetName := FBook.Names[FCurrent];
   lay := ActiveSheet.Layout;
   used := PrintRange(False);
   if not Selection then
@@ -4004,6 +4008,84 @@ begin
   end;
 end;
 
+{ the sheet's own page setup, else what was printed with last }
+function TMainForm.CurrentPage: TSheetPageSetup;
+const
+  Excel: array[0..3] of Integer = (9, 1, 5, 8);        { A4, Letter, Legal, A3 }
+var
+  p: TPageSetup;
+  i: Integer;
+begin
+  Result := FPrintSetup;
+  p := ActiveSheet.Layout.Page;
+  if not p.Present then exit;
+  for i := 0 to 3 do
+    if Excel[i] = p.Paper then Result.Paper := i;
+  Result.Landscape := p.Landscape;
+  Result.LeftMm := p.Left * 25.4; Result.RightMm := p.Right * 25.4;
+  Result.TopMm := p.Top * 25.4; Result.BottomMm := p.Bottom * 25.4;
+  Result.HeadMm := p.HeadAt * 25.4; Result.FootMm := p.FootAt * 25.4;
+  if p.Fit then begin Result.ScalePct := 0; Result.FitWide := p.FitWide; Result.FitTall := p.FitTall; end
+  else begin Result.ScalePct := p.Scale; Result.FitWide := 1; Result.FitTall := 0; end;
+  Result.Gridlines := p.Gridlines;
+  Result.CentreH := p.CentreH;
+  Result.CentreV := p.CentreV;
+  Result.Header := p.Header;
+  Result.Footer := p.Footer;
+end;
+
+{ what was chosen in the Print window becomes the sheet's; what was not touched stays as the file had it }
+procedure TMainForm.KeepPage(const chosen: TSheetPageSetup);
+const
+  Excel: array[0..3] of Integer = (9, 1, 5, 8);
+var
+  was: TSheetPageSetup;
+  p: TPageSetup;
+  before: TSheetSnap;
+begin
+  was := CurrentPage;
+  FPrintSetup := chosen;
+  p := ActiveSheet.Layout.Page;
+  if not p.Present then
+  begin
+    p := ExcelPageSetup;
+    { all of it is new to the sheet }
+    was := Default(TSheetPageSetup);
+    was.Paper := -1;
+    was.ScalePct := -1;
+    was.LeftMm := -1; was.RightMm := -1; was.TopMm := -1; was.BottomMm := -1; was.HeadMm := -1; was.FootMm := -1;
+    was.Landscape := not chosen.Landscape;
+    was.Gridlines := not chosen.Gridlines;
+  end;
+  if chosen.Paper <> was.Paper then p.Paper := Excel[Max(0, Min(3, chosen.Paper))];
+  if chosen.Landscape <> was.Landscape then p.Landscape := chosen.Landscape;
+  if chosen.LeftMm <> was.LeftMm then p.Left := chosen.LeftMm / 25.4;
+  if chosen.RightMm <> was.RightMm then p.Right := chosen.RightMm / 25.4;
+  if chosen.TopMm <> was.TopMm then p.Top := chosen.TopMm / 25.4;
+  if chosen.BottomMm <> was.BottomMm then p.Bottom := chosen.BottomMm / 25.4;
+  if chosen.HeadMm <> was.HeadMm then p.HeadAt := chosen.HeadMm / 25.4;
+  if chosen.FootMm <> was.FootMm then p.FootAt := chosen.FootMm / 25.4;
+  if (chosen.ScalePct <> was.ScalePct) or (chosen.FitWide <> was.FitWide) or (chosen.FitTall <> was.FitTall) then
+  begin
+    p.Fit := chosen.ScalePct = 0;
+    if p.Fit then begin p.FitWide := chosen.FitWide; p.FitTall := chosen.FitTall; end
+    else p.Scale := chosen.ScalePct;
+  end;
+  if chosen.Gridlines <> was.Gridlines then p.Gridlines := chosen.Gridlines;
+  if chosen.Header <> was.Header then p.Header := chosen.Header;
+  if chosen.Footer <> was.Footer then p.Footer := chosen.Footer;
+  if SamePageSetup(p, ActiveSheet.Layout.Page) then exit;
+  before := FUndo.LayoutSnap(ActiveSheet);
+  ActiveSheet.Layout.Page := p;
+  FUndo.Keep('Page setup', ActiveSheet, before);
+  Touch;
+end;
+
+function TMainForm.PageNow: TSheetPageSetup;
+begin
+  Result := CurrentPage;
+end;
+
 function TMainForm.PrintCount(const Ps: TSheetPageSetup; Selection: Boolean): Integer;
 begin
   Result := SheetPageCount(Model, PrintRange(Selection), SheetSetup(Ps, Selection));
@@ -4071,7 +4153,7 @@ var
 begin
   if FGrid.Editing then FGrid.CommitEdit;
   try
-    wantPrint := PreviewDialog(Self, Model, PrintRange(False), SheetSetup(FPrintSetup, False), PrintTitle, True);
+    wantPrint := PreviewDialog(Self, Model, PrintRange(False), SheetSetup(CurrentPage, False), PrintTitle, True);
   except
     on E: Exception do begin MessageDlg('Print Preview', E.Message, mtError, [mbOK], 0); wantPrint := False; end;
   end;
@@ -4088,6 +4170,7 @@ end;
 
 procedure TMainForm.DoPrint;
 var
+  chosen: TSheetPageSetup;
   act: TPrintAction;
   sel, multi: Boolean;
   printer, err, tmp: string;
@@ -4097,8 +4180,10 @@ var
 begin
   multi := (FGrid.Selection.Right > FGrid.Selection.Left) or (FGrid.Selection.Bottom > FGrid.Selection.Top);
   sel := multi;
-  act := PrintDialog(Self, FPrintSetup, sel, multi, printer, copies, @PrintCount, @PreviewSetup);
+  chosen := CurrentPage;
+  act := PrintDialog(Self, chosen, sel, multi, printer, copies, @PrintCount, @PreviewSetup);
   if act = paCancel then begin FGrid.SetFocus; Exit; end;
+  KeepPage(chosen);
   title := PrintTitle;
   try
     if act = paPdf then
@@ -4111,7 +4196,7 @@ begin
         d.FileName := title;
         d.InitialDir := GetSetting('dir', GetUserDir);
         if not d.Execute then Exit;
-        n := PrintToPdf(d.FileName, FPrintSetup, sel);
+        n := PrintToPdf(d.FileName, chosen, sel);
         FStatus.RightText := 'Saved ' + IntToStr(n) + ' pages as ' + ExtractFileName(d.FileName);
       finally
         d.Free;
@@ -4121,7 +4206,7 @@ begin
     begin
       tmp := GetTempFileName(GetTempDir, 'mkc') + '.pdf';
       try
-        n := PrintToPdf(tmp, FPrintSetup, sel);
+        n := PrintToPdf(tmp, chosen, sel);
         if PrintPdfFile(tmp, printer, title, copies, err) then FStatus.RightText := 'Sent ' + IntToStr(n) + ' pages to ' + printer
         else MessageDlg('Print', err, mtError, [mbOK], 0);
       finally

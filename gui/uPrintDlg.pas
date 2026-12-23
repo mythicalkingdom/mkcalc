@@ -33,6 +33,8 @@ type
     Preview: TPrintPreviewEvent;
     Chosen: TPrintAction;
     NoPrinters: Boolean;
+    Given: TSheetPageSetup;           { as it came in: what is not touched stays }
+    GivenScale: Integer;              { the entry of the scale list that stands for it }
     procedure DoPreview(Sender: TObject);
     function Current: TSheetPageSetup;
     procedure Changed(Sender: TObject);
@@ -41,16 +43,63 @@ type
   end;
 
 const
-  ScaleNames: array[0..8] of string = ('Fit to the width of the page', '50%', '75%', '90%', '100%', '125%', '150%', '200%', 'Fit to the width, or 100%');
+  ScaleNames: array[0..8] of string = ('Fit to the width of the page', '50%', '75%', '90%', '100%', '125%', '150%', '200%', 'Fit on one page');
   ScaleVals: array[0..8] of Integer = (0, 50, 75, 90, 100, 125, 150, 200, 0);
+
+{ one number when the four margins are alike, else left right top bottom }
+function MarginText(const ps: TSheetPageSetup): string;
+
+  function N(d: Double): string;
+  var
+    f: TFormatSettings;
+  begin
+    f := DefaultFormatSettings;
+    f.DecimalSeparator := '.';
+    Result := FormatFloat('0.#', d, f);
+  end;
+
+begin
+  Result := N(ps.LeftMm);
+  if (Result <> N(ps.RightMm)) or (Result <> N(ps.TopMm)) or (Result <> N(ps.BottomMm)) then
+    Result := Result + ' ' + N(ps.RightMm) + ' ' + N(ps.TopMm) + ' ' + N(ps.BottomMm);
+end;
+
+{ and back; what cannot be read leaves them as they were }
+procedure SetMargins(var ps: TSheetPageSetup; const s: string);
+var
+  words: TStringList;
+  v: array[0..3] of Double;
+  i: Integer;
+  f: TFormatSettings;
+begin
+  if Trim(s) = MarginText(ps) then exit;
+  f := DefaultFormatSettings;
+  f.DecimalSeparator := '.';
+  words := TStringList.Create;
+  try
+    words.Delimiter := ' ';
+    words.DelimitedText := Trim(s);
+    if (words.Count <> 1) and (words.Count <> 4) then exit;
+    for i := 0 to 3 do
+      if not TryStrToFloat(words[Min(i, words.Count - 1)], v[i], f) then exit;
+    ps.LeftMm := v[0]; ps.RightMm := v[1]; ps.TopMm := v[2]; ps.BottomMm := v[3];
+  finally
+    words.Free;
+  end;
+end;
 
 function TPrintForm.Current: TSheetPageSetup;
 begin
-  Result := DefaultSheetPageSetup;
+  Result := Given;
   Result.Paper := Paper.ItemIndex;
   Result.Landscape := Orient.ItemIndex = 1;
-  Result.MarginMm := StrToIntDef(Trim(Margin.Text), 15);
-  Result.ScalePct := ScaleVals[Scale.ItemIndex];
+  SetMargins(Result, Margin.Text);
+  if Scale.ItemIndex <> GivenScale then
+  begin
+    Result.ScalePct := ScaleVals[Min(Scale.ItemIndex, 8)];
+    Result.FitWide := 1;
+    if Scale.ItemIndex = 8 then Result.FitTall := 1 else Result.FitTall := 0;
+  end;
   Result.Gridlines := Grid.Checked;
   Result.Header := Header.Text;
   Result.Footer := Footer.Text;
@@ -100,6 +149,7 @@ begin
   f := TPrintForm.CreateNew(Owner);
   names := TStringList.Create;
   try
+    f.Given := Ps;
     f.Counter := Counter;
     f.Preview := Preview;
     f.Chosen := paCancel;
@@ -146,20 +196,33 @@ begin
     f.Scale := TFlatCombo.Create(f);
     f.Scale.Parent := f;
     f.Scale.SetBounds(S_(130), S_(156), S_(300), S_(32));
-    for i := 0 to 7 do f.Scale.Items.Add(ScaleNames[i]);
-    k := 4;
-    for i := 0 to 7 do if ScaleVals[i] = Ps.ScalePct then k := i;
+    for i := 0 to 8 do f.Scale.Items.Add(ScaleNames[i]);
+    k := -1;
+    if Ps.ScalePct > 0 then
+    begin
+      for i := 1 to 7 do if ScaleVals[i] = Ps.ScalePct then k := i;
+    end
+    else if (Ps.FitWide = 1) and (Ps.FitTall = 0) then k := 0
+    else if (Ps.FitWide = 1) and (Ps.FitTall = 1) then k := 8;
+    if k < 0 then
+    begin
+      { a setting of the file's that the list does not have }
+      if Ps.ScalePct > 0 then f.Scale.Items.Add(IntToStr(Ps.ScalePct) + '%')
+      else f.Scale.Items.Add(Format('Fit to %d pages wide, %d tall', [Ps.FitWide, Ps.FitTall]));
+      k := f.Scale.Items.Count - 1;
+    end;
+    f.GivenScale := k;
     f.Scale.ItemIndex := k;
     f.Scale.OnSelect := @f.Changed;
     FlatLabel(f, 'Margins (mm)', S_(20), S_(210));
-    f.Margin := FlatField(f, S_(130), S_(204), S_(70));
-    f.Margin.Text := IntToStr(Ps.MarginMm);
+    f.Margin := FlatField(f, S_(130), S_(204), S_(170));
+    f.Margin.Text := MarginText(Ps);
     f.Margin.OnChange := @f.Changed;
     f.Grid := TCheckBox.Create(f);
     f.Grid.Parent := f;
     f.Grid.Caption := 'Print the grid lines';
     f.Grid.Font.Height := -S_(15);
-    f.Grid.SetBounds(S_(260), S_(208), S_(260), S_(24));
+    f.Grid.SetBounds(S_(320), S_(208), S_(220), S_(24));
     f.Grid.Checked := Ps.Gridlines;
     f.Grid.OnClick := @f.Changed;
     FlatLabel(f, 'Header', S_(20), S_(258));
@@ -170,7 +233,7 @@ begin
     f.Footer := FlatField(f, S_(130), S_(300), S_(420));
     f.Footer.Text := Ps.Footer;
     f.Footer.OnChange := @f.Changed;
-    FlatLabel(f, '&&P page number   &&N number of pages   &&D date   &&T name of the file', S_(20), S_(346));
+    FlatLabel(f, '&&L &&C &&R left, centre, right   &&P page   &&N pages   &&D date   &&F file   &&A sheet', S_(20), S_(346));
     f.Info := FlatLabel(f, '', S_(20), S_(400));
     FlatButton(f, 'Preview', S_(20), S_(466), S_(100), False).OnClick := @f.DoPreview;
     FlatButton(f, 'Print', S_(250), S_(466), S_(90), True).OnClick := @f.DoPrint;

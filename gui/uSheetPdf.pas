@@ -14,10 +14,13 @@ type
   TSheetPageSetup = record
     Paper: Integer;            { 0 A4, 1 Letter, 2 Legal, 3 A3 }
     Landscape: Boolean;
-    MarginMm: Integer;
-    ScalePct: Integer;         { 10..400; 0 = as large as fits the width of the page }
-    Gridlines: Boolean;
-    Header, Footer: string;    { &P page number, &N number of pages, &D date, &T title }
+    { to the cells, and from the edge to the header and footer, in mm }
+    LeftMm, RightMm, TopMm, BottomMm, HeadMm, FootMm: Double;
+    ScalePct: Integer;         { 10..400; 0 = as large as fits FitWide by FitTall pages }
+    FitWide, FitTall: Integer; { 0: as many as it takes }
+    Gridlines, CentreH, CentreV: Boolean;
+    Header, Footer: string;    { Excel's codes: &L &C &R parts, &P page, &N pages, &D date, &T time, &F file, &A sheet }
+    SheetName: string;
     { of the sheet rather than of the paper: blocks printed in place of the whole (each starts a page), and the rows and
       columns repeated on the pages after them (-1 none); zero-based like Rng }
     Areas: array of TRect;
@@ -49,15 +52,20 @@ function PrintPdfFile(const FileName, Printer, Title: string; Copies: Integer; o
 implementation
 
 uses
-  Math, Process, Graphics, fppdf, fpttf, BGRABitmapTypes, uStyles, uChart, uChartPaint, uSheetModel;
+uPageSetup,   Math, Process, Graphics, fppdf, fpttf, BGRABitmapTypes, uStyles, uChart, uChartPaint, uSheetModel;
 
 function DefaultSheetPageSetup: TSheetPageSetup;
 begin
   Result.Paper := 0;
   Result.Landscape := False;
-  Result.MarginMm := 15;
+  Result.LeftMm := 15; Result.RightMm := 15; Result.TopMm := 15; Result.BottomMm := 15;
+  Result.HeadMm := 7; Result.FootMm := 7;
   Result.ScalePct := 100;
+  Result.FitWide := 1; Result.FitTall := 0;
   Result.Gridlines := True;
+  Result.CentreH := False;
+  Result.CentreV := False;
+  Result.SheetName := '';
   Result.Header := '';
   Result.Footer := 'Page &P of &N';
   Result.Areas := nil;
@@ -123,7 +131,8 @@ type
     FRng: TRect;
     FPs: TSheetPageSetup;
     FScale: Double;              { 96 dpi pixels -> points on paper }
-    FPageW, FPageH, FMargin: Double;
+    FPageW, FPageH: Double;
+    FLeft, FTop, FAvailW, FAvailH: Double;    { where the cells go, in points }
     FPages: array of TPageInfo;
     FOut: TSheetOut;
     FFontIdx: array[0..3] of Integer;
@@ -311,6 +320,12 @@ begin
   B.NoClip;
 end;
 
+{ mm on paper as points, kept within reason }
+function Pt(mm: Double): Double;
+begin
+  Result := Max(0, Min(100, mm)) * 72 / 25.4;
+end;
+
 constructor TSheetPrinter.Create(AM: TGridModel; const ARng: TRect; const APs: TSheetPageSetup);
 begin
   inherited Create;
@@ -322,8 +337,15 @@ begin
   if FPs.Paper > 3 then FPs.Paper := 0;
   FPageW := PaperPt[FPs.Paper, 0];
   FPageH := PaperPt[FPs.Paper, 1];
-  if FPs.Landscape then begin FMargin := FPageW; FPageW := FPageH; FPageH := FMargin; end;
-  FMargin := Max(0, Min(60, FPs.MarginMm)) * 72 / 25.4;
+  if FPs.Landscape then begin FLeft := FPageW; FPageW := FPageH; FPageH := FLeft; end;
+  FLeft := Pt(FPs.LeftMm);
+  FTop := Pt(FPs.TopMm);
+  { a header or footer is not written over }
+  if FPs.Header <> '' then FTop := Max(FTop, Pt(FPs.HeadMm) + 14);
+  FAvailW := Max(36, FPageW - FLeft - Pt(FPs.RightMm));
+  FAvailH := Pt(FPs.BottomMm);
+  if FPs.Footer <> '' then FAvailH := Max(FAvailH, Pt(FPs.FootMm) + 14);
+  FAvailH := Max(36, FPageH - FTop - FAvailH);
   Paginate;
 end;
 
@@ -434,12 +456,12 @@ var
 var
   nr, nc: Integer;
   area: TRect;
-  wide: Double;
+  wide, tall: Double;
+  over: Boolean;
+  tries: Integer;
 begin
-  availW := FPageW - 2 * FMargin;
-  availH := FPageH - 2 * FMargin;
-  if (FPs.Header <> '') then availH := availH - 14;
-  if (FPs.Footer <> '') then availH := availH - 14;
+  availW := FAvailW;
+  availH := FAvailH;
   areas := nil;
   if Length(FPs.Areas) > 0 then areas := FPs.Areas
   else
@@ -458,8 +480,26 @@ begin
     totalW := Max(totalW, wide * 0.75);
   end;
   if FPs.ScalePct > 0 then FScale := Max(10, Min(400, FPs.ScalePct)) / 100
-  else if totalW > 0 then FScale := Min(1, availW / totalW)
-  else FScale := 1;
+  else
+  begin
+    FScale := 1;
+    if (FPs.FitWide > 0) and (totalW > 0) then FScale := Min(FScale, FPs.FitWide * availW / totalW);
+    if FPs.FitTall > 0 then
+    begin
+      tall := 0;
+      for a := 0 to High(areas) do
+      begin
+        wide := 0;
+        for ci := areas[a].Top to areas[a].Bottom do wide := wide + Max(0, FM.RowHeight(ci));
+        tall := Max(tall, wide * 0.75);
+      end;
+      if tall > 0 then FScale := Min(FScale, FPs.FitTall * availH / tall);
+    end;
+    FScale := Max(0.1, FScale);
+  end;
+  tries := 0;
+  repeat
+  over := False;
   FPages := nil;
   for a := 0 to High(areas) do
   begin
@@ -468,6 +508,7 @@ begin
     SetLength(rowStarts, Max(1, area.Bottom - area.Top + 1));
     Cut(False, area.Left, area.Right, FPs.RepeatLeft, FPs.RepeatRight, availW, colStarts, nc);
     Cut(True, area.Top, area.Bottom, FPs.RepeatTop, FPs.RepeatBottom, availH, rowStarts, nr);
+    if (FPs.ScalePct <= 0) and (((FPs.FitWide > 0) and (nc > FPs.FitWide)) or ((FPs.FitTall > 0) and (nr > FPs.FitTall))) then over := True;
     k := Length(FPages);
     SetLength(FPages, k + nc * nr);
     { down first, then across }
@@ -483,6 +524,10 @@ begin
         Inc(k);
       end;
   end;
+    { pages end between rows and columns, so fitting can need a little more than the sum says }
+    Inc(tries);
+    if over and (FScale > 0.1) and (tries < 40) then FScale := Max(0.1, FScale * 0.97) else over := False;
+  until not over;
 end;
 
 function TSheetPrinter.Count: Integer;
@@ -491,11 +536,35 @@ begin
 end;
 
 function TSheetPrinter.Expand(const s, title: string; no: Integer): string;
+var
+  i, j: Integer;
 begin
-  Result := StringReplace(s, '&P', IntToStr(no), [rfReplaceAll]);
-  Result := StringReplace(Result, '&N', IntToStr(Count), [rfReplaceAll]);
-  Result := StringReplace(Result, '&D', FormatDateTime('yyyy-mm-dd', Now), [rfReplaceAll]);
-  Result := StringReplace(Result, '&T', title, [rfReplaceAll]);
+  Result := '';
+  i := 1;
+  while i <= Length(s) do
+  begin
+    if (s[i] <> '&') or (i = Length(s)) then
+    begin
+      Result := Result + s[i];
+      Inc(i);
+      continue;
+    end;
+    Inc(i);
+    case UpCase(s[i]) of
+      '&': Result := Result + '&';
+      'P': Result := Result + IntToStr(no);
+      'N': Result := Result + IntToStr(Count);
+      'D': Result := Result + FormatDateTime('yyyy-mm-dd', Now);
+      'T': Result := Result + FormatDateTime('hh:nn', Now);
+      'F': Result := Result + title;
+      'A': Result := Result + FPs.SheetName;
+      { the codes about fonts and pictures say nothing here }
+      '"': begin j := i + 1; while (j <= Length(s)) and (s[j] <> '"') do Inc(j); i := j; end;
+      'K': Inc(i, 6);
+      '0'..'9': while (i < Length(s)) and (s[i + 1] in ['0'..'9']) do Inc(i);
+    end;
+    Inc(i);
+  end;
 end;
 
 { the text shortened so that it is not wider than w points }
@@ -820,17 +889,51 @@ end;
 procedure TSheetPrinter.DrawPage(const pg: TPageInfo; no: Integer; const title: string);
 var
   r, c: Integer;
-  x, y, x0, totalW, totalH, w: Double;
+  x, y, x0, top, totalW, totalH, w: Double;
   it: TFPFontCacheItem;
   s: string;
+
+  { a header or footer: its left, middle and right parts, each line under the one before }
+  procedure Band(const code: string; at_: Double);
+  var
+    parts: array[0..2] of string;
+    k, j: Integer;
+    lines: TStringList;
+    px, wide: Double;
+  begin
+    if code = '' then exit;
+    HeaderParts(code, parts[0], parts[1], parts[2]);
+    lines := TStringList.Create;
+    try
+      for k := 0 to 2 do
+      begin
+        lines.Text := Expand(parts[k], title, no);
+        for j := 0 to lines.Count - 1 do
+        begin
+          wide := it.TextWidth(lines[j], 9) * 0.75;
+          case k of
+            0: px := FLeft;
+            1: px := (FPageW - wide) / 2;
+          else px := FPageW - Pt(FPs.RightMm) - wide;
+          end;
+          FOut.Text(px, at_ + j * 11, lines[j], it, 9, $555555, False, False, False);
+        end;
+      end;
+    finally
+      lines.Free;
+    end;
+  end;
+
 begin
   totalW := 0;
   for c in pg.Cols do totalW := totalW + ColPt(c);
   totalH := 0;
   for r in pg.Rows do totalH := totalH + RowPt(r);
-  x0 := FMargin;
-  y := FMargin;
-  if FPs.Header <> '' then y := y + 14;
+  x0 := FLeft;
+  if FPs.CentreH then x0 := FLeft + Max(0, (FAvailW - totalW) / 2);
+  top := FTop;
+  if FPs.CentreV then top := FTop + Max(0, (FAvailH - totalH) / 2);
+  y := top;
   { backgrounds, then the grid lines, then the text and the borders over them }
   for r in pg.Rows do
   begin
@@ -844,8 +947,7 @@ begin
   end;
   if FPs.Gridlines then
   begin
-    y := FMargin;
-    if FPs.Header <> '' then y := y + 14;
+    y := top;
     for r in pg.Rows do
     begin
       FOut.Line(x0, y, x0 + totalW, y, 0.25, $C8C8C8);
@@ -853,8 +955,7 @@ begin
     end;
     FOut.Line(x0, y, x0 + totalW, y, 0.25, $C8C8C8);
     x := x0;
-    y := FMargin;
-    if FPs.Header <> '' then y := y + 14;
+    y := top;
     for c in pg.Cols do
     begin
       FOut.Line(x, y, x, y + totalH, 0.25, $C8C8C8);
@@ -862,8 +963,7 @@ begin
     end;
     FOut.Line(x, y, x, y + totalH, 0.25, $C8C8C8);
   end;
-  y := FMargin;
-  if FPs.Header <> '' then y := y + 14;
+  y := top;
   for r in pg.Rows do
   begin
     x := x0;
@@ -874,28 +974,16 @@ begin
     end;
     y := y + RowPt(r);
   end;
-  y := FMargin;
-  if FPs.Header <> '' then y := y + 14;
+  y := top;
   { charts belong to the cells of the page, past the repeated ones }
   w := 0;
   for c in pg.Cols do if c < pg.C1 then w := w + ColPt(c);
   x := 0;
   for r in pg.Rows do if r < pg.R1 then x := x + RowPt(r);
   DrawCharts(pg, x0 + w, y + x, totalW - w, totalH - x);
-  { header and footer, centred }
   it := Font('', False, False);
-  if FPs.Header <> '' then
-  begin
-    s := Expand(FPs.Header, title, no);
-    w := it.TextWidth(s, 9) * 0.75;
-    FOut.Text((FPageW - w) / 2, FMargin * 0.6 + 9, s, it, 9, $555555, False, False, False);
-  end;
-  if FPs.Footer <> '' then
-  begin
-    s := Expand(FPs.Footer, title, no);
-    w := it.TextWidth(s, 9) * 0.75;
-    FOut.Text((FPageW - w) / 2, FPageH - FMargin * 0.6, s, it, 9, $555555, False, False, False);
-  end;
+  Band(FPs.Header, Pt(FPs.HeadMm) + 9);
+  Band(FPs.Footer, FPageH - Pt(FPs.FootMm));
 end;
 
 procedure TSheetPrinter.Paint(index: Integer; const title: string; B: TBGRABitmap);
@@ -940,11 +1028,16 @@ begin
       o.Page := doc.Pages.AddPage;
       o.Page.UnitOfMeasure := uomPixels;
       doc.Sections[0].AddPage(o.Page);
-      DrawPage(FPages[i], i + 1, title);
+      { the size first: places on the page are counted from its top }
       pp.W := Round(FPageW);
       pp.H := Round(FPageH);
-      FillChar(pp.Printable, SizeOf(pp.Printable), 0);
+      pp.Printable.T := 0; pp.Printable.L := 0;
+      pp.Printable.R := pp.W; pp.Printable.B := pp.H;
       o.Page.Paper := pp;
+      { (the library takes the height into account only when the unit is changed) }
+      o.Page.UnitOfMeasure := uomMillimeters;
+      o.Page.UnitOfMeasure := uomPixels;
+      DrawPage(FPages[i], i + 1, title);
     end;
     fs := TFileStream.Create(fileName, fmCreate);
     try

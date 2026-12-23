@@ -665,6 +665,45 @@ begin
   DeleteFile(Dir + 'rec.ods');
 end;
 
+procedure PageSetupChecks;
+var
+  ps: TSheetPageSetup;
+  n1, n2, i: Integer;
+  f: string;
+begin
+  MainForm.SingleDocument := True;
+  MainForm.CloseAnswer := mrNo;
+  MainForm.Run(cmNew);
+  for i := 0 to 120 do Put(i, 0, 'row ' + IntToStr(i));
+  ps := MainForm.PageNow;
+  n1 := MainForm.PrintToPdf(Dir + 'pg1.pdf', ps, False);
+  Check(n1 > 1, 'a long sheet takes pages: ' + IntToStr(n1));
+  MainForm.KeepPage(ps);
+  Check(MainForm.Workbook[0].Layout.Page.Present, 'what was chosen is the sheet''s');
+  ps.ScalePct := 0; ps.FitWide := 1; ps.FitTall := 1;
+  ps.Landscape := True;
+  ps.LeftMm := 5; ps.RightMm := 5;
+  ps.Header := '&L&A&C&"Arial,Bold"&14Report&R&D';
+  ps.Footer := '&CPage &P of &N';
+  Check(MainForm.PrintToPdf(Dir + 'pg2.pdf', ps, False) = 1, 'fitted on one page');
+  MainForm.KeepPage(ps);
+  f := Dir + 'pg.xlsx';
+  MainForm.WriteFile(f);
+  MainForm.Run(cmNew);
+  Check(not MainForm.Workbook[0].Layout.Page.Present, 'a new workbook has none');
+  MainForm.OpenUser(f);
+  ps := MainForm.PageNow;
+  Check(ps.Landscape and (ps.ScalePct = 0) and (ps.FitTall = 1) and (Abs(ps.LeftMm - 5) < 0.01) and (ps.Footer = '&CPage &P of &N'),
+    'saved and read again');
+  ps.Landscape := False;
+  MainForm.KeepPage(ps);
+  Check(MainForm.Modified, 'a change counts as one');
+  MainForm.Run(cmUndo);
+  Check(MainForm.PageNow.Landscape, 'and is undone');
+  MainForm.Run(cmNew);
+  DeleteFile(f);
+end;
+
 procedure MoveChecks;
 var
   fa, fb, s: string;
@@ -1992,6 +2031,7 @@ begin
     BookChecks;
     ArrayChecks;
     RecoveryChecks;
+    PageSetupChecks;
     if Shot <> '' then Snap(Shot);
     WriteLn(Total - Fails, '/', Total, ' checks passed');
     MainForm.Free;

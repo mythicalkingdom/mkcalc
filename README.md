@@ -97,6 +97,12 @@ Page puts headings on the following pages; Clear Print Area and Stop Repeating u
 ones Excel has: read from and written to Excel files, and they move with inserted or deleted rows and columns. Printing with
 *Selection* chosen prints the selection whatever the print area says.
 
+Each sheet keeps its own page setup: paper, direction, margins, scale or fit to pages, centring, grid lines, header and
+footer. It is read from and written to `.xlsx` and `.ods`, and macros can set it through `PageSetup`. In a header or footer
+`&L`, `&C` and `&R` start the left, centre and right parts, and `&P`, `&N`, `&D`, `&T`, `&F` and `&A` stand for the page
+number, number of pages, date, time, file and sheet. Manual page breaks are not kept yet, and first and even page headers are
+kept in `.xlsx` but not printed.
+
 ## Inserting and deleting
 
 Insert and Delete work on whole rows and columns, on sheets, and on a block of cells: *Cells, Shifting Down/Right* and
