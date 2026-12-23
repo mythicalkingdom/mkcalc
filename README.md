@@ -45,7 +45,11 @@ pages as they will come out. View sets the zoom: fixed steps, Custom Zoom... (25
 Put the cursor in a block of data with a row of headings and choose **Insert > Pivot Table**. Put fields in *Rows*,
 *Columns*, *Values* (sum, count, average, smallest or largest) and *Filters*; a preview shows the result. The table goes on
 a new sheet or at a cell you name. The lines can be ordered by name or by their total, and lines that total zero can be
-left out (both go by the first value). It is made of ordinary cells, so formulas and charts can use them.
+left out (both go by the first value).
+
+A field of dates in *Rows* or *Columns* can be grouped with the **Dates** box: by years, quarters, months, or years with
+quarters or months under them. Months alone put the January of every year together. The grouping is kept in .ods and
+.xlsx and Excel shows it; LibreOffice shows the figures but drops the grouping, so refreshing there lists every date. It is made of ordinary cells, so formulas and charts can use them.
 
 After the data changes, use **Data > Refresh Pivot Table**. Rows added directly below the data are taken in, up to the
 first empty row or a line of totals, and you are told how many. Added columns are not (open the table again and widen

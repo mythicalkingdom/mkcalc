@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Math, Forms, Controls, StdCtrls, ExtCtrls, Grids, CheckLst, uTheme, uFlat,
-  uSheet, uWorkbook, uStyles, uPivot;
+  uSheet, uWorkbook, uStyles, uPivot, uNumFmt;
 
 { def is the table to start with (home: the sheet it is on, or the one the window was opened from).  True with def
   changed when OK was pressed; newSheet: it goes on a sheet of its own (not offered when editing). }
@@ -26,6 +26,14 @@ const
   Vals_ = 2;
   Filts_ = 3;
 
+const
+  { the ways to group dates, as sets of the parts }
+  DateWays: array[0..6] of record Cap: string; Y, Q, M: Boolean; end = (
+    (Cap: 'Each date'; Y: False; Q: False; M: False), (Cap: 'Years'; Y: True; Q: False; M: False),
+    (Cap: 'Quarters'; Y: False; Q: True; M: False), (Cap: 'Months'; Y: False; Q: False; M: True),
+    (Cap: 'Years, quarters'; Y: True; Q: True; M: False), (Cap: 'Years, months'; Y: True; Q: False; M: True),
+    (Cap: 'All three'; Y: True; Q: True; M: True));
+
 type
   TPivotForm = class(TForm)
   public
@@ -34,7 +42,8 @@ type
     Def: TPivotDef;
     Editing, Filling: Boolean;
     EData, ECell: TEdit;
-    CWhere, CFunc, COrder: TFlatCombo;
+    CWhere, CFunc, COrder, CDates: TFlatCombo;
+    Axis: Integer;                { Rows_ or Cols_: where a date field was last picked }
     BZero: TCheckBox;
     Fields: TFlatListView;
     Boxes: array[0..3] of TFlatListView;
@@ -55,6 +64,10 @@ type
     procedure Items(Sender: TObject);
     procedure WherePicked(Sender: TObject);
     procedure ChoicePicked(Sender: TObject);
+    procedure RowPicked(Sender: TObject);
+    procedure ColPicked(Sender: TObject);
+    procedure DatesPicked(Sender: TObject);
+    procedure ShowDates;
     procedure Done(Sender: TObject);
   end;
 
@@ -129,12 +142,12 @@ var
 begin
   Filling := True;
   for k := 0 to 3 do begin keep[k] := Boxes[k].ItemIndex; Boxes[k].Clear; end;
-  for s in Def.RowFields do Boxes[Rows_].Add(s);
-  for s in Def.ColFields do Boxes[Cols_].Add(s);
+  for s in Def.RowFields do Boxes[Rows_].Add(PivotCaption(s));
+  for s in Def.ColFields do Boxes[Cols_].Add(PivotCaption(s));
   for i := 0 to High(Def.Values) do Boxes[Vals_].Add(PivotValueTitle(Def.Values[i]));
   for i := 0 to High(Def.Filters) do
   begin
-    s := Def.Filters[i].Field;
+    s := PivotCaption(Def.Filters[i].Field);
     if Def.Filters[i].Hidden <> PivotAllItems then s := s + '  (some)' else s := s + '  (all)';
     Boxes[Filts_].Add(s);
   end;
@@ -143,6 +156,109 @@ begin
   i := Boxes[Vals_].ItemIndex;
   if (i >= 0) and (i <= High(Def.Values)) then CFunc.ItemIndex := Ord(Def.Values[i].Func);
   Filling := False;
+  ShowDates;
+end;
+
+{ the grouping of the field picked in Rows or Columns }
+procedure TPivotForm.ShowDates;
+var
+  i, k: Integer;
+  list: array of string;
+  base, s: string;
+  y, q, m: Boolean;
+begin
+  if (CDates = nil) or (Axis < 0) then exit;
+  if Axis = Rows_ then list := Def.RowFields else list := Def.ColFields;
+  i := Boxes[Axis].ItemIndex;
+  if (i < 0) or (i > High(list)) then begin CDates.ItemIndex := 0; exit; end;
+  base := PivotBase(list[i]);
+  y := False; q := False; m := False;
+  for s in list do
+    if SameText(PivotBase(s), base) then
+      case PivotPart(s) of
+        ppYear: y := True;
+        ppQuarter: q := True;
+        ppMonth: m := True;
+      end;
+  for k := 0 to High(DateWays) do
+    if (DateWays[k].Y = y) and (DateWays[k].Q = q) and (DateWays[k].M = m) then CDates.ItemIndex := k;
+end;
+
+procedure TPivotForm.RowPicked(Sender: TObject);
+begin
+  if Filling then exit;
+  Axis := Rows_;
+  ShowDates;
+end;
+
+procedure TPivotForm.ColPicked(Sender: TObject);
+begin
+  if Filling then exit;
+  Axis := Cols_;
+  ShowDates;
+end;
+
+procedure TPivotForm.DatesPicked(Sender: TObject);
+var
+  i, k, at, n: Integer;
+  list, out_: array of string;
+  base: string;
+
+  procedure Put(const s: string);
+  begin
+    SetLength(out_, Length(out_) + 1);
+    out_[High(out_)] := s;
+  end;
+
+begin
+  k := CDates.ItemIndex;
+  if (k < 0) or (Axis < 0) then exit;
+  if Axis = Rows_ then list := Def.RowFields else list := Def.ColFields;
+  i := Boxes[Axis].ItemIndex;
+  if (i < 0) or (i > High(list)) then
+  begin
+    Msg.Caption := 'Pick a date field in Rows or Columns first.';
+    exit;
+  end;
+  base := PivotBase(list[i]);
+  if (k > 0) and not PivotHasDates(Book.ById(Def.SourceSheet), Def, base) then
+  begin
+    Msg.Caption := '"' + base + '" does not hold dates.';
+    CDates.ItemIndex := 0;
+    exit;
+  end;
+  { the field's entries give way to those of the parts chosen, where the first of them stood }
+  out_ := nil;
+  at := -1;
+  for n := 0 to High(list) do
+    if SameText(PivotBase(list[n]), base) then
+    begin
+      if at >= 0 then continue;
+      at := Length(out_);
+      if DateWays[k].Y then Put(PivotGrouped(base, ppYear));
+      if DateWays[k].Q then Put(PivotGrouped(base, ppQuarter));
+      if DateWays[k].M then Put(PivotGrouped(base, ppMonth));
+      if k = 0 then Put(base);
+    end
+    else Put(list[n]);
+  if Axis = Rows_ then
+  begin
+    SetLength(Def.RowFields, Length(out_));
+    for n := 0 to High(out_) do Def.RowFields[n] := out_[n];
+  end
+  else
+  begin
+    SetLength(Def.ColFields, Length(out_));
+    for n := 0 to High(out_) do Def.ColFields[n] := out_[n];
+  end;
+  { what was left out by the old grouping means nothing now }
+  n := 0;
+  for i := 0 to High(Def.Filters) do
+    if not SameText(PivotBase(Def.Filters[i].Field), base) then begin Def.Filters[n] := Def.Filters[i]; Inc(n); end;
+  SetLength(Def.Filters, n);
+  Boxes[Axis].ItemIndex := at;
+  FillBoxes;
+  Preview;
 end;
 
 procedure TPivotForm.DataChanged(Sender: TObject);
@@ -181,7 +297,7 @@ var
   g: TPivotGrid;
   err: string;
   i, j, w: Integer;
-  s: string;
+  s, ink: string;
 begin
   Grid.RowCount := 1;
   Grid.ColCount := 1;
@@ -204,7 +320,9 @@ begin
     begin
       case g[i][j].Kind of
         pcText: s := g[i][j].Text;
-        pcNumber: s := NumToRaw(g[i][j].Num);
+        pcNumber:
+          if (g[i][j].NumFmt <> '') and IsDateCode(g[i][j].NumFmt) then s := FormatByCode(g[i][j].Num, g[i][j].NumFmt, ink)
+          else s := NumToRaw(g[i][j].Num);
       else
         s := '';
       end;
@@ -230,7 +348,7 @@ var
   begin
     m := 0;
     for k := 0 to High(list) do
-      if not SameText(list[k], field) then begin list[m] := list[k]; Inc(m); end;
+      if not SameText(PivotBase(list[k]), field) then begin list[m] := list[k]; Inc(m); end;
     count := m;
   end;
 
@@ -263,7 +381,7 @@ begin
     Drop(Def.ColFields, n); SetLength(Def.ColFields, n);
     n := 0;
     for i := 0 to High(Def.Filters) do
-      if not SameText(Def.Filters[i].Field, field) then begin Def.Filters[n] := Def.Filters[i]; Inc(n); end;
+      if not SameText(PivotBase(Def.Filters[i].Field), field) then begin Def.Filters[n] := Def.Filters[i]; Inc(n); end;
     SetLength(Def.Filters, n);
     case to_ of
       Rows_: Insert(field, Def.RowFields, Length(Def.RowFields));
@@ -275,7 +393,11 @@ begin
         Def.Filters[n].Hidden := PivotAllItems;
       end;
     end;
+    if to_ in [Rows_, Cols_] then Axis := to_;
     FillBoxes;
+    if to_ = Rows_ then Boxes[Rows_].ItemIndex := High(Def.RowFields)
+    else if to_ = Cols_ then Boxes[Cols_].ItemIndex := High(Def.ColFields);
+    ShowDates;
   end;
   Preview;
 end;
@@ -450,6 +572,7 @@ begin
     SetLength(f.Def.Values, Length(f.Def.Values));
     SetLength(f.Def.Filters, Length(f.Def.Filters));
     f.Editing := editing;
+    f.Axis := Rows_;
     f.Scaled := False;
     f.Caption := 'Pivot Table';
     f.BorderStyle := bsDialog;
@@ -509,6 +632,8 @@ begin
       else FlatButton(f, 'Items...', x + S_(110), y + S_(126), S_(110), False).OnClick := @f.Items;
     end;
     f.Boxes[Vals_].OnSelect := @f.ValuePicked;
+    f.Boxes[Rows_].OnSelect := @f.RowPicked;
+    f.Boxes[Cols_].OnSelect := @f.ColPicked;
     FlatLabel(f, 'Total by', S_(290), S_(400));
     f.CFunc := TFlatCombo.Create(f);
     f.CFunc.Parent := f;
@@ -517,6 +642,13 @@ begin
     f.CFunc.ItemIndex := 0;
     f.CFunc.OnSelect := @f.FuncPicked;
 
+    FlatLabel(f, 'Dates', S_(540), S_(400));
+    f.CDates := TFlatCombo.Create(f);
+    f.CDates.Parent := f;
+    f.CDates.SetBounds(S_(596), S_(394), S_(164), S_(32));
+    for k := 0 to High(DateWays) do f.CDates.Items.Add(DateWays[k].Cap);
+    f.CDates.ItemIndex := 0;
+    f.CDates.OnSelect := @f.DatesPicked;
     FlatLabel(f, 'Order', S_(20), S_(446));
     f.COrder := TFlatCombo.Create(f);
     f.COrder.Parent := f;
