@@ -3397,6 +3397,15 @@ begin
   Result := WriteFile(fn);
 end;
 
+{ is anything held from an Excel file that only an .xlsx file takes? }
+function HoldsForExcel(book: TWorkbook): Boolean;
+var
+  i: Integer;
+begin
+  Result := Length(book.KeptNames) > 0;
+  for i := 0 to book.Count - 1 do Result := Result or (Length(book[i].Layout.Kept) > 0);
+end;
+
 function TMainForm.WriteFile(const fn0: string): Boolean;
 var
   fn, ext: string;
@@ -3405,8 +3414,8 @@ begin
   Result := False;
   fn := fn0;
   ext := LowerCase(ExtractFileExt(fn));
-  if (ext <> '.xlsx') and (Length(FBook.KeptNames) > 0) and (not FQueryNoAsk) and
-     (MessageDlg('Save', 'The Excel file this came from holds names that are not cells. mkcalc can write them back to .xlsx only; ' +
+  if (ext <> '.xlsx') and HoldsForExcel(FBook) and (not FQueryNoAsk) and
+     (MessageDlg('Save', 'The Excel file this came from holds things mkcalc can only write back to .xlsx (links, pictures or names that are not cells); ' +
        'saved as this kind of file they are lost.' + LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
   try
     FCalc.Recalc;
