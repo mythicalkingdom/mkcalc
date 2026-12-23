@@ -2611,6 +2611,7 @@ begin
   end
   else SelectDocument(dest);
   target := TDocState(FDocs[FDoc]);
+  a := Default(TAcrossCopy);
   a.DstBook := FBook;
   a.DstFile := FFile;
   FGrid.Model := nil;
@@ -3071,6 +3072,11 @@ begin
   Result := ClipBook(book, fn) and (book <> FBook);
 end;
 
+procedure SeekAnyFormula(cell: TCell; data: Pointer);
+begin
+  if cell.Formula <> nil then PBoolean(data)^ := True;
+end;
+
 { pastes what was copied in another workbook, with its top left at (r, c).  Returns how many formulas became values }
 function TMainForm.PasteAcross(const what: string; r, c: Integer; asValues, formats, contents, transposed: Boolean): Integer;
 var
@@ -3080,6 +3086,7 @@ var
   fn, msg: string;
   carry: TCarry;
   into: TRange;
+  has: Boolean;
 begin
   Result := -1;
   if not ClipBook(a.SrcBook, fn) then Exit;
@@ -3099,6 +3106,7 @@ begin
   end;
   if (carry <> []) and (HasCarried(FClipSheet, FClipRange) or HasCarried(ActiveSheet, into)) then RememberAll(what)
   else Remember(what, r - 1, c - 1, r - 2 + rh, c - 2 + rw);
+  a := Default(TAcrossCopy);
   a.DstBook := FBook;
   a.SrcSheet := FClipSheet;
   a.DstSheet := ActiveSheet;
@@ -3106,6 +3114,7 @@ begin
   a.DstFile := FFile;
   a.Cell := FClipRange;
   a.AsValues := asValues;
+  a.Cut := FClipCut;
   a.KeptAsValue := 0;
   for i := 0 to h - 1 do
     for j := 0 to w - 1 do
@@ -3124,16 +3133,30 @@ begin
     { a cut: the source is cleared, and that is undone over there }
     src := TDocState(FClipDoc);
     src.Book.Activate;
-    if src.Undo <> nil then
-      if HasCarried(FClipSheet, FClipRange) then src.Undo.RememberAll(what, FClipSheet)
-      else src.Undo.Remember(what, FClipSheet, FClipRange);
+    if src.Undo <> nil then src.Undo.RememberAll(what, FClipSheet);
     ClearBlock(FClipSheet, FClipRange);
     { (what came is here already: this only takes it off the source) }
     TakeCarried(FClipSheet, FClipRange);
+    { formulas over there that named the cells now read them here, which takes a file to name }
+    if FFile <> '' then
+    begin
+      if src.Undo <> nil then
+        for i := 0 to src.Book.Count - 1 do
+          if src.Book[i] <> FClipSheet then
+          begin
+            has := False;
+            src.Book[i].EachCell(@SeekAnyFormula, @has);
+            if has then src.Undo.Keep(what, src.Book[i], TSheetSnap.TakeAll(src.Book[i]), True);
+          end;
+      RedirectOutside(src.Book, FClipSheet, FClipRange,
+        '[' + ExtractFileName(FFile) + ']' + FBook.Names[FBook.IndexOf(ActiveSheet)], r, c);
+    end
+    else FStatus.RightText := 'Formulas in the other workbook still look at the emptied cells: save this one before cutting';
     src.Calc.Recalc;
     src.Modified := True;
     FBook.Activate;
     FClipSheet := nil;
+    RefreshLinks;
   end;
   FCalc.Recalc;
   Model.Changed;
@@ -3164,36 +3187,38 @@ begin
     RememberAll('Paste');
     RememberReferring('Paste', ActiveSheet);
   end
+  else if FClipCut then
+  begin
+    { to another sheet: both, and whatever names the cells }
+    RememberAll('Paste');
+    if FUndo <> nil then FUndo.Keep('Paste', FClipSheet, TSheetSnap.TakeAll(FClipSheet), True);
+    RememberReferring('Paste', FClipSheet);
+  end
   else
   begin
     { an area kept for Undo holds cells and looks only: merged areas and rules need the sheet whole }
     if HasCarried(FClipSheet, FClipRange) or HasCarried(ActiveSheet, NormRange(r, c, r + h - 1, c + w - 1)) then
-    begin
-      RememberAll('Paste');
-      if FClipCut and (FClipSheet <> ActiveSheet) and (FUndo <> nil) then
-        FUndo.Keep('Paste', FClipSheet, TSheetSnap.TakeAll(FClipSheet), True);
-    end
+      RememberAll('Paste')
     else
-    begin
       Remember('Paste', r - 1, c - 1, r - 2 + h, c - 2 + w);
-      if FClipCut and (FUndo <> nil) then FUndo.RememberAlso('Paste', FClipSheet, FClipRange);   { the source is cleared too }
-    end;
   end;
   SetLength(st, h * w);
   for i := 0 to h - 1 do
     for j := 0 to w - 1 do st[i * w + j] := FClipSheet.Layout.StyleIndex(FClipRange.R1 + i, FClipRange.C1 + j);
   if FClipCut and (FClipSheet = ActiveSheet) then
     msg := MoveRange(ActiveSheet, FClipRange, r, c)
+  else if FClipCut then
+    msg := MoveToSheet(FClipSheet, FClipRange, ActiveSheet, r, c, FBook)
   else
   begin
     msg := CopyBetween(FClipSheet, FClipRange, ActiveSheet, r, c, False, False);
-    if (msg = '') and FClipCut then ClearBlock(FClipSheet, FClipRange);      { a cut to another sheet: the source is cleared }
     if msg = '' then
       for i := 0 to h - 1 do
         for j := 0 to w - 1 do ActiveSheet.Layout.SetStyleIndex(r + i, c + j, st[i * w + j]);
   end;
   if msg <> '' then begin MessageDlg('Paste', msg, mtInformation, [mbOK], 0); Exit; end;
-  CarryExtras(FClipSheet, FClipRange, ActiveSheet, r, c, False, FClipCut, CarryAll);
+  if not (FClipCut and (FClipSheet <> ActiveSheet)) then     { (those went with the cells) }
+    CarryExtras(FClipSheet, FClipRange, ActiveSheet, r, c, False, FClipCut, CarryAll);
   if FClipCut then FClipSheet := nil;
   FCalc.Recalc;
   Model.Changed;

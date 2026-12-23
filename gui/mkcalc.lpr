@@ -787,6 +787,83 @@ begin
   MainForm.Run(cmNew);
 end;
 
+{ a cut to another sheet or workbook: formulas follow, as with a move on one sheet }
+procedure CutChecks;
+var
+  one, two: TSheet;
+  single: Boolean;
+  f, g: string;
+  r: TRange;
+  t: string;
+
+  function F_(s: TSheet; row, col: Integer): string;
+  begin
+    if (s.Find(row, col) <> nil) and (s.Find(row, col).Formula <> nil) then Result := s.Find(row, col).Formula.Text
+    else Result := '';
+  end;
+
+  function V(s: TSheet; row, col: Integer): Double;
+  begin
+    Result := 0;
+    if s.Find(row, col) <> nil then Result := s.Find(row, col).Val.Num;
+  end;
+
+begin
+  MainForm.Run(cmNew);
+  one := MainForm.Workbook[MainForm.CurrentSheet];
+  MainForm.Run(cmInsertSheet);
+  two := MainForm.Workbook[MainForm.CurrentSheet];
+  MainForm.ShowSheet(MainForm.Workbook.IndexOf(one));
+  Put(0, 0, '4'); Put(1, 0, '6'); Put(0, 1, '10');
+  Put(2, 0, '=A1+A2+B1');             { goes along, and also reads B1 which stays }
+  Put(0, 3, '=SUM(A1:A2)'); Put(1, 3, '=A3');
+  one.SetName('Pair', NormRange(1, 1, 2, 1));
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Grid.SelectCell(2, 0, True);
+  MainForm.Run(cmCut);
+  MainForm.ShowSheet(MainForm.Workbook.IndexOf(two));
+  MainForm.Grid.SelectCell(4, 2);
+  MainForm.Run(cmPaste);
+  t := F_(two, 7, 3) + ' | ' + F_(one, 1, 4) + ' | ' + F_(one, 2, 4);
+  Check((F_(two, 7, 3) = '=C5+C6+' + MainForm.Workbook.Names[0] + '.B1') and (V(two, 7, 3) = 20),
+    'a cut formula reads its cut cells there and the others where they were: ' + t);
+  Check((Pos('.C5:C6', F_(one, 1, 4)) > 0) and (V(one, 1, 4) = 10) and (Pos('.C7', F_(one, 2, 4)) > 0) and (V(one, 2, 4) = 20),
+    'formulas left behind follow the cells: ' + t);
+  Check(two.FindName('Pair', r) and (r.R1 = 5) and (r.C1 = 3) and not one.FindName('Pair', r), 'and so does a name');
+  MainForm.Run(cmUndo);
+  Check((F_(one, 1, 4) = '=SUM(A1:A2)') and (F_(one, 3, 1) = '=A1+A2+B1') and (two.Find(7, 3) = nil) and one.FindName('Pair', r),
+    'one Undo puts it all back');
+
+  { to another workbook }
+  single := MainForm.SingleDocument;
+  MainForm.SingleDocument := False;
+  f := Dir + 'cutfrom.xlsx';
+  g := Dir + 'cutto.xlsx';
+  MainForm.Run(cmNew);
+  one := MainForm.Workbook[MainForm.CurrentSheet];
+  Put(0, 0, '4'); Put(1, 0, '6'); Put(0, 1, '10'); Put(2, 0, '=A1+B1'); Put(0, 3, '=SUM(A1:A2)');
+  MainForm.WriteFile(f);
+  MainForm.Run(cmNew);
+  two := MainForm.Workbook[MainForm.CurrentSheet];
+  MainForm.WriteFile(g);
+  MainForm.SelectDocument(MainForm.DocIndex - 1);
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Grid.SelectCell(2, 0, True);
+  MainForm.Run(cmCut);
+  MainForm.SelectDocument(MainForm.DocIndex + 1);
+  MainForm.Grid.SelectCell(4, 2);
+  MainForm.Run(cmPaste);
+  t := F_(two, 7, 3) + ' | ' + F_(one, 1, 4);
+  Check((Pos('C5+', F_(two, 7, 3)) = 2) and (Pos('cutfrom.xlsx', F_(two, 7, 3)) > 0) and (V(two, 7, 3) = 14),
+    'cut to another workbook, the formula links back for what stayed: ' + t);
+  Check((Pos('cutto.xlsx', F_(one, 1, 4)) > 0) and (V(one, 1, 4) = 10), 'and what was left links to the cells: ' + t);
+  while MainForm.DocCount > 1 do MainForm.CloseDocument(MainForm.DocCount - 1);
+  MainForm.SingleDocument := single;
+  MainForm.Run(cmNew);
+  DeleteFile(f);
+  DeleteFile(g);
+end;
+
 procedure TableChecks;
 var
   ts: TTableSettings;
@@ -2294,6 +2371,7 @@ begin
     TableChecks;
     CarryChecks;
     ChooseChecks;
+    CutChecks;
     if Shot <> '' then Snap(Shot);
     WriteLn(Total - Fails, '/', Total, ' checks passed');
     MainForm.Free;

@@ -68,8 +68,11 @@ linked to a moved sheet are not pointed at its new place.
 Cells copied or cut in one tab paste into another with their formulas, fonts, fills, borders and number formats. A formula
 reads the same places relative to its new cell; what it reads on another sheet of the workbook it came from becomes a
 link back to that file (or, if that was never saved, the cell gets the value). A range name the other sheet lacks comes
-with its cells, or is written out as a link. Column widths do not come along. A cut clears the source; each workbook has
-its own Undo for its half.
+with its cells, or is written out as a link. Column widths do not come along. Each workbook has its own Undo for its half.
+
+A cut is a move, to another sheet as much as on one: formulas that named the cells follow them, a cut formula goes on
+reading what it read, and names, tables and rules inside the block go too. Cut to another workbook, both sides are linked,
+which needs the destination to have been saved. Workbooks other than these two that link to the cells are not redirected.
 
 Any paste, within a sheet or between tabs, also brings merged areas, conditional formats, validation rules and notes.
 Paste Special brings merged areas and conditional formats with Formats, all four with All, and none with Values or
