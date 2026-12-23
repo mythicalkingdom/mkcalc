@@ -72,7 +72,7 @@ function EditTextOf(sh: TSheet; r, c: Integer): string;
 
 implementation
 
-uses uArray, uTable, uFilter, Math, uLimits, uFormula, uCsv, uValidate, uTheme, uChartPaint, uNumFmt;
+uses uArray, uTable, uFilter, uEditOps, Math, uLimits, uFormula, uCsv, uValidate, uTheme, uChartPaint, uNumFmt;
 
 function EditTextOf(sh: TSheet; r, c: Integer): string;
 var
@@ -479,6 +479,12 @@ begin
   end;
   if Assigned(FOnBefore) then FOnBefore(Self);
   raw := EntryToRaw(TypedEntry(text), True, True, fmt);
+  { typed just under a table, it becomes a row of it }
+  if raw <> '' then
+  begin
+    vi := TableBelow(FSheet, r + 1, c + 1);
+    if vi >= 0 then ExtendTable(FSheet, vi, c + 1);
+  end;
   FSheet.Put(r + 1, c + 1, raw);
   if fmt <> '' then
   begin

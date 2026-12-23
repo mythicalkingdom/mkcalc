@@ -716,6 +716,34 @@ begin
   Check(not sh.Layout.RowHidden(2) and (MainForm.Grid.Model.CellButton(0, 1) = 0), 'and taking the buttons away shows them');
   MainForm.Run(cmUndo);
   Check(sh.Layout.RowHidden(2) and (MainForm.Grid.Model.CellButton(0, 1) = 2), 'which Undo takes back');
+  { typing under a table }
+  MainForm.Run(cmNew);
+  sh := MainForm.Workbook[MainForm.CurrentSheet];
+  Put(0, 0, 'Item'); Put(0, 1, 'Qty'); Put(0, 2, 'Double');
+  Put(1, 0, 'a'); Put(1, 1, '2'); Put(1, 2, '=B2*2');
+  d := Default(TTableDef);
+  d.Name := 'Stock';
+  d.R1 := 1; d.C1 := 1; d.R2 := 2; d.C2 := 3;
+  d.Header := True;
+  SetLength(d.Columns, 3);
+  d.Columns[0].Name := 'Item'; d.Columns[1].Name := 'Qty'; d.Columns[2].Name := 'Double';
+  SetLength(sh.Layout.Tables, 1);
+  sh.Layout.Tables[0] := d;
+  Inc(sh.Layout.TablesVersion);
+  Put(0, 4, '=SUM(Stock[Double])');
+  MainForm.Grid.SelectCell(2, 0);
+  Put(2, 0, 'b');
+  Check((sh.Layout.Tables[0].R2 = 3) and (sh.Find(3, 3) <> nil) and (sh.Find(3, 3).Formula <> nil),
+    'typing under a table adds the row, with the column''s formula');
+  MainForm.Grid.SelectCell(2, 1);
+  Put(2, 1, '5');
+  Check((sh.Layout.Tables[0].R2 = 3) and (sh.Find(1, 5).Val.Num = 14), 'and what totals the column follows');
+  MainForm.Run(cmUndo);
+  MainForm.Run(cmUndo);
+  Check((sh.Layout.Tables[0].R2 = 2) and ((sh.Find(3, 3) = nil) or (sh.Find(3, 3).Formula = nil))
+    and ((sh.Find(3, 1) = nil) or (sh.Find(3, 1).Raw = '')), 'Undo takes the row back out');
+  MainForm.Run(cmRedo);
+  Check((sh.Layout.Tables[0].R2 = 3) and (sh.Find(3, 3) <> nil) and (sh.Find(3, 3).Formula <> nil), 'and Redo puts it back');
   MainForm.Run(cmNew);
   DeleteFile(f);
 end;

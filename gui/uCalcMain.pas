@@ -3471,10 +3471,21 @@ begin
 end;
 
 procedure TMainForm.BeforeCellEdit(Sender: TObject);
+var
+  t: Integer;
 begin
   if FNoRemember then Exit;
-  { the cell being edited: the cursor, or the cell of the formula bar }
-  Remember('Edit cell', FGrid.Row, FGrid.Col, FGrid.Row, FGrid.Col);
+  { the cell being edited: the cursor, or the cell of the formula bar; with it the row a table is about to gain }
+  t := TableBelow(ActiveSheet, FGrid.Row + 1, FGrid.Col + 1);
+  if t >= 0 then
+  begin
+    with ActiveSheet.Layout.Tables[t] do
+      Remember('Edit cell', FGrid.Row, C1 - 1, FGrid.Row, C2 - 1);
+    { and the size of the table, which the cells do not say }
+    if FUndo <> nil then FUndo.Keep('Edit cell', ActiveSheet, FUndo.LayoutSnap(ActiveSheet), True);
+  end
+  else
+    Remember('Edit cell', FGrid.Row, FGrid.Col, FGrid.Row, FGrid.Col);
 end;
 
 procedure TMainForm.DoUndo(redo: Boolean);
