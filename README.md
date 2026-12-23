@@ -47,8 +47,9 @@ Put the cursor in a block of data with a row of headings and choose **Insert > P
 a new sheet or at a cell you name. The lines can be ordered by name or by their total, and lines that total zero can be
 left out (both go by the first value). It is made of ordinary cells, so formulas and charts can use them.
 
-After the data changes, use **Data > Refresh Pivot Table**; rows added inside the block are included, rows typed below it
-are not (open the table again and widen *Data*). *Pivot Table...* with the cursor in a table edits it.
+After the data changes, use **Data > Refresh Pivot Table**. Rows added directly below the data are taken in, up to the
+first empty row or a line of totals, and you are told how many. Added columns are not (open the table again and widen
+*Data*). *Pivot Table...* with the cursor in a table edits it.
 
 Pivot tables are saved in `.ods` and `.xlsx` files. Excel builds the table again, in its own layout, when it opens a file
 mkcalc saved. Pivot tables from Excel files can be refreshed and edited. One that uses something mkcalc does not have

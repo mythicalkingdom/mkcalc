@@ -4175,7 +4175,11 @@ var
   sh: TSheet;
 begin
   idx := ActiveSheet.Layout.PivotAt(FGrid.Row + 1, FGrid.Col + 1);
-  if idx >= 0 then def := ActiveSheet.Layout.Pivots[idx]
+  if idx >= 0 then
+  begin
+    def := ActiveSheet.Layout.Pivots[idx];
+    PivotGrowSource(FBook, def);          { the window shows the data as it is now }
+  end
   else
   begin
     def := Default(TPivotDef);
@@ -4218,9 +4222,17 @@ end;
 
 procedure TMainForm.DoPivotRefresh;
 var
-  idx: Integer;
+  idx, added: Integer;
+  d: TPivotDef;
 begin
-  if PivotHere(idx) then ApplyPivot(idx, ActiveSheet.Layout.Pivots[idx], 'Refresh Pivot Table');
+  if PivotHere(idx) then
+  begin
+    d := ActiveSheet.Layout.Pivots[idx];
+    added := PivotGrowSource(FBook, d);
+    if ApplyPivot(idx, d, 'Refresh Pivot Table') and (added > 0) and (not FQueryNoAsk) then
+      MessageDlg('Pivot Table', 'Rows added below the data were taken in: ' + IntToStr(added) + '.' + LineEnding +
+        'The data now ends at row ' + IntToStr(d.SR2) + '.', mtInformation, [mbOK], 0);
+  end;
   FGrid.SetFocus;
 end;
 
