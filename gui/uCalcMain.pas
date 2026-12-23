@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -38,6 +38,7 @@ type
     FileName, LeftOut: string;
     Modified: Boolean;
     Current, Row, Col, TopRow, LeftCol: Integer;
+    RecoveryNo: Integer;      { the number of its recovery copy; 0 none yet }
   end;
 
   { a formula of another workbook that moved with cells of the one being changed }
@@ -80,6 +81,10 @@ type
     FHelperCmds, FHelperKeys: TStringList;    { the helpers file: command lines, and 'combo|helper/action' }
     FHelperBusy: Boolean;                     { a helper is running: nothing else is taken from the keys or menus }
     FHelperNoAsk: Boolean;
+    FRecovery: TRecovery;
+    FAutoTimer: TTimer;
+    FEdits, FKept: Integer;                    { changes made, and how many the recovery copies hold }
+    FRecoveryNos: Integer;
     FQueryNoAsk: Boolean;          { the self test: no questions before a query runs or replaces cells }
     FLeftOut: string;              { what the Excel file just opened holds that was not read }
     FQueryCancel: Boolean;
@@ -230,6 +235,9 @@ type
     procedure DragFill(const Src, Dst: TRect);
     procedure InsertNow(isDate: Boolean);
     procedure FillSelectionWithEntry;
+    procedure AutoTick(Sender: TObject);
+    procedure DropRecovery(d: TDocState);
+    procedure OfferRecovery(Data: PtrInt);
     procedure EnterArray(const typed: string);
     procedure ArrayPartRefused(Sender: TObject);
     procedure WrapIfBroken;
@@ -361,6 +369,9 @@ type
     procedure FormulaKey(k: Word; shift: TShiftState = []);
     function FormulaText: string;
     procedure SetFormulaText(const s: string);
+    procedure AutoSave;                        { write the recovery copies now }
+    { opens what programs that are gone left unsaved; answer mrNone asks }
+    function Recover(answer: TModalResult = mrNone): Integer;
     function CurrentSheet: Integer;
     property Grid: TFlatGrid read FGrid;
     property ContextGroup: Integer read FCtxGroup;       { 0..5 the menus, 6 the functions while a formula is typed }
@@ -383,6 +394,8 @@ const
   AppName_ = 'mkcalc';
 
 constructor TMainForm.Create(AOwner: TComponent);
+var
+  i: Integer;
 begin
   inherited CreateNew(AOwner);
   Scaled := False;
@@ -487,7 +500,21 @@ begin
   FHelperKeys := TStringList.Create;
   LoadHelpers;
   NewDocument;
+  { recovery copies; the setting autosave is the seconds between them, 0 none }
+  i := StrToIntDef(GetSetting('autosave', '60'), 60);
+  if i > 0 then
+  begin
+    try
+      FRecovery := TRecovery.Create(QueryDir + PathDelim + 'recovery');
+    except
+      FRecovery := nil;                  { a settings folder that cannot be written: without }
+    end;
+    FAutoTimer := TTimer.Create(Self);
+    FAutoTimer.Interval := i * 1000;
+    FAutoTimer.OnTimer := @AutoTick;
+  end;
   if (ParamCount >= 1) and FileExists(ParamStr(1)) then OpenUser(ParamStr(1));
+  if (ParamCount = 0) or (Copy(ParamStr(1), 1, 2) <> '--') then Application.QueueAsyncCall(@OfferRecovery, 0);
   ActiveControl := FGrid;
 end;
 
@@ -497,6 +524,8 @@ var
 begin
   FHelperCmds.Free;
   FHelperKeys.Free;
+  FreeAndNil(FAutoTimer);
+  FreeAndNil(FRecovery);              { a normal end: nothing left to recover }
   ParkDocument;                       { before the model goes: that resets the grid's cursor }
   FGrid.Model := nil;
   for i := 0 to FDocs.Count - 1 do
@@ -1863,6 +1892,7 @@ begin
   d.Calc.Free;
   d.Book.Free;
   d_name := d.FileName;
+  DropRecovery(d);
   d.Free;
   { steps must not reach into a workbook that is gone, or another made at the same address }
   for n := 0 to FSteps.Count - 1 do
@@ -1891,6 +1921,137 @@ begin
   if FDoc = From then FDoc := To_
   else if (From < FDoc) and (To_ >= FDoc) then Dec(FDoc)
   else if (From > FDoc) and (To_ <= FDoc) then Inc(FDoc);
+end;
+
+function HoldsForExcel(book: TWorkbook): Boolean; forward;
+
+procedure TMainForm.DropRecovery(d: TDocState);
+begin
+  if d.RecoveryNo > 0 then FRecovery.Discard(d.RecoveryNo);
+end;
+
+procedure TMainForm.AutoSave;
+var
+  i: Integer;
+  d: TDocState;
+  book: TWorkbook;
+  fn, ext, path: string;
+  dirty: Boolean;
+  ok: Boolean;
+begin
+  if (FRecovery = nil) or FHelperBusy or (FFxSheet >= 0) then Exit;
+  dirty := FEdits <> FKept;
+  ok := True;
+  for i := 0 to FDocs.Count - 1 do
+  begin
+    d := TDocState(FDocs[i]);
+    if i = FDoc then begin d.Book := FBook; d.FileName := FFile; d.Modified := FModified; end;
+    if not d.Modified then
+    begin
+      DropRecovery(d);
+      d.RecoveryNo := 0;
+    end
+    else if dirty or (d.RecoveryNo = 0) then
+    begin
+      book := d.Book;
+      fn := d.FileName;
+      ext := LowerCase(ExtractFileExt(fn));
+      { the kind of file that keeps the most of it }
+      if (book.Macros <> '') then ext := '.xlsm'
+      else if (ext = '.xlsx') or (ext = '.xlsm') or HoldsForExcel(book) then ext := '.xlsx'
+      else ext := '.ods';
+      try
+        if d.RecoveryNo = 0 then begin Inc(FRecoveryNos); d.RecoveryNo := FRecoveryNos; end;
+        path := FRecovery.CopyPath(d.RecoveryNo, ext);
+        book.Activate;
+        if ext = '.ods' then SaveOds(book, path) else SaveXlsx(book, path);
+        FRecovery.Note(d.RecoveryNo, fn);
+      except
+        on E: Exception do
+        begin
+          ok := False;
+          FStatus.RightText := 'No recovery copy could be written: ' + E.Message;
+        end;
+      end;
+    end;
+  end;
+  if FBook <> nil then FBook.Activate;
+  if ok then FKept := FEdits;
+end;
+
+procedure TMainForm.AutoTick(Sender: TObject);
+begin
+  { not under a window that is asking something }
+  if Application.ModalLevel = 0 then AutoSave;
+end;
+
+function TMainForm.Recover(answer: TModalResult): Integer;
+var
+  list: array[0..49] of TRecoveryCopy;
+  n, i: Integer;
+  names, note, shown: string;
+  book: TWorkbook;
+  age: TDateTime;
+begin
+  Result := 0;
+  if FRecovery = nil then Exit;
+  n := FRecovery.Left(list);
+  if n = 0 then Exit;
+  if answer = mrNone then
+  begin
+    names := '';
+    for i := 0 to n - 1 do
+    begin
+      if list[i].Name = '' then shown := 'A workbook never saved' else shown := list[i].Name;
+      shown := shown + ', as it was ' + FormatDateTime('d mmm hh:nn', list[i].Saved);
+      if (list[i].Name <> '') and FileAge(list[i].Name, age) and (age > list[i].Saved) then
+        shown := shown + ' (the file has been saved since)';
+      names := names + LineEnding + shown;
+    end;
+    answer := MessageDlg(AppName_, 'mkcalc did not close normally. There is unsaved work:' + LineEnding + names + LineEnding + LineEnding +
+      'Yes opens it (nothing is saved until you save), No throws it away, Cancel asks again next time.',
+      mtConfirmation, [mbYes, mbNo, mbCancel], 0);
+  end;
+  if answer = mrNo then
+  begin
+    for i := 0 to n - 1 do FRecovery.Remove(list[i]);
+    FRecovery.Left(list);              { nothing left of them: their locks go }
+  end;
+  if answer <> mrYes then Exit;
+  if FGrid.Editing then FGrid.CommitEdit;
+  for i := 0 to n - 1 do
+  begin
+    try
+      book := ReadBook(list[i].Data, note);
+    except
+      on E: Exception do
+      begin
+        FStatus.RightText := 'A recovery copy could not be read and is kept: ' + E.Message;
+        continue;
+      end;
+    end;
+    if not FSingle and not Untouched then
+    begin
+      FBook.Activate;
+      AddDocumentSlot;
+    end;
+    book.Activate;
+    SetDocument(book, list[i].Name);
+    FModified := True;
+    Inc(FEdits);
+    RefreshLinks;
+    UpdateTitle;
+    Inc(Result);
+    AutoSave;                            { our own copy first, then theirs goes }
+    if TDocState(FDocs[FDoc]).RecoveryNo > 0 then FRecovery.Remove(list[i]);
+  end;
+  FRecovery.Left(list);
+  if Result > 0 then FStatus.RightText := 'Recovered - not saved yet';
+end;
+
+procedure TMainForm.OfferRecovery(Data: PtrInt);
+begin
+  Recover;
 end;
 
 procedure TMainForm.NewDocument;
@@ -2017,6 +2178,11 @@ var
   i: Integer;
 begin
   FHasChartClip := False;      { its cells are those of the book that goes }
+  if (FRecovery <> nil) and (FDoc < FDocs.Count) then
+  begin
+    DropRecovery(TDocState(FDocs[FDoc]));
+    TDocState(FDocs[FDoc]).RecoveryNo := 0;
+  end;
   FGrid.Model := nil;
   for i := 0 to FModels.Count - 1 do TObject(FModels[i]).Free;
   FModels.Clear;
@@ -2602,6 +2768,7 @@ var
   note: string;
 begin
   FModified := True;
+  Inc(FEdits);
   KeepFollowed;
   UpdateTitle;
   if (FBook <> nil) and ((FBook.ExternalCount > 0) or (FDocs.Count > 1)) then
@@ -4997,6 +5164,11 @@ begin
   PutSetting('dir', ExtractFilePath(fn));
   RecentAdd(fn);
   FModified := False;
+  if FRecovery <> nil then
+  begin
+    DropRecovery(TDocState(FDocs[FDoc]));
+    TDocState(FDocs[FDoc]).RecoveryNo := 0;
+  end;
   DropSources(fn);
   RefreshLinks;                       { others may read it under its new name }
   UpdateTitle;

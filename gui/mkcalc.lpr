@@ -595,6 +595,76 @@ begin
   MainForm.Run(cmNew);
 end;
 
+procedure RecoveryChecks;
+var
+  dir: string;
+
+  function Copies(const mask: string): Integer;
+  var
+    f: TSearchRec;
+  begin
+    Result := 0;
+    if FindFirst(dir + mask, faAnyFile, f) = 0 then
+      repeat Inc(Result) until FindNext(f) <> 0;
+    FindClose(f);
+  end;
+
+  { what is there now, as a program that is gone would have left it }
+  procedure Orphan(const who: string);
+  var
+    f: TSearchRec;
+    names: TStringList;
+    i: Integer;
+    a, b: TFileStream;
+  begin
+    names := TStringList.Create;
+    if FindFirst(dir + '*-*.*', faAnyFile, f) = 0 then
+      repeat names.Add(f.Name) until FindNext(f) <> 0;
+    FindClose(f);
+    for i := 0 to names.Count - 1 do
+    begin
+      a := TFileStream.Create(dir + names[i], fmOpenRead or fmShareDenyNone);
+      b := TFileStream.Create(dir + who + Copy(names[i], Pos('-', names[i]), 99), fmCreate);
+      b.CopyFrom(a, 0);
+      a.Free;
+      b.Free;
+    end;
+    FileClose(FileCreate(dir + who + '.lock'));
+    names.Free;
+  end;
+
+begin
+  dir := SettingsDir + PathDelim + 'recovery' + PathDelim;
+  MainForm.SingleDocument := True;
+  MainForm.CloseAnswer := mrNo;
+  MainForm.Run(cmNew);
+  MainForm.Recover(mrNo);                { whatever an earlier run left }
+  MainForm.AutoSave;
+  Check(Copies('*.info') = 0, 'no copy of a workbook with nothing unsaved');
+  Put(0, 0, '123'); Put(1, 0, '=A1*2');
+  MainForm.AutoSave;
+  Check(Copies('*.info') = 1, 'a copy of one with changes');
+  MainForm.WriteFile(Dir + 'rec.ods');
+  Check(Copies('*.info') = 0, 'gone once it is saved');
+  Put(2, 0, 'kept');
+  MainForm.AutoSave;
+  Orphan('dead1');
+  MainForm.Run(cmNew);
+  MainForm.AutoSave;
+  Check(Copies('dead1-*.info') = 1, 'a new workbook removes only its own');
+  Check(MainForm.Recover(mrCancel) = 0, 'Cancel opens nothing');
+  Check(Copies('dead1-*.info') = 1, 'and keeps it');
+  Check(MainForm.Recover(mrYes) = 1, 'recovered');
+  Check((MainForm.Grid.Model.CellText(1, 0) = '246') and (MainForm.Grid.Model.CellText(2, 0) = 'kept'), 'with its cells');
+  Check(MainForm.Modified, 'as unsaved');
+  Check(Pos('rec.ods', MainForm.Caption) > 0, 'under its own name: ' + MainForm.Caption);
+  Check((Copies('dead1*') = 0) and (Copies('*.info') = 1), 'the old copy goes, one of our own is there');
+  MainForm.Run(cmNew);
+  MainForm.AutoSave;
+  Check(Copies('*.info') = 0, 'nothing left');
+  DeleteFile(Dir + 'rec.ods');
+end;
+
 procedure MoveChecks;
 var
   fa, fb, s: string;
@@ -1921,6 +1991,7 @@ begin
     PageChecks;
     BookChecks;
     ArrayChecks;
+    RecoveryChecks;
     if Shot <> '' then Snap(Shot);
     WriteLn(Total - Fails, '/', Total, ' checks passed');
     MainForm.Free;

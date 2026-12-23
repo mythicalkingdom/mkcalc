@@ -35,6 +35,13 @@ docs/HELPERS.md; an example is in tools/helpers/example.py (installed as /usr/sh
 
 Data > Database Query... fills cells from an SQL query on PostgreSQL, MariaDB/MySQL or SQLite, with a list of the tables and columns to pick from and a query builder. See docs/DATABASE.md.
 
+## Unsaved work
+
+While there are unsaved changes mkcalc writes a recovery copy of each such workbook every minute, into `recovery/` in its
+settings folder; your own files are only written when you save. If mkcalc or the computer stops unexpectedly, the next start
+offers to open what was unsaved. Saving, closing or quitting removes the copies. `autosave=` in `mkcalc.ini` sets the seconds
+between copies (0 turns them off).
+
 ## Several workbooks
 
 New and Open add a tab, shown under the formula bar when two or more workbooks are open; opening a file that is already open
