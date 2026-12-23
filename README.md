@@ -40,6 +40,18 @@ Data > Database Query... fills cells from an SQL query on PostgreSQL, MariaDB/My
 File > Print... (Ctrl+P) prints through CUPS or saves a PDF. File > Print Preview..., or Preview in the Print window, shows the
 pages as they will come out. View sets the zoom: fixed steps, Custom Zoom... (25 to 400%), or Ctrl and the mouse wheel.
 
+## Pivot tables
+
+Put the cursor in a block of data with a row of headings and choose **Insert > Pivot Table**. Put fields in *Rows*,
+*Columns*, *Values* (sum, count, average, smallest or largest) and *Filters*; a preview shows the result. The table goes on
+a new sheet or at a cell you name. It is made of ordinary cells, so formulas and charts can use them.
+
+After the data changes, use **Data > Refresh Pivot Table**; rows added inside the block are included, rows typed below it
+are not (open the table again and widen *Data*). *Pivot Table...* with the cursor in a table edits it.
+
+Pivot tables are saved in `.ods` files, which LibreOffice also reads. Saving as `.xlsx` keeps only the cells, and pivot
+tables in an Excel file are not read yet.
+
 ## Named ranges
 
 A name (typed in the cell address box, or Insert > Names..., Ctrl+F3) stands for its cells in formulas anywhere in the
@@ -70,7 +82,7 @@ kept. Links, pictures, shapes, and names that are not cells are neither shown no
 is open and written back when you save as XLSX (they move with rows and columns); saving as another format asks first.
 Macros are
 never run; they are kept and written back when you save as `.xlsm` (buttons and other form controls are not). Pivot tables
-are not kept.
+from Excel are not kept.
 
 In formulas `DATE` takes the full year and `YEAR` gives it, as in Excel and LibreOffice.
 

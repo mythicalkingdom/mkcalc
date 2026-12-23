@@ -6,14 +6,14 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
 
 type
   TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmOpen, cmPrint, cmPreview, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
-          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmChart, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
+          cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmChart, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
@@ -198,6 +198,11 @@ type
     procedure DoQueryNew;
     procedure DoQueryEdit;
     procedure DoQueryRemove;
+    procedure DoPivot;
+    procedure DoPivotRefresh;
+    procedure DoPivotRemove;
+    function PivotHere(out idx: Integer): Boolean;
+    function ApplyPivot(idx: Integer; const def: TPivotDef; const what: string; keepUndo: Boolean = True): Boolean;
     procedure DoQueryRefresh;
     procedure DoQueryRefreshAll;
     function QueryNotes(sheetNo, idx: Integer): string;
@@ -505,6 +510,7 @@ begin
   Item('Column Left', cmInsertCol);
   Item('Sheet', cmInsertSheet);
   Item('Chart...', cmChart);
+  Item('Pivot Table...', cmPivot);
   FMenu.AddSep;
   Item('AutoSum', cmAutoSum, VK_OEM_PLUS, [ssAlt]);
   Item('Date', cmInsertDate, VK_OEM_1, [ssCtrl]);
@@ -572,6 +578,10 @@ begin
   Item('Refresh All Queries', cmQueryRefreshAll);
   Item('Remove Query', cmQueryRemove);
   Item('Database Connections...', cmDbConnections);
+  FMenu.AddSep;
+  Item('Pivot Table...', cmPivot);
+  Item('Refresh Pivot Table', cmPivotRefresh);
+  Item('Remove Pivot Table', cmPivotRemove);
   FMenu.AddMenu('Helpers', 'P');
   Item('Run Again', cmHelperAgain);
   Item('Input Cells...', cmHelperInput);
@@ -1545,6 +1555,8 @@ begin
   FStatus.LeftText := FBook.Names[FCurrent];
   if FGrid.Zoom <> 100 then FStatus.LeftText := FStatus.LeftText + '    ' + IntToStr(FGrid.Zoom) + '%';
   FStatus.RightText := s;
+  if (s = '') and (ActiveSheet.Layout.PivotAt(FGrid.Row + 1, FGrid.Col + 1) >= 0) then
+    FStatus.RightText := 'Pivot table: Data > Refresh Pivot Table after the data changes';
   if (s = '') and (ActiveSheet.Layout.QueryCount > 0) then
   begin
     ctx.Count := ActiveSheet.Layout.QueryAt(FGrid.Row + 1, FGrid.Col + 1);
@@ -3407,6 +3419,14 @@ begin
   for i := 0 to book.Count - 1 do Result := Result or (Length(book[i].Layout.Kept) > 0);
 end;
 
+function HasPivots(book: TWorkbook): Boolean;
+var
+  i: Integer;
+begin
+  Result := False;
+  for i := 0 to book.Count - 1 do Result := Result or (Length(book[i].Layout.Pivots) > 0);
+end;
+
 function TMainForm.WriteFile(const fn0: string): Boolean;
 var
   fn, ext: string;
@@ -3418,6 +3438,9 @@ begin
   if (FBook.Macros <> '') and (ext <> '.xlsm') and (not FQueryNoAsk) and
      (MessageDlg('Save', 'This workbook has macros. Only a .xlsm file keeps them; saved as this kind of file they are lost.' +
        LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
+  if (ext <> '.ods') and HasPivots(FBook) and (not FQueryNoAsk) and
+     (MessageDlg('Save', 'Only a .ods file keeps pivot tables so far. In this kind of file their cells are saved, but they can no ' +
+       'longer be refreshed.' + LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
   if (ext <> '.xlsx') and (ext <> '.xlsm') and HoldsForExcel(FBook) and (not FQueryNoAsk) and
      (MessageDlg('Save', 'The Excel file this came from holds things mkcalc can only write back to .xlsx (links, pictures or names that are not cells); ' +
        'saved as this kind of file they are lost.' + LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
@@ -3596,6 +3619,9 @@ begin
     cmHelperInput: DoHelperInput;
     cmNote: DoNote;
     cmChart: DoInsertChart;
+    cmPivot: DoPivot;
+    cmPivotRefresh: DoPivotRefresh;
+    cmPivotRemove: DoPivotRemove;
     cmQuery: DoQueryNew;
     cmQueryEdit: DoQueryEdit;
     cmQueryRefresh: DoQueryRefresh;
@@ -4070,6 +4096,146 @@ begin
   q := ActiveSheet.Layout.Query(idx);
   FUndo.Remember('Remove Query', ActiveSheet, NormRange(q.R, q.C, q.R, q.C));
   ActiveSheet.Layout.DeleteQuery(idx);
+  Model.Changed;
+  Touch;
+  UpdateStatus;
+  FGrid.SetFocus;
+end;
+
+function TMainForm.PivotHere(out idx: Integer): Boolean;
+begin
+  idx := ActiveSheet.Layout.PivotAt(FGrid.Row + 1, FGrid.Col + 1);
+  Result := idx >= 0;
+  if not Result then MessageDlg('Pivot Table', 'Select a cell of the pivot table first.', mtInformation, [mbOK], 0);
+end;
+
+{ fills the table idx of the current sheet (-1: a new one here) from def; False when it was not done }
+function TMainForm.ApplyPivot(idx: Integer; const def: TPivotDef; const what: string; keepUndo: Boolean): Boolean;
+var
+  sh: TSheet;
+  d, old: TPivotDef;
+  g: TPivotGrid;
+  err: string;
+  over, n: Integer;
+  list: TPivotDefArray;
+  area: TRange;
+begin
+  Result := False;
+  sh := ActiveSheet;
+  d := def;
+  old := Default(TPivotDef);
+  if idx >= 0 then old := sh.Layout.Pivots[idx];
+  d.Rows := 0;
+  d.Cols := 0;
+  if (idx >= 0) and (old.R = d.R) and (old.C = d.C) then begin d.Rows := old.Rows; d.Cols := old.Cols; end;
+  err := PivotCompute(FBook, d, g);
+  if err <> '' then
+  begin
+    MessageDlg('Pivot Table', err, mtError, [mbOK], 0);
+    Exit;
+  end;
+  over := PivotOverwrites(sh, d, g);
+  if (over > 0) and (not FQueryNoAsk) and (MessageDlg('Pivot Table', 'The table fills ' + IntToStr(Length(g)) + ' rows by ' +
+    IntToStr(Length(g[0])) + ' columns and replaces ' + IntToStr(over) + ' cells that hold something. Continue?',
+    mtConfirmation, [mbYes, mbNo], 0) <> mrYes) then Exit;
+  area := NormRange(d.R, d.C, Min(MaxRow, d.R + Max(Length(g), d.Rows) - 1), Min(MaxCol, d.C + Max(Length(g[0]), d.Cols) - 1));
+  { on a sheet made for it, undoing the sheet is all there is to undo }
+  if keepUndo then FUndo.Remember(what, sh, area);
+  { a table that moved leaves its old cells }
+  if (idx >= 0) and ((old.R <> d.R) or (old.C <> d.C)) and (old.Rows > 0) then
+  begin
+    FUndo.RememberAlso(what, sh, NormRange(old.R, old.C, old.R + old.Rows - 1, old.C + old.Cols - 1));
+    PivotClear(sh, old);
+  end;
+  err := PivotWrite(sh, d, g);
+  if err <> '' then
+  begin
+    MessageDlg('Pivot Table', err, mtError, [mbOK], 0);
+    Exit;
+  end;
+  list := Copy(sh.Layout.Pivots);
+  n := idx;
+  if n < 0 then begin n := Length(list); SetLength(list, n + 1); end;
+  list[n] := d;
+  sh.Layout.Pivots := list;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+  Result := True;
+end;
+
+{ edits the table the cursor is in, or makes a new one from the selection or the block around the cursor }
+procedure TMainForm.DoPivot;
+var
+  idx, i, j, n: Integer;
+  def: TPivotDef;
+  newSheet, taken: Boolean;
+  g: TRange;
+  sh: TSheet;
+begin
+  idx := ActiveSheet.Layout.PivotAt(FGrid.Row + 1, FGrid.Col + 1);
+  if idx >= 0 then def := ActiveSheet.Layout.Pivots[idx]
+  else
+  begin
+    def := Default(TPivotDef);
+    g := NormRange(FGrid.Selection.Top + 1, FGrid.Selection.Left + 1, FGrid.Selection.Bottom + 1, FGrid.Selection.Right + 1);
+    if (g.R1 = g.R2) and (g.C1 = g.C2) then g := CurrentRegion(ActiveSheet, g.R1, g.C1);
+    if g.R2 > g.R1 then
+    begin
+      def.SourceSheet := ActiveSheet.SheetId;
+      def.SR1 := g.R1; def.SC1 := g.C1; def.SR2 := g.R2; def.SC2 := g.C2;
+    end;
+    n := 0;
+    repeat
+      Inc(n);
+      def.Name := 'Pivot ' + IntToStr(n);
+      taken := False;
+      for i := 0 to FBook.Count - 1 do
+        for j := 0 to High(FBook[i].Layout.Pivots) do
+          if SameText(FBook[i].Layout.Pivots[j].Name, def.Name) then taken := True;
+    until not taken;
+    def.R := 1;
+    def.C := 1;
+  end;
+  if not PivotDialog(Self, FBook, FCurrent, def, newSheet, idx >= 0) then begin FGrid.SetFocus; Exit; end;
+  if newSheet then
+  begin
+    sh := FBook.Add('');
+    if sh <> nil then
+    begin
+      FUndo.AddedSheet('Pivot Table', sh);
+      RebuildSheets(FBook.Count - 1);
+      def.R := 1;
+      def.C := 1;
+      ApplyPivot(-1, def, 'Pivot Table', False);
+    end;
+  end
+  else ApplyPivot(idx, def, 'Pivot Table');
+  FGrid.SetFocus;
+end;
+
+procedure TMainForm.DoPivotRefresh;
+var
+  idx: Integer;
+begin
+  if PivotHere(idx) then ApplyPivot(idx, ActiveSheet.Layout.Pivots[idx], 'Refresh Pivot Table');
+  FGrid.SetFocus;
+end;
+
+procedure TMainForm.DoPivotRemove;
+var
+  idx: Integer;
+  d: TPivotDef;
+  list: TPivotDefArray;
+begin
+  if not PivotHere(idx) then Exit;
+  d := ActiveSheet.Layout.Pivots[idx];
+  FUndo.Remember('Remove Pivot Table', ActiveSheet, NormRange(d.R, d.C, d.R + Max(1, d.Rows) - 1, d.C + Max(1, d.Cols) - 1));
+  PivotClear(ActiveSheet, d);
+  list := Copy(ActiveSheet.Layout.Pivots);
+  Delete(list, idx, 1);
+  ActiveSheet.Layout.Pivots := list;
   Model.Changed;
   Touch;
   UpdateStatus;
