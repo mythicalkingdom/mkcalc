@@ -18,6 +18,10 @@ type
     ScalePct: Integer;         { 10..400; 0 = as large as fits the width of the page }
     Gridlines: Boolean;
     Header, Footer: string;    { &P page number, &N number of pages, &D date, &T title }
+    { of the sheet rather than of the paper: blocks printed in place of the whole (each starts a page), and the rows and
+      columns repeated on the pages after them (-1 none); zero-based like Rng }
+    Areas: array of TRect;
+    RepeatTop, RepeatBottom, RepeatLeft, RepeatRight: Integer;
   end;
 
 const
@@ -56,11 +60,19 @@ begin
   Result.Gridlines := True;
   Result.Header := '';
   Result.Footer := 'Page &P of &N';
+  Result.Areas := nil;
+  Result.RepeatTop := -1;
+  Result.RepeatBottom := -1;
+  Result.RepeatLeft := -1;
+  Result.RepeatRight := -1;
 end;
 
 type
+  TLineList = array of Integer;
+
   TPageInfo = record
     C1, C2, R1, R2: Integer;     { what the page holds }
+    Rows, Cols: TLineList;           { the lines drawn: the repeated ones, then R1..R2 and C1..C2 }
   end;
 
   TXY = record X, Y: Double; end;
@@ -355,67 +367,122 @@ end;
 { the pages: the scale first (a fixed percentage, or as large as the width allows), then rows and columns as they fit }
 procedure TSheetPrinter.Paginate;
 var
-  c, r, totalW, availW, availH: Double;
-  pw, ph: Double;
+  totalW, availW, availH: Double;
+  areas: array of TRect;
+  a, ci, i, j, k: Integer;
   rowStarts, colStarts: array of Integer;
-  nr, nc, i, j, k: Integer;
-  ci, ri: Integer;
+
+  function LineSize(isRow: Boolean; i: Integer): Double;
+  begin
+    if isRow then Result := RowPt(i) else Result := ColPt(i);
+  end;
+
+  { where the pages of one direction begin: a page after the first has the repeated lines before it }
+  procedure Cut(isRow: Boolean; first, last, rep1, rep2: Integer; room: Double; var starts: array of Integer; out n: Integer);
+  var
+    i, k: Integer;
+    used, head: Double;
+  begin
+    n := 1;
+    starts[0] := first;
+    used := 0;
+    head := 0;
+    if rep1 >= 0 then
+      for k := rep1 to Min(rep2, first - 1) do head := head + LineSize(isRow, k);
+    used := head;
+    for i := first to last do
+    begin
+      if (used + LineSize(isRow, i) > room + 0.01) and (i > starts[n - 1]) then
+      begin
+        starts[n] := i;
+        Inc(n);
+        used := 0;
+        if rep1 >= 0 then
+          for k := rep1 to Min(rep2, i - 1) do used := used + LineSize(isRow, k);
+        { titles that would leave no room are left off }
+        if used > room / 2 then used := 0;
+      end;
+      used := used + LineSize(isRow, i);
+    end;
+  end;
+
+  procedure Lines(rep1, rep2, first, last: Integer; room: Double; isRow: Boolean; var list: array of Integer; out n: Integer);
+  var
+    k: Integer;
+    head: Double;
+  begin
+    n := 0;
+    head := 0;
+    if rep1 >= 0 then
+      for k := rep1 to Min(rep2, first - 1) do head := head + LineSize(isRow, k);
+    if (rep1 >= 0) and (head <= room / 2) then
+      for k := rep1 to Min(rep2, first - 1) do begin list[n] := k; Inc(n); end;
+    for k := first to last do begin list[n] := k; Inc(n); end;
+  end;
+
+  function LineList(rep1, rep2, first, last: Integer; room: Double; isRow: Boolean): TLineList;
+  var
+    buf: array of Integer;
+    n: Integer;
+  begin
+    SetLength(buf, last - first + 1 + Max(0, rep2 - rep1 + 1));
+    Lines(rep1, rep2, first, last, room, isRow, buf, n);
+    SetLength(buf, n);
+    Result := buf;
+  end;
+
+var
+  nr, nc: Integer;
+  area: TRect;
+  wide: Double;
 begin
   availW := FPageW - 2 * FMargin;
   availH := FPageH - 2 * FMargin;
   if (FPs.Header <> '') then availH := availH - 14;
   if (FPs.Footer <> '') then availH := availH - 14;
-  { the scale }
+  areas := nil;
+  if Length(FPs.Areas) > 0 then areas := FPs.Areas
+  else
+  begin
+    SetLength(areas, 1);
+    areas[0] := FRng;
+  end;
+  { the scale: a fixed percentage, or as large as the width of the widest block allows }
   totalW := 0;
-  for ci := FRng.Left to FRng.Right do totalW := totalW + Max(0, FM.ColWidth(ci)) * 0.75;
+  for a := 0 to High(areas) do
+  begin
+    wide := 0;
+    for ci := areas[a].Left to areas[a].Right do wide := wide + Max(0, FM.ColWidth(ci));
+    if (FPs.RepeatLeft >= 0) then
+      for ci := FPs.RepeatLeft to Min(FPs.RepeatRight, areas[a].Left - 1) do wide := wide + Max(0, FM.ColWidth(ci));
+    totalW := Max(totalW, wide * 0.75);
+  end;
   if FPs.ScalePct > 0 then FScale := Max(10, Min(400, FPs.ScalePct)) / 100
   else if totalW > 0 then FScale := Min(1, availW / totalW)
   else FScale := 1;
-  { columns into groups }
-  SetLength(colStarts, 0);
-  SetLength(rowStarts, 0);
-  pw := 0;
-  SetLength(colStarts, 1);
-  colStarts[0] := FRng.Left;
-  for ci := FRng.Left to FRng.Right do
+  FPages := nil;
+  for a := 0 to High(areas) do
   begin
-    if (pw + ColPt(ci) > availW + 0.01) and (ci > colStarts[High(colStarts)]) then
-    begin
-      SetLength(colStarts, Length(colStarts) + 1);
-      colStarts[High(colStarts)] := ci;
-      pw := 0;
-    end;
-    pw := pw + ColPt(ci);
+    area := areas[a];
+    SetLength(colStarts, Max(1, area.Right - area.Left + 1));
+    SetLength(rowStarts, Max(1, area.Bottom - area.Top + 1));
+    Cut(False, area.Left, area.Right, FPs.RepeatLeft, FPs.RepeatRight, availW, colStarts, nc);
+    Cut(True, area.Top, area.Bottom, FPs.RepeatTop, FPs.RepeatBottom, availH, rowStarts, nr);
+    k := Length(FPages);
+    SetLength(FPages, k + nc * nr);
+    { down first, then across }
+    for j := 0 to nc - 1 do
+      for i := 0 to nr - 1 do
+      begin
+        FPages[k].C1 := colStarts[j];
+        if j < nc - 1 then FPages[k].C2 := colStarts[j + 1] - 1 else FPages[k].C2 := area.Right;
+        FPages[k].R1 := rowStarts[i];
+        if i < nr - 1 then FPages[k].R2 := rowStarts[i + 1] - 1 else FPages[k].R2 := area.Bottom;
+        FPages[k].Cols := LineList(FPs.RepeatLeft, FPs.RepeatRight, FPages[k].C1, FPages[k].C2, availW, False);
+        FPages[k].Rows := LineList(FPs.RepeatTop, FPs.RepeatBottom, FPages[k].R1, FPages[k].R2, availH, True);
+        Inc(k);
+      end;
   end;
-  ph := 0;
-  SetLength(rowStarts, 1);
-  rowStarts[0] := FRng.Top;
-  for ri := FRng.Top to FRng.Bottom do
-  begin
-    if (ph + RowPt(ri) > availH + 0.01) and (ri > rowStarts[High(rowStarts)]) then
-    begin
-      SetLength(rowStarts, Length(rowStarts) + 1);
-      rowStarts[High(rowStarts)] := ri;
-      ph := 0;
-    end;
-    ph := ph + RowPt(ri);
-  end;
-  nc := Length(colStarts);
-  nr := Length(rowStarts);
-  SetLength(FPages, nc * nr);
-  k := 0;
-  { down first, then across }
-  for j := 0 to nc - 1 do
-    for i := 0 to nr - 1 do
-    begin
-      FPages[k].C1 := colStarts[j];
-      if j < nc - 1 then FPages[k].C2 := colStarts[j + 1] - 1 else FPages[k].C2 := FRng.Right;
-      FPages[k].R1 := rowStarts[i];
-      if i < nr - 1 then FPages[k].R2 := rowStarts[i + 1] - 1 else FPages[k].R2 := FRng.Bottom;
-      Inc(k);
-    end;
-  c := 0; r := 0;
-  if (c = r) then ;
 end;
 
 function TSheetPrinter.Count: Integer;
@@ -507,8 +574,8 @@ begin
       if not ((r = pg.R1) and (c = pg.C1) and (r1 < pg.R1) ) then Exit;
     end;
     w := 0; h := 0;
-    for i := Max(c1, pg.C1) to Min(c2, pg.C2) do w := w + ColPt(i);
-    for i := Max(r1, pg.R1) to Min(r2, pg.R2) do h := h + RowPt(i);
+    for i in pg.Cols do if (i >= c1) and (i <= c2) then w := w + ColPt(i);
+    for i in pg.Rows do if (i >= r1) and (i <= r2) then h := h + RowPt(i);
     if (r <> r1) or (c <> c1) then begin r := r1; c := c1; end;
   end;
   if (w <= 0) or (h <= 0) then Exit;
@@ -758,17 +825,17 @@ var
   s: string;
 begin
   totalW := 0;
-  for c := pg.C1 to pg.C2 do totalW := totalW + ColPt(c);
+  for c in pg.Cols do totalW := totalW + ColPt(c);
   totalH := 0;
-  for r := pg.R1 to pg.R2 do totalH := totalH + RowPt(r);
+  for r in pg.Rows do totalH := totalH + RowPt(r);
   x0 := FMargin;
   y := FMargin;
   if FPs.Header <> '' then y := y + 14;
   { backgrounds, then the grid lines, then the text and the borders over them }
-  for r := pg.R1 to pg.R2 do
+  for r in pg.Rows do
   begin
     x := x0;
-    for c := pg.C1 to pg.C2 do
+    for c in pg.Cols do
     begin
       DrawCell(pg, r, c, x, y, 0);
       x := x + ColPt(c);
@@ -779,7 +846,7 @@ begin
   begin
     y := FMargin;
     if FPs.Header <> '' then y := y + 14;
-    for r := pg.R1 to pg.R2 do
+    for r in pg.Rows do
     begin
       FOut.Line(x0, y, x0 + totalW, y, 0.25, $C8C8C8);
       y := y + RowPt(r);
@@ -788,7 +855,7 @@ begin
     x := x0;
     y := FMargin;
     if FPs.Header <> '' then y := y + 14;
-    for c := pg.C1 to pg.C2 do
+    for c in pg.Cols do
     begin
       FOut.Line(x, y, x, y + totalH, 0.25, $C8C8C8);
       x := x + ColPt(c);
@@ -797,10 +864,10 @@ begin
   end;
   y := FMargin;
   if FPs.Header <> '' then y := y + 14;
-  for r := pg.R1 to pg.R2 do
+  for r in pg.Rows do
   begin
     x := x0;
-    for c := pg.C1 to pg.C2 do
+    for c in pg.Cols do
     begin
       DrawCell(pg, r, c, x, y, 1);
       x := x + ColPt(c);
@@ -809,7 +876,12 @@ begin
   end;
   y := FMargin;
   if FPs.Header <> '' then y := y + 14;
-  DrawCharts(pg, x0, y, totalW, totalH);
+  { charts belong to the cells of the page, past the repeated ones }
+  w := 0;
+  for c in pg.Cols do if c < pg.C1 then w := w + ColPt(c);
+  x := 0;
+  for r in pg.Rows do if r < pg.R1 then x := x + RowPt(r);
+  DrawCharts(pg, x0 + w, y + x, totalW - w, totalH - x);
   { header and footer, centred }
   it := Font('', False, False);
   if FPs.Header <> '' then

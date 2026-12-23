@@ -12,9 +12,9 @@ const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmOpen, cmPrint, cmPreview, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
+  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
           cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmChart, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
-          cmInsertRow, cmInsertCol, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
+          cmInsertRow, cmInsertCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
           cmZoomIn, cmZoomOut, cmZoom50, cmZoom75, cmZoom100, cmZoom125, cmZoom150, cmZoom200, cmZoomCustom, cmFreeze, cmUnfreeze, cmDark, cmAbout,
@@ -140,6 +140,9 @@ type
     procedure DoPrint;
     procedure DoOpenWindow;
     function PrintRange(selection: Boolean): TRect;
+    { the paper's choices with the sheet's print area and repeated titles }
+    function SheetSetup(const Ps: TSheetPageSetup; Selection: Boolean): TSheetPageSetup;
+    procedure PrintSetting(Cmd: TCmd);
     function PrintTitle: string;
     procedure PreviewSetup(const Ps: TSheetPageSetup; Selection: Boolean);
     procedure DoPreview;
@@ -501,6 +504,11 @@ begin
   FMenu.AddSep;
   Item('Print Preview...', cmPreview);
   Item('Print...', cmPrint, VK_P, [ssCtrl]);
+  Item('Set Print Area', cmPrintArea);
+  Item('Clear Print Area', cmPrintAreaClear);
+  Item('Repeat Selected Rows on Each Page', cmRepeatRows);
+  Item('Repeat Selected Columns on Each Page', cmRepeatCols);
+  Item('Stop Repeating', cmRepeatClear);
   FMenu.AddSep;
   Item('Quit', cmQuit, VK_Q, [ssCtrl]);
   FMenu.AddMenu('Edit', 'E');
@@ -526,6 +534,8 @@ begin
   FMenu.AddMenu('Insert', 'I');
   Item('Row Above', cmInsertRow);
   Item('Column Left', cmInsertCol);
+  Item('Cells, Shifting Down', cmInsertDown);
+  Item('Cells, Shifting Right', cmInsertRight);
   Item('Sheet', cmInsertSheet);
   Item('Chart...', cmChart);
   Item('Pivot Table...', cmPivot);
@@ -540,6 +550,8 @@ begin
   FMenu.AddMenu('Delete', 'D');
   Item('Rows', cmDeleteRow);
   Item('Columns', cmDeleteCol);
+  Item('Cells, Shifting Up', cmDeleteUp);
+  Item('Cells, Shifting Left', cmDeleteLeft);
   Item('Sheet', cmDeleteSheet);
   FMenu.AddMenu('Format', 'o');
   Item('Bold', cmBold, VK_B, [ssCtrl]);
@@ -2591,14 +2603,100 @@ begin
   end;
 end;
 
+function TMainForm.SheetSetup(const Ps: TSheetPageSetup; Selection: Boolean): TSheetPageSetup;
+var
+  lay: TSheetLayout;
+  used: TRect;
+  i: Integer;
+  a: TRect;
+begin
+  Result := Ps;
+  Result.Areas := nil;
+  lay := ActiveSheet.Layout;
+  used := PrintRange(False);
+  if not Selection then
+    for i := 0 to High(lay.PrintAreas) do
+      with lay.PrintAreas[i] do
+      begin
+        { a print area of whole columns or rows stops where the sheet does }
+        a := Rect(C1 - 1, R1 - 1, C2 - 1, R2 - 1);
+        if R2 >= MaxRow then a.Bottom := Max(a.Top, used.Bottom);
+        if C2 >= MaxCol then a.Right := Max(a.Left, used.Right);
+        Insert(a, Result.Areas, Length(Result.Areas));
+      end;
+  Result.RepeatTop := lay.TitleRow1 - 1;
+  Result.RepeatBottom := lay.TitleRow2 - 1;
+  Result.RepeatLeft := lay.TitleCol1 - 1;
+  Result.RepeatRight := lay.TitleCol2 - 1;
+end;
+
+procedure TMainForm.PrintSetting(Cmd: TCmd);
+var
+  sh: TSheet;
+  lay: TSheetLayout;
+  sel: TRect;
+  before: TSheetSnap;
+  what: string;
+  area: array of TMerge;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  sh := ActiveSheet;
+  lay := sh.Layout;
+  sel := FGrid.Selection;
+  before := nil;
+  if FUndo <> nil then before := FUndo.LayoutSnap(sh);
+  case Cmd of
+    cmPrintArea:
+      begin
+        SetLength(area, 1);
+        area[0].R1 := sel.Top + 1; area[0].C1 := sel.Left + 1;
+        area[0].R2 := sel.Bottom + 1; area[0].C2 := sel.Right + 1;
+        lay.PrintAreas := area;
+        what := 'Set print area';
+      end;
+    cmPrintAreaClear:
+      begin
+        lay.PrintAreas := nil;
+        what := 'Clear print area';
+      end;
+    cmRepeatRows:
+      begin
+        lay.TitleRow1 := sel.Top + 1;
+        lay.TitleRow2 := sel.Bottom + 1;
+        what := 'Repeat rows';
+      end;
+    cmRepeatCols:
+      begin
+        lay.TitleCol1 := sel.Left + 1;
+        lay.TitleCol2 := sel.Right + 1;
+        what := 'Repeat columns';
+      end;
+  else
+    lay.TitleRow1 := 0; lay.TitleRow2 := 0; lay.TitleCol1 := 0; lay.TitleCol2 := 0;
+    what := 'Stop repeating';
+  end;
+  sh.MarkChanged;
+  if before <> nil then FUndo.Keep(what, sh, before);
+  Touch;
+  UpdateBar;
+  case Cmd of
+    cmPrintArea: FStatus.RightText := 'Printing this sheet prints only those cells';
+    cmPrintAreaClear: FStatus.RightText := 'Printing this sheet prints all of it';
+    cmRepeatRows: FStatus.RightText := 'Those rows print at the top of the following pages';
+    cmRepeatCols: FStatus.RightText := 'Those columns print at the left of the following pages';
+  else
+    FStatus.RightText := 'No rows or columns are repeated';
+  end;
+end;
+
 function TMainForm.PrintCount(const Ps: TSheetPageSetup; Selection: Boolean): Integer;
 begin
-  Result := SheetPageCount(Model, PrintRange(Selection), Ps);
+  Result := SheetPageCount(Model, PrintRange(Selection), SheetSetup(Ps, Selection));
 end;
 
 function TMainForm.PrintToPdf(const fn: string; const Ps: TSheetPageSetup; Selection: Boolean): Integer;
 begin
-  Result := ExportSheetPdf(Model, PrintRange(Selection), Ps, ChangeFileExt(ExtractFileName(FFile), ''), fn);
+  Result := ExportSheetPdf(Model, PrintRange(Selection), SheetSetup(Ps, Selection), ChangeFileExt(ExtractFileName(FFile), ''), fn);
 end;
 
 { another workbook: another window, a program of its own (the formulas of one workbook know only their own sheet names) }
@@ -2645,7 +2743,7 @@ end;
 procedure TMainForm.PreviewSetup(const Ps: TSheetPageSetup; Selection: Boolean);
 begin
   try
-    PreviewDialog(Self, Model, PrintRange(Selection), Ps, PrintTitle, False);
+    PreviewDialog(Self, Model, PrintRange(Selection), SheetSetup(Ps, Selection), PrintTitle, False);
   except
     on E: Exception do MessageDlg('Print Preview', E.Message, mtError, [mbOK], 0);
   end;
@@ -2658,7 +2756,7 @@ var
 begin
   if FGrid.Editing then FGrid.CommitEdit;
   try
-    wantPrint := PreviewDialog(Self, Model, PrintRange(False), FPrintSetup, PrintTitle, True);
+    wantPrint := PreviewDialog(Self, Model, PrintRange(False), SheetSetup(FPrintSetup, False), PrintTitle, True);
   except
     on E: Exception do begin MessageDlg('Print Preview', E.Message, mtError, [mbOK], 0); wantPrint := False; end;
   end;
@@ -3621,6 +3719,10 @@ begin
     cmInsertCol: msg := InsertCols(ActiveSheet, sel.Left + 1, sel.Right - sel.Left + 1);
     cmDeleteRow: msg := DeleteRows(ActiveSheet, sel.Top + 1, sel.Bottom + 1);
     cmDeleteCol: msg := DeleteCols(ActiveSheet, sel.Left + 1, sel.Right + 1);
+    cmInsertDown, cmInsertRight:
+      msg := InsertCells(ActiveSheet, NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1), Cmd = cmInsertDown);
+    cmDeleteUp, cmDeleteLeft:
+      msg := DeleteCells(ActiveSheet, NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1), Cmd = cmDeleteUp);
   end;
   if msg <> '' then begin MessageDlg('mkcalc', msg, mtInformation, [mbOK], 0); DoUndo(False); Exit; end;
   FCalc.Recalc;
@@ -3909,7 +4011,8 @@ begin
     cmPasteSpecial: PasteSpecial;
     cmClear: ClearSelection;
     cmSelectAll: FGrid.SelectAll;
-    cmInsertRow, cmInsertCol, cmDeleteRow, cmDeleteCol: InsertDelete(Cmd);
+    cmInsertRow, cmInsertCol, cmDeleteRow, cmDeleteCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft: InsertDelete(Cmd);
+    cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear: PrintSetting(TCmd(Cmd));
     cmInsertSheet:
       begin
         sh := FBook.Add('');

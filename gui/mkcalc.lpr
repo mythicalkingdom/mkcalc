@@ -496,6 +496,45 @@ begin
   MainForm.Run(cmUndo);
 end;
 
+{ a print area and repeated rows, and cells put in and taken out from the menus }
+procedure PageChecks;
+var
+  sh: TSheet;
+  ps: TSheetPageSetup;
+  i, whole: Integer;
+begin
+  MainForm.Run(cmInsertSheet);
+  sh := MainForm.Workbook[MainForm.SheetIndex];
+  for i := 1 to 200 do begin sh.Put(i, 1, IntToStr(i)); sh.Put(i, 2, IntToStr(i * 2)); end;
+  MainForm.Calculator.Recalc;
+  ps := DefaultSheetPageSetup;
+  whole := MainForm.PrintToPdf(Dir + 'area.pdf', ps, False);
+  Check(whole >= 4, 'two hundred rows take several pages: ' + IntToStr(whole));
+  MainForm.Grid.SelectCell(0, 0); MainForm.Grid.SelectCell(9, 1, True);
+  MainForm.Run(cmPrintArea);
+  Check((Length(sh.Layout.PrintAreas) = 1) and (MainForm.PrintToPdf(Dir + 'area.pdf', ps, False) = 1), 'a print area is one page');
+  MainForm.Run(cmUndo);
+  Check(Length(sh.Layout.PrintAreas) = 0, 'Undo takes the print area away');
+  MainForm.Grid.SelectCell(0, 0); MainForm.Grid.SelectCell(19, 0, True);
+  MainForm.Run(cmRepeatRows);
+  Check((sh.Layout.TitleRow2 = 20) and (MainForm.PrintToPdf(Dir + 'area.pdf', ps, False) > whole), 'twenty repeated rows take more pages');
+  MainForm.Run(cmRepeatClear);
+  Check(MainForm.PrintToPdf(Dir + 'area.pdf', ps, False) = whole, 'and no more after Stop Repeating');
+
+  MainForm.Grid.SelectCell(1, 0);
+  MainForm.Run(cmInsertDown);
+  Check((sh.Find(2, 1) = nil) and (sh.Find(3, 1).Raw = '2') and (sh.Find(2, 2).Raw = '4'), 'Cells, Shifting Down');
+  MainForm.Run(cmDeleteUp);
+  Check(sh.Find(2, 1).Raw = '2', 'Cells, Shifting Up');
+  MainForm.Run(cmInsertRight);
+  Check((sh.Find(2, 2).Raw = '2') and (sh.Find(2, 3).Raw = '4'), 'Cells, Shifting Right');
+  MainForm.Run(cmDeleteLeft);
+  Check((sh.Find(2, 1).Raw = '2') and (sh.Find(2, 2).Raw = '4'), 'Cells, Shifting Left');
+  MainForm.Run(cmUndo);
+  Check(sh.Find(2, 3).Raw = '4', 'and Undo');
+  MainForm.DeleteSheetAt(MainForm.SheetIndex, False);
+end;
+
 procedure SelfTest;
 var
   g: TFlatGrid;
@@ -1553,6 +1592,7 @@ begin
     ChartKinds;
     MacroChecks;
     OtherSheetChecks;
+    PageChecks;
     if Shot <> '' then Snap(Shot);
     WriteLn(Total - Fails, '/', Total, ' checks passed');
     MainForm.Free;

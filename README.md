@@ -40,8 +40,16 @@ Data > Database Query... fills cells from an SQL query on PostgreSQL, MariaDB/My
 File > Print... (Ctrl+P) prints through CUPS or saves a PDF. File > Print Preview..., or Preview in the Print window, shows the
 pages as they will come out. View sets the zoom: fixed steps, Custom Zoom... (25 to 400%), or Ctrl and the mouse wheel.
 
-Print areas and repeating print titles in an Excel file are kept, saved back, and move with inserted or deleted rows and
-columns. mkcalc's own Print does not use them yet.
+File > Set Print Area makes printing the sheet print only the selected cells, and Repeat Selected Rows (or Columns) on Each
+Page puts headings on the following pages; Clear Print Area and Stop Repeating undo them. They are the sheet's own, the same
+ones Excel has: read from and written to Excel files, and they move with inserted or deleted rows and columns. Printing with
+*Selection* chosen prints the selection whatever the print area says.
+
+## Inserting and deleting
+
+Insert and Delete work on whole rows and columns, on sheets, and on a block of cells: *Cells, Shifting Down/Right* and
+*Cells, Shifting Up/Left* move only the cells below or beside the selection. Formulas follow. It is refused, with the reason,
+where it would cut through a merged cell, a filtered list, a pivot table or a query.
 
 ## Hidden sheets
 
