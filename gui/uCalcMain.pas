@@ -2611,7 +2611,6 @@ begin
   end
   else SelectDocument(dest);
   target := TDocState(FDocs[FDoc]);
-  a := Default(TAcrossCopy);
   a.DstBook := FBook;
   a.DstFile := FFile;
   FGrid.Model := nil;
@@ -3089,6 +3088,7 @@ var
   has: Boolean;
 begin
   Result := -1;
+  a := Default(TAcrossCopy);
   if not ClipBook(a.SrcBook, fn) then Exit;
   h := FClipRange.R2 - FClipRange.R1 + 1;
   w := FClipRange.C2 - FClipRange.C1 + 1;
@@ -3106,7 +3106,6 @@ begin
   end;
   if (carry <> []) and (HasCarried(FClipSheet, FClipRange) or HasCarried(ActiveSheet, into)) then RememberAll(what)
   else Remember(what, r - 1, c - 1, r - 2 + rh, c - 2 + rw);
-  a := Default(TAcrossCopy);
   a.DstBook := FBook;
   a.SrcSheet := FClipSheet;
   a.DstSheet := ActiveSheet;
