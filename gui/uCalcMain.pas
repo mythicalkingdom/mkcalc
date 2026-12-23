@@ -12,7 +12,7 @@ const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
 
 type
-  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
+  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
           cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmValidation, cmNote, cmChart, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
@@ -20,8 +20,24 @@ type
           cmZoomIn, cmZoomOut, cmZoom50, cmZoom75, cmZoom100, cmZoom125, cmZoom150, cmZoom200, cmZoomCustom, cmFreeze, cmUnfreeze, cmDark, cmAbout,
           cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmBorderMenu, cmWrap, cmFunction, cmRunMacro);
 
+  { a workbook that is open but not the one shown: what the window holds for the one it shows }
+  TDocState = class
+    Book: TWorkbook;
+    Calc: TCalc;
+    Undo: TUndoStack;
+    Models: TList;
+    FileName, LeftOut: string;
+    Modified: Boolean;
+    Current, Row, Col, TopRow, LeftCol: Integer;
+  end;
+
   TMainForm = class(TForm)
   private
+    FDocs: TList;               { one TDocState for each open workbook, in tab order }
+    FDoc: Integer;              { the one shown: its state is in FBook, FCalc ... and not in the list }
+    FBooks: TFlatTabs;          { the workbook tabs, there when two or more are open }
+    FSingle: Boolean;
+    FCloseAnswer: TModalResult;
     FMenu: TFlatMenuBar;
     FBar, FFormulaBar: TPanel;
     FName, FFx: TEdit;
@@ -76,6 +92,18 @@ type
     FClipCut: Boolean;
     FChartClip: TChartDef;       { a copied chart }
     FHasChartClip: Boolean;
+    procedure ParkDocument;
+    procedure FetchDocument(i: Integer);
+    procedure ShowDocument;
+    procedure UpdateBooks;
+    procedure AddDocumentSlot;
+    function Untouched: Boolean;
+    procedure BookSelected(Sender: TObject; Index: Integer);
+    procedure BookClosed(Sender: TObject; Index: Integer);
+    procedure BookMoved(Sender: TObject; From, To_: Integer);
+    function DocCaption(i: Integer): string;
+    { the sheet tabs of the workbook shown, from its models }
+    procedure FillTabs;
     procedure BuildMenus;
     procedure BuildBars;
     function AddButton(host: TWinControl; const Cap, Tip: string; Cmd: TCmd; x, w: Integer; Style: TFontStyles = []): TFlatTool;
@@ -237,6 +265,15 @@ type
     property LeftOutNote: string read FLeftOut;
     property LastQueryError: string read FQueryError;
     procedure StartWindow(const fn: string);
+    function DocCount: Integer;
+    property DocIndex: Integer read FDoc;
+    procedure SelectDocument(i: Integer);
+    { asks about unsaved changes; the last workbook gives way to a new one }
+    procedure CloseDocument(i: Integer);
+    { New and Open replace the workbook shown instead of adding a tab (the older checks of the self test) }
+    property SingleDocument: Boolean read FSingle write FSingle;
+    { what to answer to "Save changes first?" without asking; mrNone asks }
+    property CloseAnswer: TModalResult read FCloseAnswer write FCloseAnswer;
     function PrintToPdf(const fn: string; const Ps: TSheetPageSetup; Selection: Boolean): Integer;
     procedure RecentAdd(const fn: string);
     procedure RecentOpen(i: Integer);
@@ -304,12 +341,23 @@ begin
   OnCloseQuery := @CloseQuery;
   Color := Theme.Bg;
   FModels := TList.Create;
+  FDocs := TList.Create;
+  FDocs.Add(TDocState.Create);
   FMenu := TFlatMenuBar.Create(Self);
   FMenu.Parent := Self;
   FMenu.Align := alTop;
   FMenu.Height := S_(28);
   FMenu.OnCommand := @MenuCommand;
   BuildBars;
+  FBooks := TFlatTabs.Create(Self);
+  FBooks.Parent := Self;
+  FBooks.Align := alTop;
+  FBooks.Height := S_(32);
+  FBooks.Top := 10000;               { under the bars }
+  FBooks.Visible := False;
+  FBooks.OnSelect := @BookSelected;
+  FBooks.OnClose := @BookClosed;
+  FBooks.OnMoved := @BookMoved;
   FStatus := TFlatStatus.Create(Self);
   FStatus.Parent := Self;
   FStatus.Align := alBottom;
@@ -390,13 +438,20 @@ var
 begin
   FHelperCmds.Free;
   FHelperKeys.Free;
+  ParkDocument;                       { before the model goes: that resets the grid's cursor }
   FGrid.Model := nil;
-  for i := 0 to FModels.Count - 1 do TObject(FModels[i]).Free;
-  FModels.Free;
+  for i := 0 to FDocs.Count - 1 do
+    with TDocState(FDocs[i]) do
+    begin
+      while (Models <> nil) and (Models.Count > 0) do begin TObject(Models[0]).Free; Models.Delete(0); end;
+      Models.Free;
+      Undo.Free;
+      Calc.Free;
+      Book.Free;
+      Free;
+    end;
+  FDocs.Free;
   FFuncs.Free;
-  FUndo.Free;
-  FCalc.Free;
-  FBook.Free;
   inherited Destroy;
 end;
 
@@ -510,6 +565,8 @@ begin
   Item('Repeat Selected Columns on Each Page', cmRepeatCols);
   Item('Stop Repeating', cmRepeatClear);
   FMenu.AddSep;
+  Item('Close', cmClose, VK_W, [ssCtrl]);
+  Item('Next Workbook', cmNextBook, VK_TAB, [ssCtrl]);
   Item('Quit', cmQuit, VK_Q, [ssCtrl]);
   FMenu.AddMenu('Edit', 'E');
   Item('Undo', cmUndo, VK_Z, [ssCtrl]);
@@ -853,7 +910,7 @@ begin
     l.StrictDelimiter := True;
     l.DelimitedText := GetSetting('recent', '');
     if (i < 0) or (i >= l.Count) then Exit;
-    if not Confirm then Exit;
+    if FSingle and not Confirm then Exit;
     if not FileExists(l[i]) then
     begin
       MessageDlg('Open Recent', l[i] + ' is not there any more.', mtInformation, [mbOK], 0);
@@ -1081,6 +1138,188 @@ begin
   Result := FBook[FCurrent];
 end;
 
+{ ---------------------------------------------------------------- several workbooks }
+
+function TMainForm.DocCount: Integer;
+begin
+  Result := FDocs.Count;
+end;
+
+procedure TMainForm.ParkDocument;
+var
+  d: TDocState;
+begin
+  d := TDocState(FDocs[FDoc]);
+  d.Book := FBook;
+  d.Calc := FCalc;
+  d.Undo := FUndo;
+  d.Models := FModels;
+  d.FileName := FFile;
+  d.LeftOut := FLeftOut;
+  d.Modified := FModified;
+  d.Current := FCurrent;
+  d.Row := FGrid.Row;
+  d.Col := FGrid.Col;
+  d.TopRow := FGrid.TopRow;
+  d.LeftCol := FGrid.LeftCol;
+end;
+
+procedure TMainForm.FetchDocument(i: Integer);
+var
+  d: TDocState;
+begin
+  FDoc := i;
+  d := TDocState(FDocs[i]);
+  FBook := d.Book;
+  FCalc := d.Calc;
+  FUndo := d.Undo;
+  FModels := d.Models;
+  FFile := d.FileName;
+  FLeftOut := d.LeftOut;
+  FModified := d.Modified;
+  FCurrent := d.Current;
+end;
+
+{ the window after FetchDocument }
+procedure TMainForm.ShowDocument;
+var
+  d: TDocState;
+  sheet: Integer;
+begin
+  d := TDocState(FDocs[FDoc]);
+  FBook.Activate;
+  FHasChartClip := False;
+  sheet := FCurrent;
+  FillTabs;
+  FCurrent := -1;
+  SelectSheet(ShownNear(sheet));
+  FGrid.SelectCell(d.Row, d.Col);
+  FGrid.TopRow := d.TopRow;
+  FGrid.LeftCol := d.LeftCol;
+  UpdateTitle;
+  UpdateBar;
+  UpdateStatus;
+end;
+
+{ what is half done belongs to the workbook it was begun in }
+procedure TMainForm.SelectDocument(i: Integer);
+begin
+  if (i < 0) or (i >= FDocs.Count) or (i = FDoc) or FHelperBusy then
+  begin
+    UpdateBooks;
+    Exit;
+  end;
+  if FFxSheet >= 0 then EndForeign(True);
+  if FGrid.Editing then FGrid.CommitEdit;
+  CloseFlatPopups;
+  FPalette.Visible := False;
+  ParkDocument;                       { before the model goes: that resets the grid's cursor }
+  FGrid.Model := nil;
+  FetchDocument(i);
+  ShowDocument;
+  if Visible then FGrid.SetFocus;
+end;
+
+function TMainForm.DocCaption(i: Integer): string;
+var
+  j, n: Integer;
+  fn: string;
+begin
+  if i = FDoc then fn := FFile else fn := TDocState(FDocs[i]).FileName;
+  if fn <> '' then Exit(ExtractFileName(fn));
+  n := 1;
+  for j := 0 to i - 1 do
+  begin
+    if j = FDoc then begin if FFile = '' then Inc(n); end
+    else if TDocState(FDocs[j]).FileName = '' then Inc(n);
+  end;
+  if n = 1 then Result := 'Untitled' else Result := 'Untitled ' + IntToStr(n);
+end;
+
+procedure TMainForm.UpdateBooks;
+var
+  i: Integer;
+  dirty: Boolean;
+begin
+  if FBooks = nil then Exit;
+  while FBooks.Count > FDocs.Count do FBooks.Delete(FBooks.Count - 1);
+  for i := 0 to FDocs.Count - 1 do
+  begin
+    if i = FDoc then dirty := FModified else dirty := TDocState(FDocs[i]).Modified;
+    if i >= FBooks.Count then FBooks.Add(DocCaption(i), dirty) else FBooks.SetTab(i, DocCaption(i), dirty);
+  end;
+  FBooks.Index := FDoc;
+  FBooks.Visible := FDocs.Count > 1;
+end;
+
+{ a new, empty place for a workbook, which becomes the one shown; SetDocument fills it }
+procedure TMainForm.AddDocumentSlot;
+var
+  d: TDocState;
+begin
+  if FFxSheet >= 0 then EndForeign(True);
+  if FGrid.Editing then FGrid.CommitEdit;
+  CloseFlatPopups;
+  ParkDocument;                       { before the model goes: that resets the grid's cursor }
+  FGrid.Model := nil;
+  d := TDocState.Create;
+  d.Models := TList.Create;
+  FDocs.Add(d);
+  FetchDocument(FDocs.Count - 1);
+end;
+
+{ a new workbook that nothing was done in: what is opened takes its place }
+function TMainForm.Untouched: Boolean;
+begin
+  Result := (FFile = '') and not FModified;
+end;
+
+procedure TMainForm.CloseDocument(i: Integer);
+var
+  d: TDocState;
+begin
+  if (i < 0) or (i >= FDocs.Count) or FHelperBusy then Exit;
+  SelectDocument(i);
+  if not Confirm then Exit;
+  FClipSheet := nil;                  { it may be a sheet of the workbook that goes }
+  if FDocs.Count = 1 then
+  begin
+    NewDocument;
+    Exit;
+  end;
+  FFxSheet := -1;
+  ParkDocument;                       { before the model goes: that resets the grid's cursor }
+  FGrid.Model := nil;
+  d := TDocState(FDocs[FDoc]);
+  while d.Models.Count > 0 do begin TObject(d.Models[0]).Free; d.Models.Delete(0); end;
+  d.Models.Free;
+  d.Undo.Free;
+  d.Calc.Free;
+  d.Book.Free;
+  d.Free;
+  FDocs.Delete(FDoc);
+  FetchDocument(Min(FDoc, FDocs.Count - 1));
+  ShowDocument;
+end;
+
+procedure TMainForm.BookSelected(Sender: TObject; Index: Integer);
+begin
+  SelectDocument(Index);
+end;
+
+procedure TMainForm.BookClosed(Sender: TObject; Index: Integer);
+begin
+  CloseDocument(Index);
+end;
+
+procedure TMainForm.BookMoved(Sender: TObject; From, To_: Integer);
+begin
+  FDocs.Move(From, To_);
+  if FDoc = From then FDoc := To_
+  else if (From < FDoc) and (To_ >= FDoc) then Dec(FDoc)
+  else if (From > FDoc) and (To_ <= FDoc) then Inc(FDoc);
+end;
+
 procedure TMainForm.NewDocument;
 var
   book: TWorkbook;
@@ -1099,7 +1338,6 @@ begin
   FGrid.Model := nil;
   for i := 0 to FModels.Count - 1 do TObject(FModels[i]).Free;
   FModels.Clear;
-  while FTabs.Count > 0 do FTabs.Delete(0);
   for i := 0 to FBook.Count - 1 do
   begin
     FBook[i].Layout.DefaultRowHeight := 15;
@@ -1112,11 +1350,22 @@ begin
     m.Book := FBook;
     m.OnBeforeObject := @BeforeChartMove;
     FModels.Add(m);
+  end;
+  FillTabs;
+  FCurrent := -1;
+  SelectSheet(ShownNear(0));
+end;
+
+procedure TMainForm.FillTabs;
+var
+  i: Integer;
+begin
+  while FTabs.Count > 0 do FTabs.Delete(0);
+  for i := 0 to FBook.Count - 1 do
+  begin
     FTabs.Add(FBook.Names[i], False);
     FTabs.SetHidden(i, FBook[i].Layout.Visibility <> svShown);
   end;
-  FCurrent := -1;
-  SelectSheet(ShownNear(0));
 end;
 
 function TMainForm.ShownNear(i: Integer): Integer;
@@ -1588,6 +1837,7 @@ begin
   Caption := n + ' - ' + AppName_;
   FMenu.SaveShown := True;
   FMenu.SaveAlert := FModified;
+  UpdateBooks;
 end;
 
 procedure TMainForm.SheetEdited(Sender: TObject);
@@ -3734,10 +3984,20 @@ end;
 { ---------------------------------------------------------------- files }
 
 function TMainForm.Confirm: Boolean;
+var
+  answer: TModalResult;
+  what: string;
 begin
   Result := True;
   if not FModified then Exit;
-  case MessageDlg(AppName_, 'Save changes first?', mtConfirmation, [mbYes, mbNo, mbCancel], 0) of
+  answer := FCloseAnswer;
+  if answer = mrNone then
+  begin
+    what := 'Save changes first?';
+    if FDocs.Count > 1 then what := 'Save changes to ' + DocCaption(FDoc) + ' first?';
+    answer := MessageDlg(AppName_, what, mtConfirmation, [mbYes, mbNo, mbCancel], 0);
+  end;
+  case answer of
     mrYes: Result := SaveDoc(False);
     mrNo: Result := True;
   else
@@ -3866,11 +4126,23 @@ var
   calc: TCalc;
   skipped: TStringList;
   note: string;
+  i: Integer;
+  have: string;
 begin
   note := '';
   ext := LowerCase(ExtractFileExt(fn));
-  { one workbook at a time: the old one goes before the new one is read, as the sheet names of the new one are the ones the formulas know }
-  FGrid.Model := nil;
+  { a file that is open is gone to }
+  if not FSingle then
+    for i := 0 to FDocs.Count - 1 do
+    begin
+      if i = FDoc then have := FFile else have := TDocState(FDocs[i]).FileName;
+      if (have <> '') and (ExpandFileName(have) = ExpandFileName(fn)) then
+      begin
+        SelectDocument(i);
+        Exit;
+      end;
+    end;
+  if FGrid.Editing then FGrid.CommitEdit;
   try
     book := TWorkbook.Create;
     book.Add('Sheet1');
@@ -3908,6 +4180,12 @@ begin
       book.Free;
       raise;
     end;
+    if not FSingle and not Untouched then
+    begin
+      FBook.Activate;                 { what is half typed is put where it was typed }
+      AddDocumentSlot;
+    end;
+    book.Activate;
     SetDocument(book, fn);
     PutSetting('dir', ExtractFilePath(fn));
     RecentAdd(fn);
@@ -3917,8 +4195,12 @@ begin
   except
     on E: Exception do
     begin
+      if FBook <> nil then
+      begin
+        FBook.Activate;
+        FGrid.Model := Model;
+      end;
       MessageDlg('Open', E.Message, mtError, [mbOK], 0);
-      if FBook <> nil then FGrid.Model := Model;
     end;
   end;
 end;
@@ -3927,7 +4209,7 @@ procedure TMainForm.DoOpen;
 var
   d: TOpenDialog;
 begin
-  if not Confirm then Exit;
+  if FSingle and not Confirm then Exit;
   d := TOpenDialog.Create(Self);
   try
     d.Filter := 'Spreadsheets (*.ods;*.xlsx;*.xlsm;*.csv;*.tsv;*.txt)|*.ods;*.xlsx;*.xlsm;*.csv;*.tsv;*.txt|All files|*';
@@ -3939,8 +4221,21 @@ begin
 end;
 
 procedure TMainForm.CloseQuery(Sender: TObject; var CanClose: Boolean);
+var
+  i: Integer;
 begin
   CanClose := Confirm;
+  { then each of the others that has changes, shown while it is asked about }
+  i := 0;
+  while CanClose and (i < FDocs.Count) do
+  begin
+    if (i <> FDoc) and TDocState(FDocs[i]).Modified then
+    begin
+      SelectDocument(i);
+      CanClose := Confirm;
+    end;
+    Inc(i);
+  end;
 end;
 
 { ---------------------------------------------------------------- commands }
@@ -3952,7 +4247,15 @@ var
   sh: TSheet;
 begin
   case Cmd of
-    cmNew: if Confirm then NewDocument;
+    cmNew:
+      if FSingle then begin if Confirm then NewDocument; end
+      else
+      begin
+        AddDocumentSlot;
+        NewDocument;
+      end;
+    cmClose: CloseDocument(FDoc);
+    cmNextBook: SelectDocument((FDoc + 1) mod FDocs.Count);
     cmOpen: DoOpen;
     cmNewWindow: StartWindow('');
     cmOpenWindow: DoOpenWindow;

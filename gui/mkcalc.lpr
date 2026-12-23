@@ -535,6 +535,71 @@ begin
   MainForm.DeleteSheetAt(MainForm.SheetIndex, False);
 end;
 
+{ several workbooks open at once, each with its own sheets, names, undo and unsaved mark }
+procedure BookChecks;
+var
+  fa, fb: string;
+  n: Integer;
+
+  function Value(r, c: Integer): string;
+  begin
+    Result := MainForm.Grid.Model.CellText(r, c);
+  end;
+
+begin
+  fa := Dir + 'first.ods';
+  fb := Dir + 'second.ods';
+  MainForm.SingleDocument := True;
+  MainForm.CloseAnswer := mrNo;
+  MainForm.Run(cmNew);
+  while MainForm.DocCount > 1 do MainForm.CloseDocument(MainForm.DocCount - 1);
+  Put(0, 0, '5'); Put(1, 0, '=Sheet1.A1*2');
+  Check(MainForm.WriteFile(fa), 'the first workbook is saved');
+  MainForm.Run(cmNew);
+  Put(0, 0, '100'); Put(1, 0, '=Sheet1.A1*3');
+  Check(MainForm.WriteFile(fb), 'and the second');
+  MainForm.SingleDocument := False;
+  MainForm.Run(cmNew);
+  Check((MainForm.DocCount = 2) and (MainForm.DocIndex = 1) and (Value(0, 0) = ''), 'New adds a tab');
+  MainForm.OpenUser(fa);
+  Check((MainForm.DocCount = 2) and (Value(1, 0) = '10'), 'a file takes the place of an untouched new workbook');
+  MainForm.SelectDocument(0);
+  Check((Value(1, 0) = '300') and (MainForm.FileName = fb), 'the other tab holds the other file');
+  MainForm.Grid.SelectCell(4, 2);
+  MainForm.SelectDocument(1);
+  Put(0, 0, '7');
+  Check((Value(1, 0) = '14') and MainForm.Modified, 'a formula reads the sheet of its own workbook');
+  MainForm.SelectDocument(0);
+  Check(not MainForm.Modified and (MainForm.Grid.Row = 4) and (MainForm.Grid.Col = 2), 'each keeps its cursor and its unsaved mark');
+  Put(0, 0, '200');
+  Check(Value(1, 0) = '600', 'the second calculates too');
+  Check(MainForm.Workbook[0].Find(2, 1).Raw = '=Sheet1.A1*3', 'its formula is its own');
+  MainForm.SelectDocument(1);
+  MainForm.Run(cmUndo);
+  Check(Value(1, 0) = '10', 'Undo is per workbook');
+  MainForm.SelectDocument(0);
+  Check(Value(1, 0) = '600', 'and leaves the other alone');
+  MainForm.OpenUser(fa);
+  Check((MainForm.DocCount = 2) and (MainForm.DocIndex = 1), 'a file that is open is gone to');
+  n := MainForm.DocCount;
+  MainForm.Run(cmNew);
+  Put(0, 0, '1');
+  MainForm.CloseAnswer := mrCancel;
+  MainForm.CloseDocument(MainForm.DocIndex);
+  Check(MainForm.DocCount = n + 1, 'Cancel keeps the workbook open');
+  MainForm.CloseAnswer := mrNo;
+  MainForm.CloseDocument(MainForm.DocIndex);
+  Check(MainForm.DocCount = n, 'No closes it');
+  MainForm.SelectDocument(0);
+  Application.ProcessMessages;
+  if Shot <> '' then Snap(Shot + '.books.png');
+  while MainForm.DocCount > 1 do MainForm.CloseDocument(MainForm.DocCount - 1);
+  MainForm.Run(cmClose);
+  Check((MainForm.DocCount = 1) and (MainForm.FileName = '') and (Value(0, 0) = ''), 'closing the last leaves a new one');
+  MainForm.SingleDocument := True;
+  MainForm.CloseAnswer := mrNone;
+end;
+
 procedure SelfTest;
 var
   g: TFlatGrid;
@@ -550,6 +615,7 @@ var
   pg: TStringArray;
 begin
   g := MainForm.Grid;
+  MainForm.SingleDocument := True;     { opening a saved file again reads it again }
   Dir := GetTempDir + 'mkcalc-test' + IntToStr(GetProcessID) + PathDelim;
   ForceDirectories(Dir);
   Application.ProcessMessages;
@@ -1593,6 +1659,7 @@ begin
     MacroChecks;
     OtherSheetChecks;
     PageChecks;
+    BookChecks;
     if Shot <> '' then Snap(Shot);
     WriteLn(Total - Fails, '/', Total, ' checks passed');
     MainForm.Free;

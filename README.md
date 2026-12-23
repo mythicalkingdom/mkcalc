@@ -35,6 +35,14 @@ docs/HELPERS.md; an example is in tools/helpers/example.py (installed as /usr/sh
 
 Data > Database Query... fills cells from an SQL query on PostgreSQL, MariaDB/MySQL or SQLite, with a list of the tables and columns to pick from and a query builder. See docs/DATABASE.md.
 
+## Several workbooks
+
+New and Open add a tab, shown under the formula bar when two or more workbooks are open; opening a file that is already open
+goes to its tab. Each keeps its own sheets, undo, cursor and unsaved mark. File > Close (Ctrl+W) or the cross on a tab closes
+one, Ctrl+Tab goes to the next, and Quit asks about each that has changes. *New Window* still starts a separate window.
+
+Formulas cannot yet read another workbook, and cells copied from one tab paste into another as plain text.
+
 ## Printing and zoom
 
 File > Print... (Ctrl+P) prints through CUPS or saves a PDF. File > Print Preview..., or Preview in the Print window, shows the
