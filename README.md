@@ -40,6 +40,12 @@ Data > Database Query... fills cells from an SQL query on PostgreSQL, MariaDB/My
 File > Print... (Ctrl+P) prints through CUPS or saves a PDF. File > Print Preview..., or Preview in the Print window, shows the
 pages as they will come out. View sets the zoom: fixed steps, Custom Zoom... (25 to 400%), or Ctrl and the mouse wheel.
 
+## Narrow columns
+
+A number or date is never shown cut off, where the part left could read as another value. A plain number is rounded or
+written with a power of ten to fit; a date or a formatted number shows `####` until the column is wide enough. Typing a
+date into a column of the standard width widens it.
+
 ## Pivot tables
 
 Put the cursor in a block of data with a row of headings and choose **Insert > Pivot Table**. Put fields in *Rows*,

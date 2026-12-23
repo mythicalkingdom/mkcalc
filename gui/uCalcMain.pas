@@ -202,6 +202,7 @@ type
     procedure DoPivotRefresh;
     procedure DoPivotRemove;
     function PivotHere(out idx: Integer): Boolean;
+    procedure FigureEntered(r, c: Integer);
     function ApplyPivot(idx: Integer; const def: TPivotDef; const what: string; keepUndo: Boolean = True): Boolean;
     procedure DoQueryRefresh;
     procedure DoQueryRefreshAll;
@@ -1072,6 +1073,7 @@ begin
     FBook[i].Layout.DefaultColWidth := 56;
     m := TSheetModel.Create(FBook[i], FCalc);
     m.OnEdited := @SheetEdited;
+    m.OnFigureEntered := @FigureEntered;
     m.OnBeforeEdit := @BeforeCellEdit;
     m.OnValidate := @EntryRefused;
     m.Book := FBook;
@@ -4110,6 +4112,12 @@ begin
 end;
 
 { fills the table idx of the current sheet (-1: a new one here) from def; False when it was not done }
+{ as other spreadsheets do, a column of the standard width makes room for a date typed into it (0-based) }
+procedure TMainForm.FigureEntered(r, c: Integer);
+begin
+  if not ActiveSheet.Layout.ColWidthIsSet(c + 1) then FGrid.WidenForFigure(r, c);
+end;
+
 function TMainForm.ApplyPivot(idx: Integer; const def: TPivotDef; const what: string; keepUndo: Boolean): Boolean;
 var
   sh: TSheet;
@@ -4159,6 +4167,10 @@ begin
   list[n] := d;
   sh.Layout.Pivots := list;
   Model.Changed;
+  { its dates are given room (other figures shorten themselves) }
+  for over := 0 to High(g) do
+    for n := 0 to High(g[over]) do
+      if (g[over][n].Kind = pcNumber) and (g[over][n].NumFmt <> '') then FigureEntered(d.R - 1 + over, d.C - 1 + n);
   Touch;
   UpdateBar;
   UpdateStatus;

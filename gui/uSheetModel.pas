@@ -11,12 +11,15 @@ type
   { an entry that breaks a validation rule: True lets it through (a warning the user goes on from) }
   TValidateEvent = function(const Rule: TValRule; const Msg: string): Boolean of object;
 
+  TSheetCellNotify = procedure(r, c: Integer) of object;
+
   TSheetModel = class(TGridModel)
   private
     FSheet: TSheet;
     FCalc: TCalc;
     FCondCache: TCondCache;
     FOnEdited: TNotifyEvent;
+    FOnFigure: TSheetCellNotify;
     FOnBefore: TNotifyEvent;
     FOnValidate: TValidateEvent;
     FOnBeforeObject: TNotifyEvent;
@@ -29,6 +32,7 @@ type
     property Sheet: TSheet read FSheet;
     property OnBeforeEdit: TNotifyEvent read FOnBefore write FOnBefore;     { before the user's text is put into a cell: the program remembers the cell for undo }
     property OnEdited: TNotifyEvent read FOnEdited write FOnEdited;     { the user typed a value into a cell }
+    property OnFigureEntered: TSheetCellNotify read FOnFigure write FOnFigure;   { a date or other formatted value was typed into a cell }
     property OnBeforeObject: TNotifyEvent read FOnBeforeObject write FOnBeforeObject;   { before a chart is moved or sized }
     { the last row and column (from 0) that a chart covers; False when there is no chart }
     function ChartExtent(out lastRow, lastCol: Integer): Boolean;
@@ -39,6 +43,8 @@ type
     function RowCount: Integer; override;
     function ColCount: Integer; override;
     function CellText(r, c: Integer): string; override;
+    function CellIsFigure(r, c: Integer): Boolean; override;
+    function CellShorter(r, c, step: Integer): string; override;
     procedure CellStyle(r, c: Integer; var st: TGridCellStyle); override;
     procedure BeginPaint; override;
     function CellIsEmpty(r, c: Integer): Boolean; override;
@@ -63,7 +69,7 @@ function EditTextOf(sh: TSheet; r, c: Integer): string;
 
 implementation
 
-uses Math, uLimits, uFormula, uCsv, uValidate, uTheme, uChartPaint;
+uses Math, uLimits, uFormula, uCsv, uValidate, uTheme, uChartPaint, uNumFmt;
 
 function EditTextOf(sh: TSheet; r, c: Integer): string;
 var
@@ -172,6 +178,64 @@ end;
 function TSheetModel.CellText(r, c: Integer): string;
 begin
   Result := uCsv.CellText(FSheet, r + 1, c + 1, True);
+end;
+
+{ the number in a cell, typed or worked out }
+function FigureOf(sh: TSheet; r, c: Integer; out d: Double): Boolean;
+var
+  cell: TCell;
+begin
+  Result := False;
+  d := 0;
+  cell := sh.Find(r, c);
+  if cell = nil then Exit;
+  if cell.Formula = nil then Exit(IsNumberLiteral(cell.Raw, d));
+  Result := (cell.Val.Kind = vkNum) and not cell.Val.IsBool;
+  if Result then d := cell.Val.Num;
+end;
+
+function TSheetModel.CellIsFigure(r, c: Integer): Boolean;
+var
+  d: Double;
+begin
+  Result := FigureOf(FSheet, r + 1, c + 1, d);
+end;
+
+{ a number with no format of its own may be rounded, then written with a power of ten; one with a format may not }
+function TSheetModel.CellShorter(r, c, step: Integer): string;
+var
+  d, back: Double;
+  i, n: Integer;
+  s, last: string;
+
+  { counts the writings that differ and still say something, up to the one asked for }
+  function Take(const t: string): Boolean;
+  begin
+    Result := False;
+    if (t = last) or ((d <> 0) and TryStrToFloat(t, back) and (back = 0)) then Exit;
+    last := t;
+    Inc(n);
+    Result := n = step;
+  end;
+
+begin
+  Result := '';
+  if not FigureOf(FSheet, r + 1, c + 1, d) then Exit;
+  if FSheet.Layout.Styles.Get(FSheet.Layout.StyleIndex(r + 1, c + 1)).NumFmt <> '' then Exit;
+  last := GeneralText(d);
+  n := 0;
+  if (Pos('E', last) = 0) and (Pos(DefaultFormatSettings.DecimalSeparator, last) > 0) then
+    for i := Length(last) - Pos(DefaultFormatSettings.DecimalSeparator, last) - 1 downto 0 do
+    begin
+      s := FloatToStrF(d, ffFixed, 15, i);
+      if Take(s) then Exit(s);
+    end;
+  if d <> 0 then
+    for i := 3 downto 1 do
+    begin
+      s := FormatFloat(Copy('0.00', 1, IfThen(i = 1, 1, i + 1)) + 'E+00', d);
+      if Take(s) then Exit(s);
+    end;
 end;
 
 function TSheetModel.CellIsEmpty(r, c: Integer): Boolean;
@@ -392,6 +456,7 @@ begin
   FCalc.RecalcChanged;
   Changed;
   Result := True;
+  if (fmt <> '') and Assigned(FOnFigure) then FOnFigure(r, c);
   if Assigned(FOnEdited) then FOnEdited(Self);
 end;
 

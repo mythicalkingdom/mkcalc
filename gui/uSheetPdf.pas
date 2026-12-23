@@ -1,5 +1,6 @@
 unit uSheetPdf;
 {$mode objfpc}{$H+}
+{$modeswitch nestedprocvars}
 { A sheet (or a block of it) on paper: pages made with fcl-pdf from any grid model, so the same code serves a spreadsheet or a
   database table.  The sizes are the ones on screen, scaled; cells keep their fonts, colours, borders and alignment.  Pages
   go down first and then across; a header and a footer can carry the page number.  On Linux a PDF is handed to CUPS (lp). }
@@ -487,6 +488,13 @@ var
   iconW: Double;
   shapes: TGridIconShapes;
   pts: array of TXY;
+  figure: Boolean;
+
+  function Wide(const s: string): Double;
+  begin
+    Result := it.TextWidth(s, size) * 0.75;
+  end;
+
 begin
   w := ColPt(c);
   h := RowPt(r);
@@ -541,7 +549,9 @@ begin
     if st.FontColor >= 0 then ink := st.FontColor and $FFFFFF else ink := 0;
     lines := TStringList.Create;
     try
-      if st.Wrap then
+      figure := FM.CellIsFigure(r, c);
+      if figure then txt := GridFitFigure(FM, r, c, txt, w - iconW - 2 * FScale, @Wide);
+      if st.Wrap and not figure then
       begin
         rest := txt;
         line := '';
@@ -574,7 +584,7 @@ begin
         line := lines[i];
         { text that is too wide for its cell: it runs over the empty cells on its right, else it is cut }
         tw := w - 4 * FScale;
-        if (not st.Wrap) and (st.HAlign in [ghAuto, ghLeft]) and (not merged) then
+        if (not st.Wrap) and (not figure) and (st.HAlign in [ghAuto, ghLeft]) and (not merged) then
         begin
           nc := c + 1;
           while (nc <= pg.C2) and FM.CellIsEmpty(r, nc) and (it.TextWidth(line, size) * 0.75 > tw) do
@@ -583,7 +593,7 @@ begin
             Inc(nc);
           end;
         end;
-        line := Fit(it, line, size, tw);
+        if not figure then line := Fit(it, line, size, tw);
         case st.HAlign of
           ghCenter: tx := x + (w - it.TextWidth(line, size) * 0.75) / 2;
           ghRight: tx := x + w - 2 * FScale - it.TextWidth(line, size) * 0.75;
