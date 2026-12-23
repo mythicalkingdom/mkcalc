@@ -64,6 +64,13 @@ link back to that file (or, if that was never saved, the cell gets the value). A
 with its cells, or is written out as a link. Column widths, merged cells, notes, validation and conditional formats do
 not come along. A cut clears the source; each workbook has its own Undo for its half.
 
+## Array formulas
+
+Ctrl+Shift+Enter enters what is typed as an array formula: ranges are taken cell by cell, so `=SUM(A2:A9*B2:B9)` adds up the
+products and `=MAX(IF(C2:C9="x";B2:B9))` picks among the rows that match. With several cells selected the result fills them.
+The formula bar shows it in braces. A block is changed as a whole, from any of its cells, again with Ctrl+Shift+Enter. They
+are read from and written to `.xlsx` and `.ods` as array formulas. Not yet: `MMULT`, `TRANSPOSE` and `FREQUENCY`.
+
 ## Printing and zoom
 
 File > Print... (Ctrl+P) prints through CUPS or saves a PDF. File > Print Preview..., or Preview in the Print window, shows the
@@ -176,4 +183,4 @@ charts can be copied and pasted. See docs/CHARTS.md.
 
 ## Not there yet
 
-Several workbooks open as tabs in one window. See docs/PLAN.md.
+See docs/PLAN.md.

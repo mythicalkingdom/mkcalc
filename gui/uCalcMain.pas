@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -230,6 +230,8 @@ type
     procedure DragFill(const Src, Dst: TRect);
     procedure InsertNow(isDate: Boolean);
     procedure FillSelectionWithEntry;
+    procedure EnterArray(const typed: string);
+    procedure ArrayPartRefused(Sender: TObject);
     procedure WrapIfBroken;
     procedure FindAction(Act: TFindAction; const Find, Repl: string; const Opt: TFindOptions);
     function GoFind(back: Boolean; const Opt: TFindOptions; after: Boolean): Boolean;
@@ -356,8 +358,9 @@ type
     procedure SetZoomText(const s: string);
     procedure TestReplace(const find, repl: string; all, allSheets: Boolean);
     property FindDialog: TFindForm read FFindForm;
-    procedure FormulaKey(k: Word);
+    procedure FormulaKey(k: Word; shift: TShiftState = []);
     function FormulaText: string;
+    procedure SetFormulaText(const s: string);
     function CurrentSheet: Integer;
     property Grid: TFlatGrid read FGrid;
     property ContextGroup: Integer read FCtxGroup;       { 0..5 the menus, 6 the functions while a formula is typed }
@@ -1006,6 +1009,60 @@ begin
   UpdateMode;
 end;
 
+{ without the braces that show an array formula }
+function Unbraced(const s: string): string;
+begin
+  if (Length(s) > 3) and (Copy(s, 1, 2) = '{=') and (s[Length(s)] = '}') then Result := Copy(s, 2, Length(s) - 2)
+  else Result := s;
+end;
+
+{ Ctrl+Shift+Enter: what is typed becomes an array formula, filling the selection (or the block it was typed into) }
+procedure TMainForm.EnterArray(const typed: string);
+var
+  raw, fmt, expr: string;
+  r, c: Integer;
+  sel: TRect;
+  a: TArrayPlace;
+  f: TFormula;
+  pos: Integer;
+begin
+  raw := EntryToRaw(TypedEntry(Unbraced(typed)), True, True, fmt);
+  if (Copy(raw, 1, 1) <> '=') or not CompileFormula('=ARRAYFORMULA(' + Copy(raw, 2, MaxInt) + ')', f, pos) then
+  begin
+    FStatus.RightText := 'Ctrl+Shift+Enter needs a formula';
+    Exit;
+  end;
+  f.Free;
+  expr := Copy(raw, 2, MaxInt);
+  r := FGrid.Row;
+  c := FGrid.Col;
+  sel := FGrid.Selection;
+  if ArrayOf(ActiveSheet.Find(r + 1, c + 1), a) and ((a.Rows > 1) or (a.Cols > 1)) and ArrayWhole(ActiveSheet, r + 1, c + 1, a) then
+    sel := Rect(c - a.Col, r - a.Row, c - a.Col + a.Cols - 1, r - a.Row + a.Rows - 1);
+  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 100000 then
+  begin
+    FStatus.RightText := 'That is too many cells for one array formula';
+    Exit;
+  end;
+  if FGrid.Editing then FGrid.CancelEdit;
+  FGrid.SelectCell(sel.Top, sel.Left);
+  FGrid.SelectCell(sel.Bottom, sel.Right, True);
+  RememberSel('Array formula');
+  PutArray(ActiveSheet, sel.Top + 1, sel.Left + 1, sel.Bottom - sel.Top + 1, sel.Right - sel.Left + 1, expr);
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  FGrid.SetFocus;
+  UpdateBar;
+  UpdateStatus;
+end;
+
+procedure TMainForm.ArrayPartRefused(Sender: TObject);
+begin
+  FStatus.RightText := 'That cell is part of an array formula - Ctrl+Shift+Enter changes the whole of it';
+  UpdateBar;
+end;
+
 procedure TMainForm.FxEnterExit(Sender: TObject);
 begin
   if (FFxSheet >= 0) and not FFx.Focused and not FInEnd then
@@ -1016,6 +1073,12 @@ begin
     finally
       FInEnd := False;
     end;
+  end;
+  if FFx.Focused and (Unbraced(FFx.Text) <> FFx.Text) then
+  begin
+    FSettingFx := True;
+    FFx.Text := Unbraced(FFx.Text);
+    FSettingFx := False;
   end;
   if not FFx.Focused then begin FPtLen := -1; FGrid.EndPoint; if not FGrid.Editing then FGrid.SetHighlights([]); end;
   UpdateMode;
@@ -1857,6 +1920,7 @@ begin
     m.OnFigureEntered := @FigureEntered;
     m.OnBeforeEdit := @BeforeCellEdit;
     m.OnValidate := @EntryRefused;
+    m.OnArrayPart := @ArrayPartRefused;
     m.Book := FBook;
     m.OnBeforeObject := @BeforeChartMove;
     FModels.Add(m);
@@ -2021,9 +2085,14 @@ begin
   FGrid.SetFocus;
 end;
 
-procedure TMainForm.FormulaKey(k: Word);
+procedure TMainForm.FormulaKey(k: Word; shift: TShiftState);
 begin
-  FxKeyDown(FFx, k, []);
+  FxKeyDown(FFx, k, shift);
+end;
+
+procedure TMainForm.SetFormulaText(const s: string);
+begin
+  FFx.Text := s;
 end;
 
 function TMainForm.FormulaText: string;
@@ -2576,6 +2645,7 @@ var
   sel: TRect;
   s: string;
   st: TCellStyle;
+  a: TArrayPlace;
 begin
   if (Model = nil) or (FFxSheet >= 0) then Exit;
   sel := FGrid.Selection;
@@ -2584,6 +2654,7 @@ begin
   FName.Text := s;
   FSettingFx := True;
   FFx.Text := Model.EditText(FGrid.Row, FGrid.Col);
+  if not FFx.Focused and ArrayOf(ActiveSheet.Find(FGrid.Row + 1, FGrid.Col + 1), a) then FFx.Text := '{' + FFx.Text + '}';
   FSettingFx := False;
   st := ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1);
   FBtnB.Down := st.Bold;
@@ -2670,10 +2741,16 @@ begin
     Key := 0;
     Exit;
   end;
+  if (Key = VK_RETURN) and (ssCtrl in Shift) and (ssShift in Shift) then
+  begin
+    Key := 0;
+    EnterArray(FFx.Text);
+    Exit;
+  end;
   if Key = VK_RETURN then
   begin
     Key := 0;
-    Model.SetCellText(FGrid.Row, FGrid.Col, FFx.Text);
+    Model.SetCellText(FGrid.Row, FGrid.Col, Unbraced(FFx.Text));
     FGrid.SetFocus;
     FGrid.SelectCell(FGrid.Row + 1, FGrid.Col);
   end
@@ -3394,7 +3471,12 @@ begin
   PointKeys(FGrid.Editor, Key);
   if Key = VK_RETURN then
   begin
-    if ssCtrl in Shift then begin Key := 0; FillSelectionWithEntry; end
+    if (ssCtrl in Shift) and (ssShift in Shift) then
+    begin
+      Key := 0;
+      EnterArray(FGrid.Editor.Text);
+    end
+    else if ssCtrl in Shift then begin Key := 0; FillSelectionWithEntry; end
     else if ssAlt in Shift then begin Key := 0; FGrid.Editor.SelText := #10; end;
   end
   else if (Key = VK_OEM_1) and (ssCtrl in Shift) then

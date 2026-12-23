@@ -22,11 +22,13 @@ type
     FOnFigure: TSheetCellNotify;
     FOnBefore: TNotifyEvent;
     FOnValidate: TValidateEvent;
+    FOnArrayPart: TNotifyEvent;
     FOnBeforeObject: TNotifyEvent;
   public
     Book: TWorkbook;               { charts may show the cells of other sheets }
     EditedR, EditedC: Integer;     { the cell last typed into (from 0) }
     ActiveR, ActiveC: Integer;     { the cell with the cursor: a list rule shows its drop-down button there }
+    property OnArrayPart: TNotifyEvent read FOnArrayPart write FOnArrayPart; { typing over one cell of an array block was refused }
     property OnValidate: TValidateEvent read FOnValidate write FOnValidate;
     constructor Create(ASheet: TSheet; ACalc: TCalc);
     destructor Destroy; override;
@@ -70,7 +72,7 @@ function EditTextOf(sh: TSheet; r, c: Integer): string;
 
 implementation
 
-uses Math, uLimits, uFormula, uCsv, uValidate, uTheme, uChartPaint, uNumFmt;
+uses uArray, Math, uLimits, uFormula, uCsv, uValidate, uTheme, uChartPaint, uNumFmt;
 
 function EditTextOf(sh: TSheet; r, c: Integer): string;
 var
@@ -427,7 +429,11 @@ begin
 end;
 
 function TSheetModel.EditText(r, c: Integer): string;
+var
+  a: TArrayPlace;
 begin
+  { an array formula is edited as the formula itself (the formula bar shows it in braces) }
+  if ArrayOf(FSheet.Find(r + 1, c + 1), a) then Exit('=' + a.Text);
   Result := EditTextOf(FSheet, r + 1, c + 1);
 end;
 
@@ -436,9 +442,21 @@ var
   raw, fmt, msg: string;
   st: TCellStyle;
   vi: Integer;
+  a: TArrayPlace;
 begin
   EditedR := r;
   EditedC := c;
+  if ArrayOf(FSheet.Find(r + 1, c + 1), a) then
+  begin
+    { left as it was: it stays an array formula }
+    if text = '=' + a.Text then Exit(True);
+    { one cell of a block cannot be typed over by itself }
+    if ((a.Rows > 1) or (a.Cols > 1)) and ArrayWhole(FSheet, r + 1, c + 1, a) then
+    begin
+      if Assigned(FOnArrayPart) then FOnArrayPart(Self);
+      Exit(False);
+    end;
+  end;
   vi := FSheet.Layout.ValAt(r + 1, c + 1);
   if (vi >= 0) and not ValAllows(FSheet, FSheet.Layout.Val(vi), text, msg, FCalc, r + 1, c + 1) then
   begin

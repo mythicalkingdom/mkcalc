@@ -537,6 +537,64 @@ end;
 
 { several workbooks open at once, each with its own sheets, names, undo and unsaved mark }
 { Move or Copy Sheet }
+procedure ArrayChecks;
+var
+  g: TFlatGrid;
+  k: Word;
+
+  function Raw(r, c: Integer): string;
+  var
+    x: TCell;
+  begin
+    x := MainForm.Workbook[MainForm.CurrentSheet].Find(r + 1, c + 1);
+    if x = nil then Result := '' else Result := x.Raw;
+  end;
+
+begin
+  MainForm.SingleDocument := True;
+  MainForm.CloseAnswer := mrNo;
+  MainForm.Run(cmNew);
+  g := MainForm.Grid;
+  Put(0, 0, '3'); Put(1, 0, '4');
+  Put(0, 1, '10'); Put(1, 1, '20');
+  g.SelectCell(3, 0);
+  MainForm.SetFormulaText('=SUM(A1:A2*A1:A2)');
+  MainForm.FormulaKey(VK_RETURN, [ssCtrl, ssShift]);
+  Application.ProcessMessages;
+  Check((Raw(3, 0) = '=ARRAYFORMULA(SUM(A1:A2*A1:A2))') and (g.Model.CellText(3, 0) = '25'), 'Ctrl+Shift+Enter in the formula bar: ' + Raw(3, 0));
+  Check(MainForm.FormulaText = '{=SUM(A1:A2*A1:A2)}', 'shown in braces: ' + MainForm.FormulaText);
+  Check(g.Model.EditText(3, 0) = '=SUM(A1:A2*A1:A2)', 'edited without them');
+  MainForm.FormulaKey(VK_RETURN);
+  Check(Raw(3, 0) = '=ARRAYFORMULA(SUM(A1:A2*A1:A2))', 'left as it was, it stays an array formula');
+  { a block over the selection }
+  g.SelectCell(0, 3);
+  g.SelectCell(1, 3, True);
+  g.TypeText('=A1:A2*B1:B2');
+  g.Editor.Text := '=A1:A2*B1:B2';
+  MainForm.FormulaKey(VK_ESCAPE);
+  g.CancelEdit;
+  g.SelectCell(0, 3);
+  g.SelectCell(1, 3, True);
+  MainForm.SetFormulaText('=A1:A2*B1:B2');
+  MainForm.FormulaKey(VK_RETURN, [ssCtrl, ssShift]);
+  Check((g.Model.CellText(0, 3) = '30') and (g.Model.CellText(1, 3) = '80'), 'a block: ' + g.Model.CellText(0, 3) + ' ' + g.Model.CellText(1, 3));
+  g.SelectCell(1, 3);
+  g.Model.SetCellText(1, 3, '99');
+  Check(g.Model.CellText(1, 3) = '80', 'one cell of a block is not typed over');
+  MainForm.SetFormulaText('=A1:A2+B1:B2');
+  MainForm.FormulaKey(VK_RETURN, [ssCtrl, ssShift]);
+  Check((g.Model.CellText(0, 3) = '13') and (g.Model.CellText(1, 3) = '24'), 'from any of its cells the whole block is changed');
+  MainForm.Run(cmUndo);
+  Check((g.Model.CellText(0, 3) = '30') and (g.Model.CellText(1, 3) = '80'), 'and undone');
+  { and from the cell editor }
+  g.SelectCell(5, 0);
+  g.TypeText('=MAX(A1:A2*B1:B2)');
+  k := VK_RETURN;
+  g.Editor.OnKeyDown(g.Editor, k, [ssCtrl, ssShift]);
+  Check((not g.Editing) and (g.Model.CellText(5, 0) = '80'), 'Ctrl+Shift+Enter in the cell: ' + g.Model.CellText(5, 0));
+  MainForm.Run(cmNew);
+end;
+
 procedure MoveChecks;
 var
   fa, fb, s: string;
@@ -1862,6 +1920,7 @@ begin
     OtherSheetChecks;
     PageChecks;
     BookChecks;
+    ArrayChecks;
     if Shot <> '' then Snap(Shot);
     WriteLn(Total - Fails, '/', Total, ' checks passed');
     MainForm.Free;
