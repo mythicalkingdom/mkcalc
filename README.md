@@ -122,7 +122,7 @@ which line stopped it and why.
 * The language: variables and arrays, `If`, `Select Case`, the loops, `With`, `Sub` and `Function`, `On Error`, the usual
   text, number and date functions, `Collection` and `Scripting.Dictionary`, `MsgBox` and `InputBox`.
 * The workbook: `Range`, `Cells`, `Rows`, `Columns`, `Selection`, `ActiveCell`, values and formulas (also R1C1), `Offset`,
-  `Resize`, `End`, inserting and deleting rows, columns and blocks of cells, copy, paste, fill, sort, filter, find and replace, number
+  `Resize`, `End`, inserting and deleting rows, columns and blocks of cells, copy, paste, fill, sort, filter, remove duplicates, text to columns, find and replace, number
   formats, fonts, fills, borders, alignment, widths, merged and hidden cells, sheets (add, copy, move, delete),
   comments, range names, print area and titles, conditional formats, validation, and `WorksheetFunction`.
 * A macro is given no files, no other programs and no network. It cannot save the workbook. It can read the workbook's
