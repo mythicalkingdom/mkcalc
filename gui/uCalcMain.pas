@@ -20,7 +20,7 @@ type
           cmInsertRow, cmInsertCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
-          cmZoomIn, cmZoomOut, cmZoom50, cmZoom75, cmZoom100, cmZoom125, cmZoom150, cmZoom200, cmZoomCustom, cmFreeze, cmUnfreeze, cmDark, cmAbout,
+          cmZoomIn, cmZoomOut, cmZoom50, cmZoom75, cmZoom100, cmZoom125, cmZoom150, cmZoom200, cmZoomCustom, cmFreeze, cmUnfreeze, cmSplit, cmDark, cmAbout,
           cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmBorderMenu, cmWrap, cmFunction, cmRunMacro,
           cmColWidth, cmRowHeight, cmFitCols, cmFitRows, cmContextKey,
           cmInsertAsk, cmDeleteAsk, cmFormatCells, cmStrike, cmMerge, cmUnmerge,
@@ -49,7 +49,8 @@ type
     Sources: TList;           { the closed files read for this workbook (TSourceBook) }
     FileName, LeftOut: string;
     Modified: Boolean;
-    Current, Row, Col, TopRow, LeftCol: Integer;
+    Current, Row, Col: Integer;
+    View: TGridView;          { where the grid was scrolled to, both panes of a split view }
     RecoveryNo: Integer;      { the number of its recovery copy; 0 none yet }
     { macros that run by themselves: 0 none or not asked yet, 1 allowed, 2 not to run }
     Events: Integer;
@@ -1009,6 +1010,7 @@ begin
   FMenu.AddSep;
   Item('Freeze Rows and Columns Above and Left', cmFreeze);
   Item('Unfreeze', cmUnfreeze);
+  Item('Split Panes, or Remove the Split', cmSplit);
   FMenu.AddSep;
   Item('Show Formulas', cmShowFormulas, VK_OEM_3, [ssCtrl]);
   Item('Gridlines', cmGridlines);
@@ -1732,8 +1734,7 @@ begin
   d.Current := FCurrent;
   d.Row := FGrid.Row;
   d.Col := FGrid.Col;
-  d.TopRow := FGrid.TopRow;
-  d.LeftCol := FGrid.LeftCol;
+  d.View := FGrid.View;
 end;
 
 procedure TMainForm.FetchDocument(i: Integer);
@@ -1768,8 +1769,7 @@ begin
   FCurrent := -1;
   SelectSheet(ShownNear(sheet));
   FGrid.SelectCell(d.Row, d.Col);
-  FGrid.TopRow := d.TopRow;
-  FGrid.LeftCol := d.LeftCol;
+  FGrid.View := d.View;
   UpdateTitle;
   UpdateBar;
   UpdateStatus;
@@ -9795,6 +9795,9 @@ begin
     cmFreeze:
       begin
         RememberAll('Freeze');
+        { frozen titles take the place of a split }
+        ActiveSheet.Layout.SplitRows := 0;
+        ActiveSheet.Layout.SplitCols := 0;
         ActiveSheet.Layout.FreezeRows := FGrid.Row;
         ActiveSheet.Layout.FreezeCols := FGrid.Col;
         Model.Changed;
@@ -9805,6 +9808,19 @@ begin
         RememberAll('Unfreeze');
         ActiveSheet.Layout.FreezeRows := 0;
         ActiveSheet.Layout.FreezeCols := 0;
+        Model.Changed;
+        Touch;
+      end;
+    cmSplit:
+      begin
+        RememberAll('Split');
+        if (ActiveSheet.Layout.FreezeRows > 0) or (ActiveSheet.Layout.FreezeCols > 0) then
+        begin
+          ActiveSheet.Layout.FreezeRows := 0;
+          ActiveSheet.Layout.FreezeCols := 0;
+          Model.Changed;
+        end;
+        FGrid.ToggleSplit;
         Model.Changed;
         Touch;
       end;
@@ -9835,7 +9851,7 @@ begin
       end;
   end;
   if Cmd in [cmPaste, cmPasteSpecial, cmPasteValues, cmCut] then QueueEvent(meChange, FGrid.Selection);
-  if (Cmd in [cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight, cmFreeze, cmUnfreeze, cmWrap, cmBorderBox, cmBorderNone, cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtMoney, cmFmtDate, cmFmtTime, cmCopy, cmPaste, cmPasteSpecial, cmPasteValues, cmClearFormats, cmCut, cmClear]) and not FGrid.Editing then FGrid.SetFocus;
+  if (Cmd in [cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight, cmFreeze, cmUnfreeze, cmSplit, cmWrap, cmBorderBox, cmBorderNone, cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtMoney, cmFmtDate, cmFmtTime, cmCopy, cmPaste, cmPasteSpecial, cmPasteValues, cmClearFormats, cmCut, cmClear]) and not FGrid.Editing then FGrid.SetFocus;
   except
     on EAbort do ;      { refused: the message is on the status bar }
   end;

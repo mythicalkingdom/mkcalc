@@ -89,6 +89,9 @@ type
     function RowHeight(r: Integer): Integer; override;
     function FrozenRows: Integer; override;
     function FrozenCols: Integer; override;
+    function SplitRows: Integer; override;
+    function SplitCols: Integer; override;
+    procedure SetSplit(rows, cols: Integer); override;
     procedure UsedExtent(out lastRow, lastCol: Integer); override;
     function ShowLines: Boolean; override;
     function Grouped(isRow: Boolean): Boolean; override;
@@ -1114,6 +1117,24 @@ end;
 function TSheetModel.FrozenCols: Integer;
 begin
   Result := FSheet.Layout.FreezeCols;
+end;
+
+function TSheetModel.SplitRows: Integer;
+begin
+  Result := FSheet.Layout.SplitRows;
+end;
+
+function TSheetModel.SplitCols: Integer;
+begin
+  Result := FSheet.Layout.SplitCols;
+end;
+
+procedure TSheetModel.SetSplit(rows, cols: Integer);
+begin
+  if (rows = FSheet.Layout.SplitRows) and (cols = FSheet.Layout.SplitCols) then exit;
+  FSheet.Layout.SplitRows := rows;
+  FSheet.Layout.SplitCols := cols;
+  if Assigned(FOnEdited) then FOnEdited(Self);
 end;
 
 procedure TSheetModel.UsedExtent(out lastRow, lastCol: Integer);

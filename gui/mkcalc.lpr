@@ -2330,6 +2330,7 @@ end;
 
 procedure SelfTest;
 var
+  rc: TRect;
   g: TFlatGrid;
   f: string;
   i: Integer;
@@ -3339,6 +3340,34 @@ begin
   Check(MainForm.ContextGroup = 6, 'typing a formula shows the functions');
   g.CancelEdit;
   Check(MainForm.ContextGroup = 4, 'and leaving it brings the menu tools back');
+  { split panes: each half scrolls on its own, the divider drags and goes, and files keep it }
+  MainForm.WriteFile(Dir + 'x.ods');
+  MainForm.Run(cmNew);
+  for i := 0 to 99 do Put(i, 0, IntToStr(i + 1));
+  g.SelectCell(0, 0);
+  g.SelectCell(5, 2);
+  MainForm.Run(cmSplit);
+  Check((MainForm.Workbook[0].Layout.SplitRows = 5) and (MainForm.Workbook[0].Layout.SplitCols = 2), 'split above and left of the cell');
+  Check((g.View.PaneV = 1) and (g.View.PaneH = 1) and (g.View.TopRow = 5) and (g.View.OtherTop = 0), 'the cell is in the lower right pane');
+  g.SelectCell(60, 2);
+  Check((g.View.TopRow > 30) and (g.View.OtherTop = 0), 'the lower pane scrolls, the upper stays: ' + IntToStr(g.View.TopRow));
+  Check(g.CellRect(60, 2, rc), 'the cell is in view');
+  if Shot2 <> '' then Snap(Shot2 + '.split.png');
+  MainForm.WriteFile(Dir + 'split.xlsx');
+  MainForm.OpenUser(Dir + 'split.xlsx');
+  Check((MainForm.Workbook[0].Layout.SplitRows = 5) and (MainForm.Workbook[0].Layout.SplitCols = 2), 'kept in .xlsx');
+  Check(g.View.OtherTop = 5, 'the second pane carries on from the first');
+  MainForm.WriteFile(Dir + 'split.ods');
+  MainForm.OpenUser(Dir + 'split.ods');
+  Check((MainForm.Workbook[0].Layout.SplitRows = 5) and (MainForm.Workbook[0].Layout.SplitCols = 2), 'kept in .ods');
+  g.SelectCell(8, 3);
+  MainForm.Run(cmFreeze);
+  Check((MainForm.Workbook[0].Layout.SplitRows = 0) and (MainForm.Workbook[0].Layout.FreezeRows = 8), 'freezing takes the split away');
+  MainForm.Run(cmSplit);
+  Check((MainForm.Workbook[0].Layout.FreezeRows = 0) and (MainForm.Workbook[0].Layout.SplitRows > 0), 'and splitting unfreezes');
+  MainForm.Run(cmSplit);
+  Check((MainForm.Workbook[0].Layout.SplitRows = 0) and (MainForm.Workbook[0].Layout.SplitCols = 0), 'the command again removes it');
+
   { a bigger picture to look at }
   MainForm.WriteFile(Dir + 'x.ods');
   MainForm.Run(cmNew);
