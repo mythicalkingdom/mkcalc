@@ -396,6 +396,7 @@ type
     procedure SelectSheet(i: Integer);
     { a hidden sheet the user is going to is shown again }
     procedure ShowSheet(i: Integer);
+    function SheetKeys(Key: Word; Shift: TShiftState): Boolean;
     property SheetIndex: Integer read FCurrent;
     procedure HideSheet;
     procedure UnhideSheet;
@@ -874,6 +875,7 @@ var
 begin
   if (Key = VK_ESCAPE) and FlatPopupOpen then begin CloseFlatPopups; Key := 0; Exit; end;
   if FContext.Visible and FContext.HandleKey(Key) then begin Key := 0; Exit; end;
+  if (ActiveControl = FGrid) and not FGrid.Editing and SheetKeys(Key, Shift) then begin Key := 0; Exit; end;
   { the menu key, or Shift+F10: the right-click menu of the cell }
   if (ActiveControl = FGrid) and ((Key = VK_APPS) or ((Key = VK_F10) and (ssShift in Shift))) then
   begin
@@ -890,6 +892,34 @@ begin
     Key := 0;
     MenuCommand(cmd);
   end;
+end;
+
+{ Ctrl+PgUp and Ctrl+PgDn go to the sheet before and after; Ctrl+Space takes whole columns, Shift+Space whole rows }
+function TMainForm.SheetKeys(Key: Word; Shift: TShiftState): Boolean;
+var
+  i, d: Integer;
+  sel: TRect;
+begin
+  Result := True;
+  if (Shift = [ssCtrl]) and ((Key = VK_PRIOR) or (Key = VK_NEXT)) then
+  begin
+    if Key = VK_PRIOR then d := -1 else d := 1;
+    i := FCurrent + d;
+    while (i >= 0) and (i < FBook.Count) and (FBook[i].Layout.Visibility <> svShown) do Inc(i, d);
+    if (i >= 0) and (i < FBook.Count) then ShowSheet(i);
+  end
+  else if (Key = VK_SPACE) and (Shift = [ssCtrl]) then
+  begin
+    sel := FGrid.Selection;
+    FGrid.SelectCols(sel.Left, sel.Right);
+  end
+  else if (Key = VK_SPACE) and (Shift = [ssShift]) then
+  begin
+    sel := FGrid.Selection;
+    FGrid.SelectRows(sel.Top, sel.Bottom);
+  end
+  else
+    Result := False;
 end;
 
 procedure TMainForm.ButtonClick(Sender: TObject);

@@ -885,6 +885,34 @@ begin
   MainForm.Run(cmNew);
 end;
 
+procedure KeyChecks;
+var
+  sh: TSheet;
+  first: Integer;
+begin
+  MainForm.Run(cmNew);
+  sh := MainForm.Workbook[MainForm.CurrentSheet];
+  Put(0, 0, '1'); Put(1, 0, '2'); Put(2, 0, '3'); Put(3, 0, '4');
+  Put(0, 1, '=A1*10');
+  MainForm.Grid.SelectCell(0, 1);
+  MainForm.Grid.FillToNeighbour;
+  Check((sh.Find(4, 2) <> nil) and (MainForm.Grid.Model.CellText(3, 1) = '40') and (MainForm.Grid.Selection.Bottom = 3),
+        'the fill handle double click fills as far as the column beside');
+  first := MainForm.CurrentSheet;
+  MainForm.Run(cmInsertSheet);
+  MainForm.ShowSheet(first);
+  Check(MainForm.SheetKeys(VK_NEXT, [ssCtrl]) and (MainForm.CurrentSheet = first + 1), 'Ctrl+PgDn goes to the next sheet');
+  MainForm.SheetKeys(VK_PRIOR, [ssCtrl]);
+  Check(MainForm.CurrentSheet = first, 'Ctrl+PgUp goes back');
+  MainForm.Grid.SelectCell(2, 1);
+  MainForm.SheetKeys(VK_SPACE, [ssCtrl]);
+  Check((MainForm.Grid.Selection.Left = 1) and (MainForm.Grid.Selection.Top = 0) and (MainForm.Grid.Selection.Bottom > 1000), 'Ctrl+Space takes the column');
+  MainForm.Grid.SelectCell(2, 1);
+  MainForm.SheetKeys(VK_SPACE, [ssShift]);
+  Check((MainForm.Grid.Selection.Top = 2) and (MainForm.Grid.Selection.Bottom = 2) and (MainForm.Grid.Selection.Left = 0), 'Shift+Space takes the row');
+  MainForm.Run(cmNew);
+end;
+
 procedure MenuChecks;
 var
   sh: TSheet;
@@ -2520,6 +2548,7 @@ begin
     ChooseChecks;
     CutChecks;
     MenuChecks;
+    KeyChecks;
     CompleteChecks;
     if Shot <> '' then Snap(Shot);
     WriteLn(Total - Fails, '/', Total, ' checks passed');
