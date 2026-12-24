@@ -255,6 +255,13 @@ only; check what it filled, and Undo takes it back.
 A cell of an Excel file with one word in bold, or in another colour, is shown that way (on one line: a wrapped cell is
 shown plain), and saved back to `.xlsx` with its parts as long as the text is not changed. It cannot be made in mkcalc.
 
+## Passwords
+
+A password-protected `.xlsx` or `.xlsm` file asks for its password when it is opened, and is saved protected again.
+**File > Password...** sets, changes or removes it. Files are encrypted the way current Excel does it (AES-256); the older
+Excel 2007 protection is read as well. Recovery copies of a protected workbook are protected too. Saving as `.ods`, `.csv`
+or text drops the protection, after asking. A forgotten password cannot be recovered.
+
 ## Sparklines
 
 **Insert > Sparklines...** draws a tiny chart inside a cell for each row (or column) of a block of numbers: a line,
@@ -314,7 +321,7 @@ first empty row or a line of totals, and you are told how many. Added columns ar
 Pivot tables are saved in `.ods` and `.xlsx` files. Excel builds the table again, in its own layout, when it opens a file
 mkcalc saved. Pivot tables from Excel files can be refreshed and edited. One that uses something mkcalc does not have
 (calculated fields, outside data, hand-made groups) stays as plain cells, and the message
-on opening says why; saving such a workbook as `.xlsx` drops that pivot table but keeps its cells.
+on opening says why; it cannot be refreshed here, but saving as `.xlsx` writes it back for Excel.
 
 ## Named ranges
 

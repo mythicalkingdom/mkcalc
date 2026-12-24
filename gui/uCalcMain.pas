@@ -15,7 +15,7 @@ const
 type
   TAreaList = array of TRect;
 
-  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
+  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmPassword, cmQuit,
           cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmTableSettings, cmValidation, cmNote, cmChart, cmTable, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
@@ -118,6 +118,7 @@ type
     FEdits, FKept: Integer;                    { changes made, and how many the recovery copies hold }
     FRecoveryNos: Integer;
     FQueryNoAsk: Boolean;          { the self test: no questions before a query runs or replaces cells }
+    FPasswordAnswer: string;       { the self test: what is typed when a password is asked for }
     FLeftOut: string;              { what the Excel file just opened holds that was not read }
     FQueryCancel: Boolean;
     FQueryStart: QWord;
@@ -191,6 +192,7 @@ type
     procedure RefreshDoc(i, depth: Integer);
     function Pointing: Boolean;
     function ReadBook(const fn: string; out note: string): TWorkbook;
+    procedure LoadProtected(book: TWorkbook; const fn: string; skipped: TStrings);
     function LinkFile(e: TExternalSheet): string;
     function OpenDocOf(const fn: string): Integer;
     function ReadSource(const fn: string): Boolean;
@@ -446,6 +448,9 @@ type
     function RefreshQuery(sheetNo, idx: Integer; var firstUndo: Boolean): Boolean;
     function QueryDir: string;
     property QueryNoAsk: Boolean read FQueryNoAsk write FQueryNoAsk;
+    property PasswordAnswer: string read FPasswordAnswer write FPasswordAnswer;
+    { File > Password: what protects the workbook when it is saved as an Excel file; '' takes it off }
+    procedure DoPassword;
     property LeftOutNote: string read FLeftOut;
     property LastQueryError: string read FQueryError;
     procedure StartWindow(const fn: string);
@@ -569,7 +574,7 @@ type
 
 implementation
 
-uses Process, uTrace, uPictures, uFlash, StrUtils, uFill, uLimits, uCsv, uOds, uXlsx, uNumFmt;
+uses Process, uTrace, uPictures, uFlash, StrUtils, uFill, uLimits, uCsv, uOds, uXlsx, uNumFmt, uOfficeCrypt;
 
 const
   FontSizes: array[0..15] of Integer = (8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72);
@@ -871,6 +876,7 @@ begin
   Item('Open in New Window...', cmOpenWindow, VK_O, [ssCtrl, ssShift]);
   Item('Save', cmSave, VK_S, [ssCtrl]);
   Item('Save As...', cmSaveAs, VK_S, [ssCtrl, ssShift]);
+  Item('Password...', cmPassword);
   FMenu.AddSep;
   Item('Print Preview...', cmPreview);
   Item('Print...', cmPrint, VK_P, [ssCtrl]);
@@ -2349,8 +2355,9 @@ begin
       fn := d.FileName;
       ext := LowerCase(ExtractFileExt(fn));
       { the kind of file that keeps the most of it }
+      { (only an Excel file can be protected, so a protected workbook's copy is one) }
       if (book.Macros <> '') then ext := '.xlsm'
-      else if (ext = '.xlsx') or (ext = '.xlsm') or HoldsForExcel(book) then ext := '.xlsx'
+      else if (ext = '.xlsx') or (ext = '.xlsm') or (book.FilePassword <> '') or HoldsForExcel(book) then ext := '.xlsx'
       else ext := '.ods';
       try
         if d.RecoveryNo = 0 then begin Inc(FRecoveryNos); d.RecoveryNo := FRecoveryNos; end;
@@ -8931,6 +8938,9 @@ begin
   if (ext <> '.xlsx') and (ext <> '.xlsm') and HasTables(FBook) and (not FQueryNoAsk) and
      (MessageDlg('Save', 'This workbook has Excel tables, which only .xlsx keeps. Saved as this kind of file, formulas are written ' +
        'with the cells they mean and the tables are gone.' + LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
+  if (ext <> '.xlsx') and (ext <> '.xlsm') and (FBook.FilePassword <> '') and (not FQueryNoAsk) and
+     (MessageDlg('Save', 'Only .xlsx and .xlsm files are protected by the password. This kind of file can be read by anyone.' +
+       LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
   try
     FCalc.Recalc;
     for k := 0 to FBook.Count - 1 do FBook[k].Layout.ActiveTab := k = FCurrent;
@@ -8999,6 +9009,54 @@ begin
     'Saving over the file would remove them or change them. To keep the original, use Save As with a new name.', mtWarning, [mbOK], 0);
 end;
 
+{ reads an Excel file, asking for its password when it has one; EAbort when it is not given }
+procedure TMainForm.LoadProtected(book: TWorkbook; const fn: string; skipped: TStrings);
+var
+  password, ask: string;
+begin
+  if not IsEncryptedFile(fn) then
+  begin
+    LoadXlsx(book, fn, skipped);
+    exit;
+  end;
+  ask := ExtractFileName(fn) + ' is protected. Its password:';
+  repeat
+    password := FPasswordAnswer;
+    if (password = '') and not AskPassword(Self, 'Open', ask, False, password) then Abort;
+    try
+      LoadXlsx(book, fn, skipped, password);
+      exit;
+    except
+      on EWrongPassword do
+      begin
+        if FPasswordAnswer <> '' then raise;
+        ask := 'That is not the password of ' + ExtractFileName(fn) + '. Try again:';
+      end;
+    end;
+  until False;
+end;
+
+procedure TMainForm.DoPassword;
+var
+  password, ask: string;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  password := FPasswordAnswer;
+  if FBook.FilePassword = '' then ask := 'A password to open the file with. It cannot be recovered if it is forgotten.'
+  else ask := 'This workbook is protected. A new password, or nothing to take the protection off:';
+  if (password = #0) then password := ''
+  else if (password = '') and not AskPassword(Self, 'Password', ask, True, password) then Exit;
+  if password = FBook.FilePassword then Exit;
+  FBook.FilePassword := password;
+  FModified := True;
+  Inc(FEdits);
+  UpdateTitle;
+  if password = '' then FStatus.RightText := 'No password; save to take it off the file'
+  else if (LowerCase(ExtractFileExt(FFile)) <> '.xlsx') and (LowerCase(ExtractFileExt(FFile)) <> '.xlsm') then
+    FStatus.RightText := 'Save as .xlsx to protect the file with it'
+  else FStatus.RightText := 'Save to protect the file with it';
+end;
+
 { the workbook a file holds; note: what of an Excel file was not read }
 function TMainForm.ReadBook(const fn: string; out note: string): TWorkbook;
 var
@@ -9015,7 +9073,7 @@ begin
     begin
       skipped := TStringList.Create;
       try
-        LoadXlsx(Result, fn, skipped);
+        LoadProtected(Result, fn, skipped);
         note := LeftOutText(skipped);
       finally
         skipped.Free;
@@ -9088,7 +9146,7 @@ begin
         FBook.Activate;
         FGrid.Model := Model;
       end;
-      MessageDlg('Open', E.Message, mtError, [mbOK], 0);
+      if not (E is EAbort) then MessageDlg('Open', E.Message, mtError, [mbOK], 0);
     end;
   end;
 end;
@@ -9188,6 +9246,7 @@ begin
     cmRecent1..cmRecent8: RecentOpen(Ord(Cmd) - Ord(cmRecent1));
     cmSave: SaveDoc(False);
     cmSaveAs: SaveDoc(True);
+    cmPassword: DoPassword;
     cmQuit: Close;
     cmAutoSum: DoAutoSum;
     cmSort, cmSortAsc, cmSortDesc: DoSort(TCmd(Cmd));

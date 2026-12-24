@@ -45,6 +45,8 @@ type
 function MacroDialog(Owner: TComponent; const macros: array of TVbaProcInfo; const modules: TVbaModules): Integer;
 { what a macro says, or what went wrong; labels are the buttons, the result the one pressed (-1 closed) }
 function MessageForm(Owner: TComponent; const title, text: string; const labels: array of string): Integer;
+{ a password typed; twice: and typed again, which must be the same (both empty is allowed then, to take one off) }
+function AskPassword(Owner: TComponent; const title, text: string; twice: Boolean; var password: string): Boolean;
 
 implementation
 
@@ -354,6 +356,67 @@ begin
     FOwner.Enabled := True;
     FreeAndNil(FBox);
   end;
+end;
+
+type
+  TPasswordForm = class(TForm)
+  public
+    procedure Keys(Sender: TObject; var Key: Word; Shift: TShiftState);
+  end;
+
+procedure TPasswordForm.Keys(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if Key = VK_RETURN then begin Key := 0; ModalResult := mrOk; end
+  else if Key = VK_ESCAPE then begin Key := 0; ModalResult := mrCancel; end;
+end;
+
+function AskPassword(Owner: TComponent; const title, text: string; twice: Boolean; var password: string): Boolean;
+var
+  f: TPasswordForm;
+  first, again: TEdit;
+  y: Integer;
+  note: string;
+begin
+  note := text;
+  repeat
+    f := TPasswordForm.CreateNew(Owner);
+    try
+      f.KeyPreview := True;
+      f.OnKeyDown := @f.Keys;
+      f.Scaled := False;
+      f.Caption := title;
+      f.BorderStyle := bsDialog;
+      f.Position := poOwnerFormCenter;
+      f.ClientWidth := S_(440);
+      ThemeDialog(f);
+      y := TextBox(f, note, S_(16)) + S_(12);
+      first := FlatField(f, S_(20), y, S_(400));
+      first.PasswordChar := '*';
+      Inc(y, S_(40));
+      again := nil;
+      if twice then
+      begin
+        FlatLabel(f, 'The same again', S_(20), y);
+        again := FlatField(f, S_(20), y + S_(24), S_(400));
+        again.PasswordChar := '*';
+        Inc(y, S_(66));
+      end;
+      FlatButton(f, 'OK', S_(230), y + S_(8), S_(90), True, mrOk);
+      FlatButton(f, 'Cancel', S_(330), y + S_(8), S_(90), False, mrCancel);
+      f.ClientHeight := y + S_(58);
+      f.ActiveControl := first;
+      Result := f.ShowModal = mrOk;
+      if not Result then exit;
+      if (again = nil) or (again.Text = first.Text) then
+      begin
+        password := first.Text;
+        exit;
+      end;
+      note := 'The two were not the same. ' + text;
+    finally
+      f.Free;
+    end;
+  until False;
 end;
 
 end.

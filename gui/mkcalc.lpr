@@ -4,7 +4,7 @@ program mkcalc;
   mkcalc --selftest [--shot file.png]  drives the window and checks what it does (headless: xvfb-run). }
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  Interfaces, uTable, uTableDlg, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
+  Interfaces, uOfficeCrypt, uTable, uTableDlg, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
   uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFlat, uNumFmt, uComplete, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, uSpellDlg, uConsolidate, BGRABitmap, BGRABitmapTypes;
 
 procedure SnapForm(f: TForm; const name: string);
@@ -780,6 +780,7 @@ end;
 
 procedure RecoveryChecks;
 var
+  found: TSearchRec;
   dir: string;
 
   function Copies(const mask: string): Integer;
@@ -846,6 +847,34 @@ begin
   MainForm.AutoSave;
   Check(Copies('*.info') = 0, 'nothing left');
   DeleteFile(Dir + 'rec.ods');
+
+  { a protected workbook: saved, opened again, and its recovery copy is no more readable than the file }
+  MainForm.Run(cmNew);
+  Put(0, 0, 'private');
+  MainForm.PasswordAnswer := 'open sesame';
+  MainForm.DoPassword;
+  Check(MainForm.Workbook.FilePassword = 'open sesame', 'a password set');
+  MainForm.AutoSave;
+  Check((Copies('*.xlsx') = 1) and (Copies('*.ods') = 0), 'its recovery copy is an Excel file');
+  if FindFirst(dir + '*.xlsx', faAnyFile, found) = 0 then
+  begin
+    Check(IsEncryptedFile(dir + found.Name), 'and protected');
+    FindClose(found);
+  end;
+  MainForm.WriteFile(Dir + 'locked.xlsx');
+  Check(IsEncryptedFile(Dir + 'locked.xlsx'), 'saved protected');
+  MainForm.Run(cmNew);
+  Check(MainForm.Workbook.FilePassword = '', 'a new workbook has none');
+  MainForm.OpenUser(Dir + 'locked.xlsx');
+  Check((MainForm.Grid.Model.CellText(0, 0) = 'private') and (MainForm.Workbook.FilePassword = 'open sesame'), 'opened with the password');
+  MainForm.PasswordAnswer := #0;
+  MainForm.DoPassword;
+  Check(MainForm.Workbook.FilePassword = '', 'taken off');
+  MainForm.WriteFile(Dir + 'locked.xlsx');
+  Check(not IsEncryptedFile(Dir + 'locked.xlsx'), 'and saved without it');
+  MainForm.PasswordAnswer := '';
+  MainForm.Run(cmNew);
+  DeleteFile(Dir + 'locked.xlsx');
 end;
 
 { merged areas, rules and notes go with copied and cut cells }
