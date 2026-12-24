@@ -111,6 +111,10 @@ begin
       continue;
     end;
     if Changes(cell.Raw) then begin Inc(changing); continue; end;
+    { a formula shown as text is written the program's own way (; between arguments, ARRAYFORMULA) and not Excel's }
+    if Pos('=FORMULATEXT(', UpperCase(cell.Raw)) = 1 then begin Dec(total); continue; end;
+    { #NAME?: a function Excel does not have (workbooks written by another program) }
+    if (f[3] = 'e') and (f[4] = '-2146826259') then begin Dec(total); continue; end;
     want := Plain(f[4]);
     got := '';
     ok := False;

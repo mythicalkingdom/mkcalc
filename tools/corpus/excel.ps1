@@ -14,6 +14,7 @@ function note($sheet, $row, $col, $v) {
 }
 function clean($s) { return ([string]$s).Replace("\", "\\").Replace("`t", "\t").Replace("`r", "").Replace("`n", "\n") }
 $inv = [Globalization.CultureInfo]::InvariantCulture
+$utf8 = New-Object Text.UTF8Encoding($true)     # half a character pair becomes a mark, not a failure
 $xl = $null
 try {
   $xl = New-Object -ComObject Excel.Application
@@ -27,7 +28,13 @@ try {
     Copy-Item $f.FullName $local -Force
     Unblock-File $local
     try {
-      $wb = $xl.Workbooks.Open($local, 0, $false)
+      try { $wb = $xl.Workbooks.Open($local, 0, $false) }
+      catch {
+        # a file Excel finds fault with: opened as "repair" does, which drops what it cannot read and keeps the rest
+        $m = [Type]::Missing
+        $wb = $xl.Workbooks.Open($local, 0, $false, $m, $m, $m, $true, $m, $m, $m, $m, $m, $false, $m, 1)
+        say "  $name : opened by repairing"
+      }
       $copy = Join-Path $env:TEMP "$name-copy.xlsx"
       if (Test-Path $copy) { Remove-Item $copy }
       $wb.SaveAs($copy, 51)
@@ -56,7 +63,7 @@ try {
           $changed++
         } catch {}
       }
-      [IO.File]::WriteAllText((Join-Path $out "$name.inputs.tsv"), $inputs.ToString())
+      [IO.File]::WriteAllText((Join-Path $out "$name.inputs.tsv"), $inputs.ToString(), $utf8)
       $xl.CalculateFullRebuild()
       $values = New-Object System.Text.StringBuilder
       $script:formulas = 0
@@ -79,7 +86,7 @@ try {
           }
         }
       }
-      [IO.File]::WriteAllText((Join-Path $out "$name.values.tsv"), $values.ToString())
+      [IO.File]::WriteAllText((Join-Path $out "$name.values.tsv"), $values.ToString(), $utf8)
       say "DONE $name inputs=$changed formulas=$script:formulas"
       $wb.Close($false)
     } catch { say "FAILED $($name): $($_.Exception.Message)"; try { $wb.Close($false) } catch {} }

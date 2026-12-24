@@ -19,7 +19,8 @@ case ${1:-} in
     build=$top/build/corpus
     mkdir -p "$build"
     (cd "$top/mksheet" && fpc -v0 -O2 -Fusrc -Fisrc -FU"$build" -FE"$build" "$here/compare.pas" < /dev/null)
-    for v in "$want"/mkcalc-*.values.tsv; do
+    for v in "$want"/mkcalc-*.values.tsv "$want"/*/mkcalc-*.values.tsv; do
+      [ -e "$v" ] || continue
       n=${v%.values.tsv}
       echo "== ${n##*/mkcalc-}"
       timeout 300 "$build/compare" "$n.xlsx" "$n.inputs.tsv" "$v" 2>&1 < /dev/null || echo "  failed ($?)"
