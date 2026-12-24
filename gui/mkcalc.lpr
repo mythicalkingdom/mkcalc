@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, uTable, uTableDlg, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFlat, uNumFmt, uComplete, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, uSpellDlg, BGRABitmap, BGRABitmapTypes;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFlat, uNumFmt, uComplete, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, uSpellDlg, uConsolidate, BGRABitmap, BGRABitmapTypes;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -1114,6 +1114,15 @@ begin
     MainForm.Run(cmUndo);
     Check(At(0, 0) = 'A recieved paymnt', 'and undone: ' + At(0, 0));
   end;
+
+  { consolidate, from another sheet and this one }
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, 'Item'); Put(0, 1, 'Qty'); Put(1, 0, 'Nuts'); Put(1, 1, '4'); Put(3, 0, 'Bolts'); Put(3, 1, '6'); Put(4, 0, 'Nuts'); Put(4, 1, '1');
+  MainForm.Grid.SelectCell(8, 0);
+  Check(MainForm.Consolidated('A1:B5', coSum, True, True) = '', 'consolidate runs');
+  Check((At(9, 0) = 'Nuts') and (At(9, 1) = '5') and (At(10, 0) = 'Bolts') and (At(10, 1) = '6'), 'consolidated: ' + At(9, 0) + ' ' + At(9, 1));
+  MainForm.Run(cmUndo);
+  Check(At(9, 0) = '', 'and undone');
 
   { goal seek and subtotals }
   MainForm.Run(cmInsertSheet);

@@ -249,6 +249,12 @@ asks about each word that is not in the dictionary: change it (once or everywher
 words. It uses the hunspell library and dictionary of the system (the packages `libhunspell-1.7-0` and
 `hunspell-en-us`, or the dictionary of your language).
 
+## Consolidate
+
+**Data > Consolidate...** brings several blocks, from any sheets, together at the cursor: their sum, count, average,
+largest, smallest or product. The blocks are matched cell by cell, or by the labels of the top row and left column, which
+may then be in a different order in each. The result is plain numbers; run it again after the figures change.
+
 ## Pivot tables
 
 Put the cursor in a block of data with a row of headings and choose **Insert > Pivot Table**. Put fields in *Rows*,

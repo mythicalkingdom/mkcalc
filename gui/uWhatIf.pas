@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Math, Forms, Controls, StdCtrls, CheckLst, uTheme, uFlat, uSheet, uStyles, uFormula, uCalc,
-  uLimits, uCsv, uEditOps;
+  uLimits, uCsv, uEditOps, uConsolidate;
 
 { changes the cell (chR, chC) until the formula in (setR, setC) gives target.  True: the changing cell holds the answer
   and found is it.  False: nothing found, and the cell is left as it was }
@@ -23,6 +23,9 @@ function AddSubtotalRows(sh: TSheet; const g: TRange; key, func: Integer; const 
 function GoalSeekDialog(Owner: TComponent; var setCell, target, changeCell: string): Boolean;
 { names: the columns; key and func are the places picked in the lists; chosen: the places ticked (as text) }
 function SubtotalDialog(Owner: TComponent; names: TStrings; var key, func: Integer; chosen: TStrings; out removeAll: Boolean): Boolean;
+
+{ refs: the blocks, one a line }
+function ConsolidateDialog(Owner: TComponent; var refs: string; var func: TConsFunc; var top, left: Boolean): Boolean;
 
 const
   SubtotalNames: array[0..4] of record Name: string; Code: Integer end = (
@@ -365,6 +368,57 @@ begin
     for i := 0 to list.Count - 1 do
       if list.Checked[i] then chosen.Add(IntToStr(i));
     Result := (key >= 0) and (chosen.Count > 0);
+  finally
+    f.Free;
+  end;
+end;
+
+function ConsolidateDialog(Owner: TComponent; var refs: string; var func: TConsFunc; var top, left: Boolean): Boolean;
+var
+  f: TAskWindow;
+  cFunc: TFlatCombo;
+  memo: TMemo;
+  cTop, cLeft: TCheckBox;
+  k: TConsFunc;
+begin
+  Result := False;
+  f := NewAsk(Owner, 'Consolidate', S_(440), S_(430));
+  try
+    FlatLabel(f, 'Function', S_(20), S_(22));
+    cFunc := TFlatCombo.Create(f);
+    cFunc.Parent := f;
+    cFunc.SetBounds(S_(130), S_(16), S_(200), S_(32));
+    for k := Low(TConsFunc) to High(TConsFunc) do cFunc.Items.Add(ConsFuncNames[k]);
+    cFunc.ItemIndex := Ord(func);
+    FlatLabel(f, 'Blocks to bring together, one a line', S_(20), S_(64));
+    memo := TMemo.Create(f);
+    memo.Parent := f;
+    memo.Font.Height := -S_(14);
+    memo.ScrollBars := ssAutoVertical;
+    memo.SetBounds(S_(20), S_(90), S_(400), S_(170));
+    memo.Text := refs;
+    FlatLabel(f, 'Such as  North!A1:C9  or  ''South End''!A1:C9', S_(20), S_(268)).Font.Color := Theme.Muted;
+    cTop := TCheckBox.Create(f);
+    cTop.Parent := f;
+    cTop.Caption := 'Match by the labels of the top row';
+    cTop.SetBounds(S_(20), S_(296), S_(400), S_(26));
+    cTop.Checked := top;
+    cLeft := TCheckBox.Create(f);
+    cLeft.Parent := f;
+    cLeft.Caption := 'Match by the labels of the left column';
+    cLeft.SetBounds(S_(20), S_(324), S_(400), S_(26));
+    cLeft.Checked := left;
+    FlatButton(f, 'OK', S_(224), S_(376), S_(90), True, mrOk);
+    FlatButton(f, 'Cancel', S_(330), S_(376), S_(90), False, mrCancel);
+    f.KeyPreview := False;
+    f.ActiveControl := memo;
+    if f.ShowModal <> mrOk then exit;
+    CloseFlatPopups;
+    refs := memo.Text;
+    func := TConsFunc(cFunc.ItemIndex);
+    top := cTop.Checked;
+    left := cLeft.Checked;
+    Result := True;
   finally
     f.Free;
   end;

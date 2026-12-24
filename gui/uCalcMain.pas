@@ -5,7 +5,7 @@ unit uCalcMain;
 interface
 
 uses
-  uSpell, uSpellDlg,
+  uSpell, uSpellDlg, uConsolidate,
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
   uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uProtect, uComplete, uDataTools, uLinkDlg, LCLIntf, uWhatIf, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
 
@@ -28,7 +28,7 @@ type
           cmTabColor, cmProtect, cmUnprotect, cmGroup, cmUngroup, cmHideDetail, cmShowDetail,
           cmClearFormats, cmPasteValues,
           cmGridlines, cmPageBreak, cmNoPageBreak, cmInsertCopied, cmGoalSeek, cmSubtotals,
-          cmLink, cmOpenLink, cmRemoveLink, cmTracePrec, cmTraceDeps, cmTraceClear, cmPicture, cmFlashFill, cmSpelling);
+          cmLink, cmOpenLink, cmRemoveLink, cmTracePrec, cmTraceDeps, cmTraceClear, cmPicture, cmFlashFill, cmSpelling, cmConsolidate);
 
   TAskSpelling = function(const word: string; suggestions: TStrings; out change: string): TSpellAnswer of object;
 
@@ -133,6 +133,9 @@ type
     FBook: TWorkbook;
     { the cell whose arrows are showing, and how many steps out they go }
     FSpeller: TSpeller;
+    FConsRefs: string;
+    FConsFunc: TConsFunc;
+    FConsTop, FConsLeft: Boolean;
     FPicClip: TKeptItem;       { the picture copied last, when it was a picture and not a chart (Xml '' : none) }
     FTraceSheet: TSheet;
     FTraceR, FTraceC, FTraceDepth: Integer;
@@ -361,6 +364,7 @@ type
     procedure DoInsertPicture;
     procedure DoFlashFill;
     procedure DoSpelling;
+    procedure DoConsolidate;
     procedure CopyPicture(n: Integer);
     procedure PasteKeptPicture;
     procedure AddPicture(const k: TKeptItem; const what: string);
@@ -458,6 +462,7 @@ type
     OnAskSpelling: TAskSpelling;
   public
     function CheckSpelling: string;
+    function Consolidated(const refs: string; func: TConsFunc; byTop, byLeft: Boolean): string;
     function InsertPictureFile(const fn: string): string;
     function GoalSeek(const setCell, target, changeCell: string): string;
     { the address of the link on the cell of the cursor ('#...' a place in this workbook); '' none }
@@ -951,6 +956,7 @@ begin
   Item('Text to Columns...', cmTextColumns);
   Item('Flash Fill', cmFlashFill, VK_E, [ssCtrl]);
   Item('Spelling...', cmSpelling, VK_F7);
+  Item('Consolidate...', cmConsolidate);
   Item('Subtotals...', cmSubtotals);
   Item('Goal Seek...', cmGoalSeek);
   FMenu.AddSep;
@@ -4272,6 +4278,58 @@ var
 begin
   msg := FlashFillColumn;
   if msg <> '' then FStatus.RightText := msg;
+  FGrid.SetFocus;
+end;
+
+{ Data > Consolidate: the result goes where the cursor is.  '' when it did, else why not }
+function TMainForm.Consolidated(const refs: string; func: TConsFunc; byTop, byLeft: Boolean): string;
+var
+  areas: array[0..63] of TConsArea;
+  used: array of TConsArea;
+  cons: TConsGrid;
+  n, i, j, r0, c0: Integer;
+  cell: TCell;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  Result := ParseAreas(FBook, ActiveSheet, refs, areas, n);
+  if Result <> '' then exit;
+  SetLength(used, n);
+  for i := 0 to n - 1 do used[i] := areas[i];
+  FCalc.Recalc;
+  Result := Consolidate(used, func, byTop, byLeft, cons);
+  if Result <> '' then exit;
+  r0 := FGrid.Row + 1;
+  c0 := FGrid.Col + 1;
+  if (r0 + High(cons) > MaxRow) or (c0 + High(cons[0]) > MaxCol) then exit('The result does not fit below and right of this cell.');
+  RememberAll('Consolidate');
+  for i := 0 to High(cons) do
+    for j := 0 to High(cons[i]) do
+    begin
+      cell := ActiveSheet.Find(r0 + i, c0 + j);
+      if (cons[i, j] <> '') then ActiveSheet.Put(r0 + i, c0 + j, cons[i, j])
+      else if cell <> nil then ActiveSheet.Put(r0 + i, c0 + j, '');
+    end;
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+end;
+
+procedure TMainForm.DoConsolidate;
+var
+  msg: string;
+  sel: TRect;
+  i, r, c: Integer;
+  held: Boolean;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  { a result over entries asks first: how far it reaches is only known afterwards, so the cell itself is looked at }
+  repeat
+    if not ConsolidateDialog(Self, FConsRefs, FConsFunc, FConsTop, FConsLeft) then break;
+    msg := Consolidated(FConsRefs, FConsFunc, FConsTop, FConsLeft);
+    if msg <> '' then MessageForm(Self, 'Consolidate', msg, ['OK']);
+  until msg = '';
   FGrid.SetFocus;
 end;
 
@@ -8357,6 +8415,7 @@ begin
     cmPicture: DoInsertPicture;
     cmFlashFill: DoFlashFill;
     cmSpelling: DoSpelling;
+    cmConsolidate: DoConsolidate;
     cmLink: EditLink;
     cmOpenLink: FollowLink;
     cmRemoveLink: RemoveLink;
