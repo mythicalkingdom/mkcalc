@@ -444,6 +444,8 @@ var
     for k := 0 to High(mods) do runner.AddModule(mods[k].Name, mods[k].Source);
   end;
 
+var
+  at: Integer;
 begin
   MainForm.Run(cmNew);
   book := MainForm.Workbook;
@@ -580,6 +582,43 @@ begin
   Check((book.Count = count + 1) and (book.Find('Done') <> nil), 'its macro ran: ' + MainForm.MacroError);
   MainForm.Run(cmUndo);
   MainForm.Run(cmUndo);              { (and the sheet inserted for it) }
+  MainForm.FQuietMacros := False;
+
+  { macros that run by themselves: only when the question was answered with yes }
+  MainForm.FQuietMacros := True;
+  MainForm.SingleDocument := False;
+  at := MainForm.DocIndex;
+  MainForm.CloseAnswer := mrNo;
+  for k := 0 to 1 do
+  begin
+    MainForm.Run(cmNew);
+    MainForm.FEventAnswer := k = 1;
+    book := MainForm.Workbook;
+    book.Macros := Fixture('Sub Workbook_Open()'#10'[E1]="open"'#10'End Sub'#10 +
+      'Sub Worksheet_Change(ByVal t)'#10'[E2]=t.Address'#10'End Sub'#10 +
+      'Sub Workbook_BeforeSave(ByVal u, c)'#10'c=True'#10'End Sub'#10);
+    book.CodeName := 'Module1';
+    book[0].Layout.CodeName := 'Module1';
+    MainForm.QueueEvent(meOpen, Rect(0, 0, 0, 0));
+    Application.ProcessMessages;
+    Put(1, 1, '5');
+    Application.ProcessMessages;
+    if k = 0 then
+    begin
+      Check((book[0].Find(1, 5) = nil) and (book[0].Find(2, 5) = nil), 'refused: nothing runs by itself');
+      Check(MainForm.EventBeforeSave(False), 'and nothing stops a save');
+    end
+    else
+    begin
+      Check((book[0].Find(1, 5) <> nil) and (book[0].Find(1, 5).Raw = '''open'), 'Workbook_Open ran');
+      Check((book[0].Find(2, 5) <> nil) and (book[0].Find(2, 5).Raw = '''$B$2'), 'Worksheet_Change ran on the cell typed');
+      Check(not MainForm.EventBeforeSave(False), 'Workbook_BeforeSave cancels the save: ' + MainForm.MacroError);
+    end;
+    book.Macros := '';
+    MainForm.Run(cmClose);                { the tab made for it goes again }
+    MainForm.SelectDocument(at);
+  end;
+  MainForm.CloseAnswer := mrNone;
   MainForm.FQuietMacros := False;
 
   { sheets added, copied, moved, renamed and deleted by a macro all go back }

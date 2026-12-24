@@ -376,7 +376,12 @@ which line stopped it and why.
   own path and your user name (`ThisWorkbook.Path`, `Application.UserName`).
 * A button on a sheet of an `.xlsm` file is shown, and a click runs its macro. Right-click selects it, to move or delete
   it. Buttons are kept in `.xlsx` and `.xlsm` files, not in `.ods`.
-* Not yet: user forms, other controls (check boxes, lists), events (nothing runs by itself), formulas that read another workbook. Page settings other than the
+Macros that run by themselves (`Workbook_Open`, `Auto_Open`, `Workbook_BeforeSave`, `Workbook_BeforeClose`, `Auto_Close`,
+and on a sheet `Change`, `SelectionChange` and `Activate`) run only after you say so: a workbook that has them asks once when it
+is opened, and "Don't Run" is the answer unless you choose otherwise. As in Excel, when one of them changes something the Undo
+list is emptied. A change made by a macro does not start another event, and the variables of a module start afresh each time.
+
+* Not yet: user forms, other controls (check boxes, lists), formulas that read another workbook. Page settings other than the
   print area and titles are left to the Print window.
 
 ## Pictures

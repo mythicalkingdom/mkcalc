@@ -51,6 +51,17 @@ type
     Modified: Boolean;
     Current, Row, Col, TopRow, LeftCol: Integer;
     RecoveryNo: Integer;      { the number of its recovery copy; 0 none yet }
+    { macros that run by themselves: 0 none or not asked yet, 1 allowed, 2 not to run }
+    Events: Integer;
+    Handlers: TStringList;    { "module.procedure" of each event macro the workbook has }
+    destructor Destroy; override;
+  end;
+
+  TMacroEvent = (meOpen, meActivate, meChange, meSelect);
+  TPendingEvent = record
+    Kind: TMacroEvent;
+    SheetId: Integer;
+    Area: TRange;
   end;
 
   { a formula of another workbook that moved with cells of the one being changed }
@@ -475,7 +486,22 @@ type
     OnAskSpelling: TAskSpelling;
     { set by tests: a button's macro runs without windows }
     FQuietMacros: Boolean;
+    FPendingEvents: array of TPendingEvent;
+    FEventsQueued, FInEvent: Boolean;
+    FLastSelect: TRect;
+    FLastSelectSheet: Integer;
+    FEventAnswer: Boolean;        { what the tests answer to the question about event macros }
   public
+    procedure QueueEvent(kind: TMacroEvent; const area: TRect; sheetId: Integer = 0);
+    procedure RunEvents(Data: PtrInt);
+    procedure AskEvents;
+    function HasHandler(const module, proc: string): Boolean;
+    { runs one event macro; True when it asked for the action to be cancelled (the argument cancelArg) }
+    function BookModule: string;
+    function AutoModule(const proc: string): string;
+    function FireEvent(const module, proc: string; kind: Integer; sh: TSheet; const area: TRange; cancelArg: Integer = -1): Boolean;
+    function EventBeforeSave(asNew: Boolean): Boolean;
+    function EventBeforeClose: Boolean;
     function CheckSpelling: string;
     { the selection made a data table; '' when made, else why not }
     function MakeDataTable(const rowCell, colCell: string): string;
@@ -1350,7 +1376,7 @@ begin
     l.StrictDelimiter := True;
     l.DelimitedText := GetSetting('recent', '');
     if (i < 0) or (i >= l.Count) then Exit;
-    if FSingle and not Confirm then Exit;
+    if FSingle and not (EventBeforeClose and Confirm) then Exit;
     if not FileExists(l[i]) then
     begin
       MessageDlg('Open Recent', l[i] + ' is not there any more.', mtInformation, [mbOK], 0);
@@ -2238,6 +2264,7 @@ begin
   if FFxSheet >= 0 then EndForeign(False);
   if FGrid.Editing then FGrid.CancelEdit;
   SelectDocument(i);
+  if not EventBeforeClose then Exit;
   if not Confirm then Exit;
   if FClipDoc = TObject(FDocs[i]) then FClipSheet := nil;      { what was copied goes with its workbook }
   if FDocs.Count = 1 then
@@ -2567,6 +2594,12 @@ begin
   FBook.Free;
   FBook := book;
   if (FDoc < FDocs.Count) and (FClipDoc = TObject(FDocs[FDoc])) then FClipSheet := nil;
+  FPendingEvents := nil;
+  if FDoc < FDocs.Count then
+  begin
+    TDocState(FDocs[FDoc]).Events := 0;
+    if TDocState(FDocs[FDoc]).Handlers <> nil then TDocState(FDocs[FDoc]).Handlers.Clear;
+  end;
   while FSources.Count > 0 do begin TObject(FSources[0]).Free; FSources.Delete(0); end;
   FCalc := TCalc.CreateBook(FBook);
   FCalc.Recalc;
@@ -2594,6 +2627,7 @@ var
 begin
   if Index <> FCurrent then
   begin
+    if (FFxSheet < 0) and (PointEditor = nil) then QueueEvent(meActivate, Rect(0, 0, 0, 0), FBook[Index].SheetId);
     if FFxSheet >= 0 then
     begin
       { already typing a formula for a cell of another sheet: only look at the sheet }
@@ -4970,6 +5004,7 @@ end;
 
 procedure TMainForm.SheetEdited(Sender: TObject);
 begin
+  QueueEvent(meChange, Rect(Model.EditedC, Model.EditedR, Model.EditedC, Model.EditedR));
   ClearTrace;
   WrapIfBroken;
   ReadTyped;
@@ -5093,6 +5128,12 @@ begin
   Model.ActiveC := FGrid.Col;
   UpdateBar;
   UpdateStatus;
+  if (FGrid.Selection <> FLastSelect) or (ActiveSheet.SheetId <> FLastSelectSheet) then
+  begin
+    FLastSelect := FGrid.Selection;
+    FLastSelectSheet := ActiveSheet.SheetId;
+    QueueEvent(meSelect, FGrid.Selection);
+  end;
 end;
 
 procedure TMainForm.FxKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
@@ -5845,6 +5886,7 @@ begin
   Touch;
   UpdateBar;
   UpdateStatus;
+  QueueEvent(meChange, FGrid.Selection);
 end;
 
 procedure TMainForm.SetProtection(on_: Boolean; const password: string);
@@ -6154,6 +6196,304 @@ begin
   end;
 end;
 
+{ ---- macros that run by themselves ---- }
+
+destructor TDocState.Destroy;
+begin
+  Handlers.Free;
+  inherited Destroy;
+end;
+
+{ a workbook that has just come in: if it has macros for events, ask once whether they may run }
+procedure TMainForm.AskEvents;
+const
+  Known: array[0..10] of string = ('Workbook_Open', 'Auto_Open', 'Workbook_BeforeSave', 'Workbook_BeforeClose',
+    'Workbook_SheetChange', 'Workbook_SheetSelectionChange', 'Workbook_SheetActivate', 'Worksheet_Change',
+    'Worksheet_SelectionChange', 'Worksheet_Activate', 'Auto_Close');
+var
+  d: TDocState;
+  modules: TVbaModules;
+  host: TGuiMacroHost;
+  runner: TVbaRunner;
+  i, k: Integer;
+  found: string;
+  yes: Boolean;
+begin
+  if (FDoc >= FDocs.Count) or (FBook.Macros = '') then exit;
+  d := TDocState(FDocs[FDoc]);
+  if d.Events <> 0 then exit;
+  if d.Handlers = nil then d.Handlers := TStringList.Create;
+  d.Handlers.Clear;
+  d.Handlers.CaseSensitive := False;
+  found := '';
+  host := nil;
+  runner := nil;
+  try
+    try
+      modules := ReadVbaProject(FBook.Macros);
+      host := TGuiMacroHost.CreateGui(Self, FBook, FCalc, ActiveSheet);
+      runner := TVbaRunner.Create(host);
+      host.Pool := runner.Pool;
+      for i := 0 to High(modules) do runner.AddModule(modules[i].Name, modules[i].Source);
+      for i := 0 to High(modules) do
+        for k := 0 to High(Known) do
+          if runner.HasProc(modules[i].Name + '.' + Known[k]) then
+          begin
+            d.Handlers.Add(modules[i].Name + '.' + Known[k]);
+            found := found + LineEnding + '    ' + Known[k] + '  (' + modules[i].Name + ')';
+          end;
+    except
+      on Exception do exit;                { macros that cannot be read cannot run either }
+    end;
+  finally
+    runner.Free;
+    host.Free;
+  end;
+  if d.Handlers.Count = 0 then exit;
+  if FQuietMacros then yes := FEventAnswer
+  else
+    yes := MessageForm(Self, 'Macros That Run by Themselves',
+      'This workbook has macros that run by themselves when it is opened, changed, saved or closed:' + LineEnding + found +
+      LineEnding + LineEnding + 'Run them while it is open? Only do so if you trust where the file came from.',
+      ['Don''t Run', 'Run Them']) = 1;
+  if yes then d.Events := 1 else d.Events := 2;
+end;
+
+function TMainForm.HasHandler(const module, proc: string): Boolean;
+var
+  d: TDocState;
+begin
+  if (FDoc >= FDocs.Count) or (module = '') then exit(False);
+  d := TDocState(FDocs[FDoc]);
+  Result := (d.Events = 1) and (d.Handlers <> nil) and (d.Handlers.IndexOf(module + '.' + proc) >= 0);
+end;
+
+type
+  TCellPrint = record Sum: QWord; Sheet: TSheet; end;
+  PCellPrint = ^TCellPrint;
+
+procedure PrintCell(cell: TCell; data: Pointer);
+var
+  h: QWord;
+  i: Integer;
+begin
+  h := QWord(cell.Row) * 1000003 + QWord(cell.Col);
+  for i := 1 to Length(cell.Raw) do h := (h xor Ord(cell.Raw[i])) * 1099511628211;
+  h := h * 31 + PCellPrint(data)^.Sheet.Layout.StyleIndex(cell.Row, cell.Col);
+  PCellPrint(data)^.Sum := PCellPrint(data)^.Sum + h;
+end;
+
+{ tells whether a macro changed anything }
+function BookPrint(book: TWorkbook): string;
+var
+  i: Integer;
+  p: TCellPrint;
+begin
+  Result := '';
+  for i := 0 to book.Count - 1 do
+  begin
+    p.Sum := 0;
+    p.Sheet := book[i];
+    book[i].EachCell(@PrintCell, @p);
+    Result := Result + book.Names[i] + ':' + IntToStr(p.Sum) + ';';
+  end;
+end;
+
+function TMainForm.FireEvent(const module, proc: string; kind: Integer; sh: TSheet; const area: TRange; cancelArg: Integer): Boolean;
+var
+  modules: TVbaModules;
+  host: TGuiMacroHost;
+  runner: TVbaRunner;
+  args: array of TVal;
+  s: TVbaSelection;
+  sel: TRect;
+  i: Integer;
+  before, msg: string;
+  was: Boolean;
+begin
+  Result := False;
+  if not HasHandler(module, proc) or FInEvent then exit;
+  FInEvent := True;
+  host := nil;
+  runner := nil;
+  try
+    try
+      modules := ReadVbaProject(FBook.Macros);
+      host := TGuiMacroHost.CreateGui(Self, FBook, FCalc, ActiveSheet);
+      runner := TVbaRunner.Create(host);
+      host.Pool := runner.Pool;
+      for i := 0 to High(modules) do runner.AddModule(modules[i].Name, modules[i].Source);
+      host.Quiet := FQuietMacros;
+      host.Undo := FUndo;
+      host.What := 'Macro ' + proc;
+      host.FileName := FFile;
+      sel := FGrid.Selection;
+      SetLength(s.Areas, 1);
+      s.Areas[0] := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
+      s.ActR := FGrid.Row + 1;
+      s.ActC := FGrid.Col + 1;
+      host.SetSelection(ActiveSheet, s);
+      args := nil;
+      { 0: none; 1: the range; 2: the sheet; 3: the sheet and the range; 4: SaveAsUI and Cancel; 5: Cancel }
+      case kind of
+        1: args := [host.RangeArg(sh, area)];
+        2: args := [host.SheetArg(sh)];
+        3: args := [host.SheetArg(sh), host.RangeArg(sh, area)];
+        4: args := [VBool(area.R1 <> 0), VBool(False)];
+        5: args := [VBool(False)];
+      end;
+      host.OnShowSheet := @ShowMacroSheet;
+      before := BookPrint(FBook);
+      try
+        was := runner.ExecuteEvent(module + '.' + proc, args);
+      finally
+        host.Done;
+      end;
+      if was and (cancelArg >= 0) and (cancelArg <= High(args)) then Result := ToBool(args[cancelArg]);
+      if not was then
+      begin
+        msg := 'The macro ' + proc + ' stopped';
+        if runner.ErrorLine > 0 then msg := msg + ' at line ' + IntToStr(runner.ErrorLine) + ' of ' + runner.ErrorModule;
+        FMacroError := msg + ': ' + runner.ErrorText;
+        if not FQuietMacros then MessageForm(Self, 'Macro ' + proc, FMacroError, ['OK']);
+      end;
+      { as in Excel, what a macro changes cannot be undone, nor what came before it }
+      if BookPrint(FBook) <> before then
+      begin
+        FUndo.Clear;
+        Touch;
+        RebuildSheets(FBook.IndexOf(host.Active));
+      end
+      else if host.Active <> ActiveSheet then
+        ShowSheet(FBook.IndexOf(host.Active));
+      { the cursor goes where the macro put it }
+      s := host.Selection(host.Active);
+      if (s.ActR - 1 <> FGrid.Row) or (s.ActC - 1 <> FGrid.Col) then FGrid.SelectCell(s.ActR - 1, s.ActC - 1);
+      FLastSelect := FGrid.Selection;
+      FLastSelectSheet := ActiveSheet.SheetId;
+      Model.Changed;
+      FGrid.Invalidate;
+      UpdateBar;
+      UpdateStatus;
+    except
+      on e: Exception do FStatus.RightText := 'The macro ' + proc + ' cannot be run: ' + e.Message;
+    end;
+  finally
+    runner.Free;
+    host.Free;
+    FInEvent := False;
+  end;
+end;
+
+procedure TMainForm.QueueEvent(kind: TMacroEvent; const area: TRect; sheetId: Integer);
+var
+  i, n: Integer;
+  e: TPendingEvent;
+begin
+  if FInEvent or (FDoc >= FDocs.Count) then exit;
+  if (kind <> meOpen) and (TDocState(FDocs[FDoc]).Events <> 1) then exit;
+  e.Kind := kind;
+  if sheetId = 0 then sheetId := ActiveSheet.SheetId;
+  e.SheetId := sheetId;
+  e.Area := NormRange(area.Top + 1, area.Left + 1, area.Bottom + 1, area.Right + 1);
+  { of the moves of the cursor only the last one counts }
+  n := 0;
+  for i := 0 to High(FPendingEvents) do
+    if (kind <> meSelect) or (FPendingEvents[i].Kind <> meSelect) then
+    begin
+      FPendingEvents[n] := FPendingEvents[i];
+      Inc(n);
+    end;
+  SetLength(FPendingEvents, n + 1);
+  FPendingEvents[n] := e;
+  FEventsQueued := True;
+  Application.QueueAsyncCall(@RunEvents, 0);      { (a second run finds nothing to do) }
+end;
+
+procedure TMainForm.RunEvents(Data: PtrInt);
+var
+  list: array of TPendingEvent;
+  i: Integer;
+  sh: TSheet;
+begin
+  FEventsQueued := False;
+  list := FPendingEvents;
+  FPendingEvents := nil;
+  if FGrid.Editing then exit;          { a macro does not take what is being typed }
+  for i := 0 to High(list) do
+  begin
+    if list[i].Kind = meOpen then
+    begin
+      AskEvents;
+      FireEvent(BookModule, 'Workbook_Open', 0, ActiveSheet, list[i].Area);
+      FireEvent(AutoModule('Auto_Open'), 'Auto_Open', 0, ActiveSheet, list[i].Area);
+      continue;
+    end;
+    sh := FBook.ById(list[i].SheetId);
+    if sh = nil then continue;
+    case list[i].Kind of
+      meActivate:
+        begin
+          FireEvent(sh.Layout.CodeName, 'Worksheet_Activate', 0, sh, list[i].Area);
+          FireEvent(BookModule, 'Workbook_SheetActivate', 2, sh, list[i].Area);
+        end;
+      meChange:
+        begin
+          FireEvent(sh.Layout.CodeName, 'Worksheet_Change', 1, sh, list[i].Area);
+          if FBook.ById(list[i].SheetId) <> nil then
+            FireEvent(BookModule, 'Workbook_SheetChange', 3, sh, list[i].Area);
+        end;
+      meSelect:
+        begin
+          FireEvent(sh.Layout.CodeName, 'Worksheet_SelectionChange', 1, sh, list[i].Area);
+          FireEvent(BookModule, 'Workbook_SheetSelectionChange', 3, sh, list[i].Area);
+        end;
+    end;
+  end;
+end;
+
+{ the module the workbook's own events are in }
+function TMainForm.BookModule: string;
+begin
+  Result := FBook.CodeName;
+  if Result = '' then Result := 'ThisWorkbook';
+end;
+
+{ the module an Auto_ macro is in }
+function TMainForm.AutoModule(const proc: string): string;
+var
+  d: TDocState;
+  i, p: Integer;
+begin
+  Result := '';
+  d := TDocState(FDocs[FDoc]);
+  if d.Handlers <> nil then
+    for i := 0 to d.Handlers.Count - 1 do
+    begin
+      p := Pos('.', d.Handlers[i]);
+      if SameText(Copy(d.Handlers[i], p + 1, MaxInt), proc) then exit(Copy(d.Handlers[i], 1, p - 1));
+    end;
+end;
+
+{ False: the macro that runs before a save said not to }
+function TMainForm.EventBeforeSave(asNew: Boolean): Boolean;
+var
+  g: TRange;
+begin
+  g := NormRange(1, 1, 1, 1);
+  if not asNew then g.R1 := 0;
+  Result := not FireEvent(BookModule, 'Workbook_BeforeSave', 4, ActiveSheet, g, 1);
+end;
+
+function TMainForm.EventBeforeClose: Boolean;
+var
+  g: TRange;
+begin
+  g := NormRange(1, 1, 1, 1);
+  Result := not FireEvent(BookModule, 'Workbook_BeforeClose', 5, ActiveSheet, g, 0);
+  if Result and (AutoModule('Auto_Close') <> '') then FireEvent(AutoModule('Auto_Close'), 'Auto_Close', 0, ActiveSheet, g);
+end;
+
 procedure TMainForm.RunMacroNamed(host: TGuiMacroHost; runner: TVbaRunner; const full, title: string);
 var
   i: Integer;
@@ -6381,6 +6721,7 @@ begin
   FCompleteFor := ed;
   Application.RemoveAsyncCalls(Self);
   Application.QueueAsyncCall(@LookComplete, 0);
+  if FEventsQueued then Application.QueueAsyncCall(@RunEvents, 0);      { which that took away too }
 end;
 
 const
@@ -8307,6 +8648,7 @@ begin
   Touch;
   UpdateBar;
   UpdateStatus;
+  QueueEvent(meChange, FGrid.Selection);
 end;
 
 procedure TMainForm.GridClear(Sender: TObject);
@@ -8518,6 +8860,11 @@ var
   txt: TStringList;
 begin
   Result := False;
+  if not EventBeforeSave(asNew or (FFile = '')) then
+  begin
+    FStatus.RightText := 'Not saved: a macro of the workbook cancelled it';
+    Exit;
+  end;
   fn := FFile;
   if asNew or (fn = '') or (LowerCase(ExtractFileExt(fn)) = '.wk1') then
   begin
@@ -8724,6 +9071,7 @@ begin
     end;
     book.Activate;
     SetDocument(book, fn);
+    QueueEvent(meOpen, Rect(0, 0, 0, 0));
     DropSources(fn);
     RefreshLinks;
     UpdateTitle;
@@ -8749,7 +9097,7 @@ procedure TMainForm.DoOpen;
 var
   d: TOpenDialog;
 begin
-  if FSingle and not Confirm then Exit;
+  if FSingle and not (EventBeforeClose and Confirm) then Exit;
   d := TOpenDialog.Create(Self);
   try
     d.Filter := 'Spreadsheets (*.ods;*.xlsx;*.xlsm;*.csv;*.tsv;*.txt)|*.ods;*.xlsx;*.xlsm;*.csv;*.tsv;*.txt|All files|*';
@@ -8764,15 +9112,15 @@ procedure TMainForm.CloseQuery(Sender: TObject; var CanClose: Boolean);
 var
   i: Integer;
 begin
-  CanClose := Confirm;
+  CanClose := EventBeforeClose and Confirm;
   { then each of the others that has changes, shown while it is asked about }
   i := 0;
   while CanClose and (i < FDocs.Count) do
   begin
-    if (i <> FDoc) and TDocState(FDocs[i]).Modified then
+    if (i <> FDoc) and (TDocState(FDocs[i]).Modified or (TDocState(FDocs[i]).Events = 1)) then
     begin
       SelectDocument(i);
-      CanClose := Confirm;
+      CanClose := EventBeforeClose and Confirm;
     end;
     Inc(i);
   end;
@@ -8816,7 +9164,7 @@ begin
     cmHideDetail: FoldDetail(True);
     cmShowDetail: FoldDetail(False);
     cmNew:
-      if FSingle then begin if Confirm then NewDocument; end
+      if FSingle then begin if EventBeforeClose and Confirm then NewDocument; end
       else
       begin
         AddDocumentSlot;
@@ -9031,6 +9379,7 @@ begin
         MessageDlg(AppName_, 'The colours change the next time the program starts.', mtInformation, [mbOK], 0);
       end;
   end;
+  if Cmd in [cmPaste, cmPasteSpecial, cmPasteValues, cmCut] then QueueEvent(meChange, FGrid.Selection);
   if (Cmd in [cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight, cmFreeze, cmUnfreeze, cmWrap, cmBorderBox, cmBorderNone, cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtMoney, cmFmtDate, cmFmtTime, cmCopy, cmPaste, cmPasteSpecial, cmPasteValues, cmClearFormats, cmCut, cmClear]) and not FGrid.Editing then FGrid.SetFocus;
   except
     on EAbort do ;      { refused: the message is on the status bar }
