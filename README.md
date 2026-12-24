@@ -344,7 +344,8 @@ a message beside the cell while it is selected, also without any limit (Any valu
 that is refused. Saved in ODS and XLSX.
 
 Opening an XLSX file says what it holds that mkcalc does not keep or cannot use, so that the original is not saved over
-without knowing. Comments (as cell notes), hidden rows and columns, and AutoFilter choices (one or several values, or
+without knowing. Text rotation, shrink to fit, pattern and gradient fills, diagonal borders, double underlines, superscripts and the
+file's title and author are not shown but are saved back. Comments (as cell notes), hidden rows and columns, and AutoFilter choices (one or several values, or
 one comparison) are kept. Links, pictures, shapes, and names that are not cells are neither shown nor usable here, but are held while the file
 is open and written back when you save as XLSX (they move with rows and columns); saving as another format asks first.
 Macros are
