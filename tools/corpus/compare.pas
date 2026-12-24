@@ -143,6 +143,8 @@ var
   f: TStringList;
   i: Integer;
   sh: TSheet;
+  cell: TCell;
+  x, y: Double;
 begin
   f := TStringList.Create;
   f.Delimiter := #9;
@@ -154,6 +156,9 @@ begin
     if f.Count < 4 then continue;
     sh := SheetCalled(Plain(f[0]));
     if sh = nil then continue;
+    { a workbook counting from 1904 has its dates moved to the usual count when loaded: what Excel read is the same day }
+    cell := sh.Find(StrToInt(f[1]), StrToInt(f[2]));
+    if (cell <> nil) and TryStrToFloat(cell.Raw, x) and TryStrToFloat(f[3], y) and (Abs(x - y - 1462) < 1e-6) then continue;
     sh.Put(StrToInt(f[1]), StrToInt(f[2]), f[3]);
   end;
   f.Free;
