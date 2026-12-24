@@ -12,7 +12,7 @@ function CondListDialog(Owner: TComponent; sh: TSheet; const Sel: TRange): Boole
 
 implementation
 
-uses uCondFmt, uHelper, uLimits, uFormula;
+uses uCondFmt, uHelper, uLimits, uFormula, uMacroDlg;
 
 type
   TLook = record
@@ -246,6 +246,12 @@ var
   i: Integer;
   g: TRange;
 begin
+  if q.Op = coKept then
+  begin
+    MessageForm(Owner, 'Conditional Formatting', 'This rule comes from the Excel file and cannot be shown or changed here.' +
+      LineEnding + 'It is saved back to .xlsx as it was; it can be removed.', ['OK']);
+    Exit(False);
+  end;
   Result := False;
   f := TRuleForm.CreateNew(Owner);
   try
