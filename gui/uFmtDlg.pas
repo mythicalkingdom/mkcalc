@@ -11,7 +11,7 @@ uses
 function FormatDialog(Owner: TComponent; var st: TCellStyle): Boolean;
 
 const
-  FormatCodes: array[0..17] of record Name, Code: string end = (
+  FormatCodes: array[0..18] of record Name, Code: string end = (
     (Name: 'General'; Code: ''),
     (Name: 'Whole number'; Code: '0'),
     (Name: 'Number'; Code: '0.00'),
@@ -21,6 +21,7 @@ const
     (Name: 'Negatives in brackets'; Code: '#,##0.00;(#,##0.00)'),
     (Name: 'Currency'; Code: '$#,##0.00'),
     (Name: 'Currency, negatives in red'; Code: '$#,##0.00;[Red]-$#,##0.00'),
+    (Name: 'Accounting'; Code: '_("$"* #,##0.00_);_("$"* \(#,##0.00\);_("$"* "-"??_);_(@_)'),
     (Name: 'Percent'; Code: '0%'),
     (Name: 'Percent, decimals'; Code: '0.00%'),
     (Name: 'Scientific'; Code: '0.00E+00'),
