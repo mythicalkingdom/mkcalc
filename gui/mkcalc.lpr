@@ -788,6 +788,48 @@ begin
 end;
 
 { a cut to another sheet or workbook: formulas follow, as with a move on one sheet }
+{ a copied block pasted onto a larger selection fills it, as in Excel }
+procedure TileChecks;
+
+  procedure Sel(r1, c1, r2, c2: Integer);
+  begin
+    MainForm.Grid.SelectCell(r1, c1);
+    MainForm.Grid.SelectCell(r2, c2, True);
+  end;
+
+  function At(r, c: Integer): string;
+  begin
+    Result := MainForm.Grid.Model.CellText(r, c);
+  end;
+
+begin
+  MainForm.Run(cmNew);
+  Put(0, 0, '1');
+  Put(0, 1, '=A1*10');
+  MainForm.Grid.SelectCell(0, 0);
+  Sel(0, 0, 0, 1);
+  MainForm.Run(cmCopy);
+  Sel(5, 1, 2, 0);              { dragged upwards: the paste still starts at the top left }
+  MainForm.Run(cmPaste);
+  Check((At(2, 0) = '1') and (At(5, 0) = '1') and (At(3, 1) = '10') and (At(5, 1) = '10'), 'paste fills the selection');
+  Check(At(6, 0) = '', 'and no further');
+  MainForm.Run(cmUndo);
+  Check((At(2, 0) = '') and (At(5, 1) = ''), 'one undo takes it all back');
+  Sel(8, 0, 10, 2);             { not a whole number of blocks: once }
+  MainForm.Run(cmPaste);
+  Check((At(8, 0) = '1') and (At(9, 0) = ''), 'a selection that does not fit gets one copy');
+  { onto a selection that holds the source }
+  Sel(0, 0, 0, 0);
+  MainForm.Run(cmCopy);
+  Sel(0, 0, 3, 0);
+  MainForm.Run(cmPaste);
+  Check((At(0, 0) = '1') and (At(3, 0) = '1'), 'the source may be part of the target');
+  Clipboard.AsText := 'pear' + #10;       { one value from another program }
+  Sel(12, 0, 13, 1);
+  MainForm.Run(cmPaste);
+  Check((At(12, 0) = 'pear') and (At(13, 1) = 'pear') and (At(14, 0) = ''), 'one value from elsewhere fills the selection');
+end;
+
 procedure FormatChecks;
 var
   sh: TSheet;
@@ -1074,6 +1116,7 @@ begin
   Check(sh.Layout.RowHidden(2), 'a height of 0 hides the row');
   MainForm.Run(cmNew);
   FormatChecks;
+  TileChecks;
 end;
 
 procedure CutChecks;

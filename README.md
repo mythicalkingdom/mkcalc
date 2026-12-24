@@ -59,6 +59,7 @@ formulas instead of results, Ctrl+Shift+L switches the AutoFilter, and Ctrl+Shif
 
 Drag the selection by its edge to move it (formulas that use the cells follow), or with Ctrl to copy it. The Paint button is the
 format painter: select what looks right, click it, then select where that look should go. Paste Special can paste column widths.
+Pasting a copied block onto a selection that holds it a whole number of times fills the selection.
 
 ## Build
 

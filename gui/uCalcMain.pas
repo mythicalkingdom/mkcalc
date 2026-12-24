@@ -325,6 +325,7 @@ type
     procedure CopySelection(cut: Boolean);
     procedure PasteClipboard;
     procedure PasteInternal;
+    procedure PasteTiles(h, w: Integer; out r, c, down, across: Integer);
     procedure GiveTexts(const texts: TNewTexts);
     function ClipBook(out book: TWorkbook; out fileName: string): Boolean;
     function ClipElsewhere: Boolean;
@@ -3997,23 +3998,50 @@ begin
   UpdateBar;
 end;
 
+{ where a copied block of h x w goes: the top left of the selection, repeated to fill a selection that holds it a whole
+  number of times }
+procedure TMainForm.PasteTiles(h, w: Integer; out r, c, down, across: Integer);
+var
+  sel: TRect;
+  sh, sw: Integer;
+begin
+  sel := Trimmed(FGrid.Selection, 1);
+  r := sel.Top + 1;
+  c := sel.Left + 1;
+  sh := sel.Bottom - sel.Top + 1;
+  sw := sel.Right - sel.Left + 1;
+  down := 1;
+  across := 1;
+  if (h > 0) and (w > 0) and (sh mod h = 0) and (sw mod w = 0) and (Int64(sh) * sw <= 500000) then
+  begin
+    down := sh div h;
+    across := sw div w;
+  end;
+end;
+
 procedure TMainForm.PasteInternal;
 var
-  r, c, i, j, h, w: Integer;
+  r, c, i, j, h, w, down, across, ty, tx, tr, tc, pass: Integer;
   msg: string;
   st: array of Word;
+  whole: TRange;
+  over: Boolean;
 begin
-  r := FGrid.Row + 1;
-  c := FGrid.Col + 1;
   h := FClipRange.R2 - FClipRange.R1 + 1;
   w := FClipRange.C2 - FClipRange.C1 + 1;
+  PasteTiles(h, w, r, c, down, across);
+  if FClipCut then begin down := 1; across := 1; end;     { (moved cells go to one place) }
+  whole := NormRange(r, c, r + down * h - 1, c + across * w - 1);
   if ClipElsewhere then
   begin
     i := PasteAcross('Paste', r, c, False, True, True, False);
     if i > 0 then FStatus.RightText := IntToStr(i) + ' formulas were pasted as values: save the workbook they came from to link to it';
     Exit;
   end;
-  msg := CarryRefusal(FClipSheet, FClipRange, ActiveSheet, r, c, False, FClipCut);
+  msg := '';
+  for ty := 0 to down - 1 do
+    for tx := 0 to across - 1 do
+      if msg = '' then msg := CarryRefusal(FClipSheet, FClipRange, ActiveSheet, r + ty * h, c + tx * w, False, FClipCut);
   if msg <> '' then begin MessageDlg('Paste', msg + '.', mtInformation, [mbOK], 0); Exit; end;
   if FClipCut and (FClipSheet = ActiveSheet) then
   begin
@@ -4030,10 +4058,10 @@ begin
   else
   begin
     { an area kept for Undo holds cells and looks only: merged areas and rules need the sheet whole }
-    if HasCarried(FClipSheet, FClipRange) or HasCarried(ActiveSheet, NormRange(r, c, r + h - 1, c + w - 1)) then
+    if HasCarried(FClipSheet, FClipRange) or HasCarried(ActiveSheet, whole) then
       RememberAll('Paste')
     else
-      Remember('Paste', r - 1, c - 1, r - 2 + h, c - 2 + w);
+      Remember('Paste', r - 1, c - 1, whole.R2 - 1, whole.C2 - 1);
   end;
   SetLength(st, h * w);
   for i := 0 to h - 1 do
@@ -4044,14 +4072,29 @@ begin
     msg := MoveToSheet(FClipSheet, FClipRange, ActiveSheet, r, c, FBook)
   else
   begin
-    msg := CopyBetween(FClipSheet, FClipRange, ActiveSheet, r, c, False, False);
-    if msg = '' then
-      for i := 0 to h - 1 do
-        for j := 0 to w - 1 do ActiveSheet.Layout.SetStyleIndex(r + i, c + j, st[i * w + j]);
+    msg := '';
+    { a block that lies over what was copied is written last, so that the others still find it as it was }
+    for pass := 0 to 1 do
+      for ty := 0 to down - 1 do
+        for tx := 0 to across - 1 do
+        begin
+          tr := r + ty * h;
+          tc := c + tx * w;
+          over := (FClipSheet = ActiveSheet) and (tr <= FClipRange.R2) and (tr + h - 1 >= FClipRange.R1) and
+                  (tc <= FClipRange.C2) and (tc + w - 1 >= FClipRange.C1);
+          if (over <> (pass = 1)) or (msg <> '') then Continue;
+          msg := CopyBetween(FClipSheet, FClipRange, ActiveSheet, tr, tc, False, False);
+          if msg = '' then
+          begin
+            for i := 0 to h - 1 do
+              for j := 0 to w - 1 do ActiveSheet.Layout.SetStyleIndex(tr + i, tc + j, st[i * w + j]);
+            CarryExtras(FClipSheet, FClipRange, ActiveSheet, tr, tc, False, False, CarryAll);
+          end;
+        end;
   end;
   if msg <> '' then begin MessageDlg('Paste', msg, mtInformation, [mbOK], 0); Exit; end;
-  if not (FClipCut and (FClipSheet <> ActiveSheet)) then     { (those went with the cells) }
-    CarryExtras(FClipSheet, FClipRange, ActiveSheet, r, c, False, FClipCut, CarryAll);
+  if FClipCut and (FClipSheet = ActiveSheet) then     { (to another sheet, they went with the cells) }
+    CarryExtras(FClipSheet, FClipRange, ActiveSheet, r, c, False, True, CarryAll);
   if FClipCut then FClipSheet := nil;
   FCalc.Recalc;
   Model.Changed;
@@ -4082,6 +4125,7 @@ var
   msg: string;
   one, into: TRange;
   carry: TCarry;
+  down, across, ty, tx, r0, c0: Integer;
 begin
   r := FGrid.Row + 1;
   if what = pwWidths then
@@ -4098,41 +4142,50 @@ begin
     Exit;
   end;
   if (FClipSheet = nil) or (FBook.IndexOf(FClipSheet) < 0) then Exit;
-  c := FGrid.Col + 1;
   h := FClipRange.R2 - FClipRange.R1 + 1;
   w := FClipRange.C2 - FClipRange.C1 + 1;
   if tr then begin rh := w; rw := h; end else begin rh := h; rw := w; end;
+  PasteTiles(rh, rw, r, c, down, across);
   if (r + rh - 1 > MaxRow) or (c + rw - 1 > MaxCol) then begin FStatus.RightText := 'That does not fit on the sheet'; Exit; end;
   carry := [];
   if what = pwAll then carry := CarryAll;
   if what = pwFormats then carry := CarryLooks;
-  into := NormRange(r, c, r + rh - 1, c + rw - 1);
-  if carry <> [] then
-  begin
-    msg := CarryRefusal(FClipSheet, FClipRange, ActiveSheet, r, c, tr, False);
-    if msg <> '' then begin MessageDlg('Paste Special', msg + '.', mtInformation, [mbOK], 0); Exit; end;
-  end;
-  if (carry <> []) and (HasCarried(FClipSheet, FClipRange) or HasCarried(ActiveSheet, into)) then RememberAll('Paste Special')
-  else Remember('Paste Special', r - 1, c - 1, r - 2 + rh, c - 2 + rw);
+  into := NormRange(r, c, r + down * rh - 1, c + across * rw - 1);
   msg := '';
-  for i := 0 to h - 1 do
-    for j := 0 to w - 1 do
+  if carry <> [] then
+    for ty := 0 to down - 1 do
+      for tx := 0 to across - 1 do
+        if msg = '' then msg := CarryRefusal(FClipSheet, FClipRange, ActiveSheet, r + ty * rh, c + tx * rw, tr, False);
+  if msg <> '' then begin MessageDlg('Paste Special', msg + '.', mtInformation, [mbOK], 0); Exit; end;
+  if (carry <> []) and (HasCarried(FClipSheet, FClipRange) or HasCarried(ActiveSheet, into)) then RememberAll('Paste Special')
+  else Remember('Paste Special', r - 1, c - 1, into.R2 - 1, into.C2 - 1);
+  r0 := r;
+  c0 := c;
+  for ty := 0 to down - 1 do
+    for tx := 0 to across - 1 do
     begin
-      one := NormRange(FClipRange.R1 + i, FClipRange.C1 + j, FClipRange.R1 + i, FClipRange.C1 + j);
-      if what <> pwFormats then
-      begin
-        if tr then msg := CopyBetween(FClipSheet, one, ActiveSheet, r + j, c + i, what = pwValues, False)
-        else msg := CopyBetween(FClipSheet, one, ActiveSheet, r + i, c + j, what = pwValues, False);
-        if msg <> '' then Break;
-      end;
-      if what in [pwAll, pwFormats] then
-      begin
-        if tr then ActiveSheet.Layout.SetStyleIndex(r + j, c + i, FClipSheet.Layout.StyleIndex(one.R1, one.C1))
-        else ActiveSheet.Layout.SetStyleIndex(r + i, c + j, FClipSheet.Layout.StyleIndex(one.R1, one.C1));
-      end;
+      r := r0 + ty * rh;
+      c := c0 + tx * rw;
+      for i := 0 to h - 1 do
+        for j := 0 to w - 1 do
+        begin
+          if msg <> '' then Break;
+          one := NormRange(FClipRange.R1 + i, FClipRange.C1 + j, FClipRange.R1 + i, FClipRange.C1 + j);
+          if what <> pwFormats then
+          begin
+            if tr then msg := CopyBetween(FClipSheet, one, ActiveSheet, r + j, c + i, what = pwValues, False)
+            else msg := CopyBetween(FClipSheet, one, ActiveSheet, r + i, c + j, what = pwValues, False);
+            if msg <> '' then Break;
+          end;
+          if what in [pwAll, pwFormats] then
+          begin
+            if tr then ActiveSheet.Layout.SetStyleIndex(r + j, c + i, FClipSheet.Layout.StyleIndex(one.R1, one.C1))
+            else ActiveSheet.Layout.SetStyleIndex(r + i, c + j, FClipSheet.Layout.StyleIndex(one.R1, one.C1));
+          end;
+        end;
+      if (msg = '') and (carry <> []) then CarryExtras(FClipSheet, FClipRange, ActiveSheet, r, c, tr, False, carry);
     end;
   if msg <> '' then begin MessageDlg('Paste Special', msg, mtInformation, [mbOK], 0); Exit; end;
-  if carry <> [] then CarryExtras(FClipSheet, FClipRange, ActiveSheet, r, c, tr, False, carry);
   FCalc.Recalc;
   Model.Changed;
   Touch;
@@ -4142,7 +4195,7 @@ end;
 procedure TMainForm.PasteClipboard;
 var
   book: TWorkbook;
-  fn, txt: string;
+  fn, txt, one: string;
   opt: TCsvOptions;
   n, nr, nc, i, j, k, p: Integer;
 begin
@@ -4177,6 +4230,28 @@ begin
       if txt[i] = #9 then Inc(k);
     nc := Max(nc, k);
     p := j + 1;
+  end;
+  { one value onto a selection fills it }
+  one := txt;
+  while (one <> '') and (one[Length(one)] in [#10, #13]) do SetLength(one, Length(one) - 1);
+  if (Pos(#9, one) = 0) and (Pos(#10, one) = 0) then
+  begin
+    PasteTiles(1, 1, nr, nc, i, j);
+    if (i > 1) or (j > 1) then
+    begin
+      Remember('Paste', nr - 1, nc - 1, nr + i - 2, nc + j - 2);
+      n := 0;
+      for k := 0 to i - 1 do
+        for p := 0 to j - 1 do Inc(n, PasteText(ActiveSheet, nr + k, nc + p, one, opt));
+      FCalc.RecalcChanged;
+      Model.Changed;
+      if n > 0 then Touch;
+      UpdateBar;
+      Exit;
+    end;
+    nr := 1;
+    nc := 1;
+    if txt <> one then nr := 2;
   end;
   Remember('Paste', FGrid.Row, FGrid.Col, FGrid.Row + nr - 1, FGrid.Col + nc - 1);
   n := PasteText(ActiveSheet, FGrid.Row + 1, FGrid.Col + 1, txt, opt);
