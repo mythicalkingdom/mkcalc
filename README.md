@@ -242,6 +242,13 @@ Type one or two examples in a column beside your data (a first name next to each
 first or last letters of the other columns, joined with whatever fixed text the examples have. It finds simple patterns
 only; check what it filled, and Undo takes it back.
 
+## Spelling
+
+**Data > Spelling...** (F7) goes through the text of the selection, or of the whole sheet when one cell is selected, and
+asks about each word that is not in the dictionary: change it (once or everywhere), ignore it, or add it to your own
+words. It uses the hunspell library and dictionary of the system (the packages `libhunspell-1.7-0` and
+`hunspell-en-us`, or the dictionary of your language).
+
 ## Pivot tables
 
 Put the cursor in a block of data with a row of headings and choose **Insert > Pivot Table**. Put fields in *Rows*,

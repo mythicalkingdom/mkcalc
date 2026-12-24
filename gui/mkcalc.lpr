@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, uTable, uTableDlg, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFlat, uNumFmt, uComplete, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, BGRABitmap, BGRABitmapTypes;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFlat, uNumFmt, uComplete, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, uSpellDlg, BGRABitmap, BGRABitmapTypes;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -44,6 +44,25 @@ var
   ci: Integer;
   AboutShot: TAboutShot;
   ValStub: TValStub;
+
+type
+  { answers the Spelling window in a test }
+  TTestSpeller = class
+    function Ask(const word: string; suggestions: TStrings; out change: string): TSpellAnswer;
+  end;
+
+var
+  Speller: TTestSpeller;
+  Said: string;
+
+function TTestSpeller.Ask(const word: string; suggestions: TStrings; out change: string): TSpellAnswer;
+begin
+  Said := Said + word + ';';
+  change := '';
+  if word = 'recieved' then begin change := 'received'; exit(saReplaceAll); end;
+  if word = 'paymnt' then begin change := 'payment'; exit(saReplace); end;
+  Result := saIgnore;
+end;
 
 procedure Check(c: Boolean; const w: string);
 begin
@@ -878,6 +897,7 @@ end;
 { protected sheets, grouped rows and dragged sheet tabs }
 procedure OutlineChecks;
 var
+  Msg: string;
   Convert: TBGRABitmap;
   pr, pc, pdx, pdy, pw, ph: Integer;
   lay: TSheetLayout;
@@ -1077,6 +1097,23 @@ begin
   Check((At(2, 1) = 'Mary') and (At(3, 1) = 'Al') and (At(0, 1) = 'First'), 'flash fill: ' + At(2, 1) + ' ' + At(3, 1));
   MainForm.Run(cmUndo);
   Check(At(2, 1) = '', 'and undone');
+
+  { spelling, when the library is there }
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, 'A recieved paymnt'); Put(1, 0, 'recieved twice, Xqzed'); Put(2, 0, '=1+1'); Put(3, 0, 'ACME a@b.com X12');
+  MainForm.Grid.SelectCell(0, 0);
+  if Speller = nil then Speller := TTestSpeller.Create;
+  MainForm.OnAskSpelling := @Speller.Ask;
+  Said := '';
+  Msg := MainForm.CheckSpelling;
+  MainForm.OnAskSpelling := nil;
+  if Pos('needs', Msg) = 0 then
+  begin
+    Check(Said = 'recieved;paymnt;Xqzed;', 'the words asked about: ' + Said);
+    Check((At(0, 0) = 'A received payment') and (At(1, 0) = 'received twice, Xqzed'), 'corrected: ' + At(0, 0) + ' / ' + At(1, 0));
+    MainForm.Run(cmUndo);
+    Check(At(0, 0) = 'A recieved paymnt', 'and undone: ' + At(0, 0));
+  end;
 
   { goal seek and subtotals }
   MainForm.Run(cmInsertSheet);

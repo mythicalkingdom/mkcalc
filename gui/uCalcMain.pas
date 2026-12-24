@@ -5,6 +5,7 @@ unit uCalcMain;
 interface
 
 uses
+  uSpell, uSpellDlg,
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
   uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uProtect, uComplete, uDataTools, uLinkDlg, LCLIntf, uWhatIf, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
 
@@ -27,7 +28,9 @@ type
           cmTabColor, cmProtect, cmUnprotect, cmGroup, cmUngroup, cmHideDetail, cmShowDetail,
           cmClearFormats, cmPasteValues,
           cmGridlines, cmPageBreak, cmNoPageBreak, cmInsertCopied, cmGoalSeek, cmSubtotals,
-          cmLink, cmOpenLink, cmRemoveLink, cmTracePrec, cmTraceDeps, cmTraceClear, cmPicture, cmFlashFill);
+          cmLink, cmOpenLink, cmRemoveLink, cmTracePrec, cmTraceDeps, cmTraceClear, cmPicture, cmFlashFill, cmSpelling);
+
+  TAskSpelling = function(const word: string; suggestions: TStrings; out change: string): TSpellAnswer of object;
 
   { a file that was read for its values only, because a formula names it and it is not open }
   TSourceBook = class
@@ -129,6 +132,7 @@ type
     FFindForm: TFindForm;
     FBook: TWorkbook;
     { the cell whose arrows are showing, and how many steps out they go }
+    FSpeller: TSpeller;
     FPicClip: TKeptItem;       { the picture copied last, when it was a picture and not a chart (Xml '' : none) }
     FTraceSheet: TSheet;
     FTraceR, FTraceC, FTraceDepth: Integer;
@@ -356,6 +360,7 @@ type
     procedure ClearTrace;
     procedure DoInsertPicture;
     procedure DoFlashFill;
+    procedure DoSpelling;
     procedure CopyPicture(n: Integer);
     procedure PasteKeptPicture;
     procedure AddPicture(const k: TKeptItem; const what: string);
@@ -448,6 +453,11 @@ type
     procedure MergeCells(merge, ask: Boolean);
     { '' when the picture of the file is now on the sheet, else why not }
     function FlashFillColumn: string;
+  public
+    { set by tests in place of the window }
+    OnAskSpelling: TAskSpelling;
+  public
+    function CheckSpelling: string;
     function InsertPictureFile(const fn: string): string;
     function GoalSeek(const setCell, target, changeCell: string): string;
     { the address of the link on the cell of the cursor ('#...' a place in this workbook); '' none }
@@ -682,6 +692,7 @@ begin
   uEditOps.RefsMoved := nil;
   for i := 0 to FSteps.Count - 1 do TObject(FSteps[i]).Free;
   FSteps.Free;
+  FSpeller.Free;
   FPending.Free;
   FFuncs.Free;
   inherited Destroy;
@@ -939,6 +950,7 @@ begin
   Item('Remove Duplicates...', cmRemoveDups);
   Item('Text to Columns...', cmTextColumns);
   Item('Flash Fill', cmFlashFill, VK_E, [ssCtrl]);
+  Item('Spelling...', cmSpelling, VK_F7);
   Item('Subtotals...', cmSubtotals);
   Item('Goal Seek...', cmGoalSeek);
   FMenu.AddSep;
@@ -4260,6 +4272,161 @@ var
 begin
   msg := FlashFillColumn;
   if msg <> '' then FStatus.RightText := msg;
+  FGrid.SetFocus;
+end;
+
+type
+  PSpellCells = ^TSpellCells;
+  TSpellCells = record
+    Area: TRange;
+    Keys: array of Int64;       { row and column of each text cell, in no order }
+    Count: Integer;
+  end;
+
+procedure GatherText(cell: TCell; data: Pointer);
+var
+  p: PSpellCells;
+begin
+  p := PSpellCells(data);
+  { text is a cell that begins with a label mark }
+  if (cell.Formula <> nil) or (cell.Raw = '') or not (cell.Raw[1] in ['''', '"', '^']) then exit;
+  if (cell.Row < p^.Area.R1) or (cell.Row > p^.Area.R2) or (cell.Col < p^.Area.C1) or (cell.Col > p^.Area.C2) then exit;
+  if p^.Count >= Length(p^.Keys) then SetLength(p^.Keys, p^.Count * 2 + 64);
+  p^.Keys[p^.Count] := (Int64(cell.Row) shl 20) or cell.Col;
+  Inc(p^.Count);
+end;
+
+procedure SortKeys(var a: array of Int64; lo, hi: Integer);
+var
+  i, j: Integer;
+  m, t: Int64;
+begin
+  i := lo; j := hi; m := a[(lo + hi) div 2];
+  repeat
+    while a[i] < m do Inc(i);
+    while a[j] > m do Dec(j);
+    if i <= j then
+    begin
+      t := a[i]; a[i] := a[j]; a[j] := t;
+      Inc(i); Dec(j);
+    end;
+  until i > j;
+  if lo < j then SortKeys(a, lo, j);
+  if i < hi then SortKeys(a, i, hi);
+end;
+
+{ Data > Spelling: the text cells of the selection, or of the whole sheet when one cell is selected.  Returns what to
+  say at the end. }
+function TMainForm.CheckSpelling: string;
+var
+  sel: TRect;
+  cells: TSpellCells;
+  i, k, r, c, shift, asked, fixed: Integer;
+  words: TSpellWords;
+  cell: TCell;
+  text_, change, word: string;
+  answer: TSpellAnswer;
+  list, always: TStringList;
+  kept: Boolean;
+  mark: Char;
+  fmt: TCellFormat;
+
+  procedure Replace_(const with_: string);
+  begin
+    if not kept then
+    begin
+      RememberAll('Spelling');
+      kept := True;
+    end;
+    text_ := Copy(text_, 1, words[k].Start + shift - 1) + with_ + Copy(text_, words[k].Start + shift + words[k].Len, MaxInt);
+    Inc(shift, Length(with_) - words[k].Len);
+    cell := ActiveSheet.Find(r, c);
+    mark := cell.Raw[1];
+    fmt := cell.Fmt;
+    ActiveSheet.Put(r, c, mark + text_).Fmt := fmt;
+    Inc(fixed);
+  end;
+
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  if FSpeller = nil then FSpeller := TSpeller.Create(IncludeTrailingPathDelimiter(QueryDir) + 'words.txt');
+  Result := FSpeller.Open;
+  if Result <> '' then exit;
+  sel := Trimmed(FGrid.Selection);
+  cells := Default(TSpellCells);
+  if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then cells.Area := NormRange(1, 1, MaxRow, MaxCol)
+  else cells.Area := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
+  ActiveSheet.EachCell(@GatherText, @cells);
+  if cells.Count > 1 then SortKeys(cells.Keys, 0, cells.Count - 1);
+  asked := 0;
+  fixed := 0;
+  kept := False;
+  list := TStringList.Create;
+  always := TStringList.Create;          { word=what it is always fixed to }
+  always.CaseSensitive := True;
+  try
+    for i := 0 to cells.Count - 1 do
+    begin
+      r := Integer(cells.Keys[i] shr 20);
+      c := Integer(cells.Keys[i] and $FFFFF);
+      cell := ActiveSheet.Find(r, c);
+      if (cell = nil) or (ActiveSheet.Layout.IsProtected and not ActiveSheet.Layout.StyleOf(r, c).Unlocked) then continue;
+      text_ := Copy(cell.Raw, 2, MaxInt);
+      words := SpellWords(text_);
+      shift := 0;
+      for k := 0 to High(words) do
+      begin
+        word := words[k].Text;
+        if always.IndexOfName(word) >= 0 then
+        begin
+          Replace_(always.Values[word]);
+          continue;
+        end;
+        if FSpeller.Good(word) then continue;
+        FSpeller.Suggest(word, list);
+        Inc(asked);
+        if Assigned(OnAskSpelling) then answer := OnAskSpelling(word, list, change)
+        else
+        begin
+          FGrid.SelectCell(r - 1, c - 1);
+          answer := SpellDialog(Self, word, CellAddress(r - 1, c - 1), text_, list, change);
+        end;
+        case answer of
+          saClose: exit('Spelling stopped');
+          saIgnoreAll: FSpeller.IgnoreAll(word);
+          saAdd: FSpeller.Add(word);
+          saReplace: Replace_(change);
+          saReplaceAll:
+            begin
+              always.Add(word + '=' + change);
+              Replace_(change);
+            end;
+        end;
+      end;
+    end;
+    if asked = 0 then Result := 'No spelling mistakes found'
+    else Result := 'Spelling checked: ' + IntToStr(fixed) + ' changed';
+  finally
+    list.Free;
+    always.Free;
+    if fixed > 0 then
+    begin
+      FCalc.Recalc;
+      Model.Changed;
+      Touch;
+      UpdateBar;
+    end;
+  end;
+end;
+
+procedure TMainForm.DoSpelling;
+var
+  msg: string;
+begin
+  msg := CheckSpelling;
+  UpdateStatus;
+  if (Pos('needs', msg) > 0) or (Pos('cannot', msg) > 0) then MessageForm(Self, 'Spelling', msg, ['OK'])
+  else FStatus.RightText := msg;
   FGrid.SetFocus;
 end;
 
@@ -8189,6 +8356,7 @@ begin
     cmTraceClear: ClearTrace;
     cmPicture: DoInsertPicture;
     cmFlashFill: DoFlashFill;
+    cmSpelling: DoSpelling;
     cmLink: EditLink;
     cmOpenLink: FollowLink;
     cmRemoveLink: RemoveLink;
