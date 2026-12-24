@@ -878,6 +878,8 @@ end;
 { protected sheets, grouped rows and dragged sheet tabs }
 procedure OutlineChecks;
 var
+  Convert: TBGRABitmap;
+  pr, pc, pdx, pdy, pw, ph: Integer;
   lay: TSheetLayout;
   st: TCellStyle;
   mark: Integer;
@@ -1039,6 +1041,33 @@ begin
   Check(MainForm.Grid.ArrowCount = 3, 'asked again, a step further: ' + IntToStr(MainForm.Grid.ArrowCount));
   MainForm.Run(cmTraceClear);
   Check(MainForm.Grid.ArrowCount = 0, 'arrows removed');
+
+  { pictures: put in, moved, copied, undone, saved and read back }
+  MainForm.Run(cmInsertSheet);
+  Convert := TBGRABitmap.Create(120, 80, BGRA(155, 61, 61));
+  Convert.FillRect(20, 20, 100, 60, BGRA(61, 90, 138), dmSet);
+  Convert.SaveToFile(Dir + 'pic.png');
+  Convert.Free;
+  MainForm.Grid.SelectCell(1, 1);
+  Check(MainForm.InsertPictureFile(Dir + 'pic.png') = '', 'a picture inserted');
+  Check((MainForm.Grid.Model.ObjectCount = 1) and (MainForm.Grid.SelectedObject = 0), 'it is an object of the sheet');
+  MainForm.Grid.Model.ObjectPlace(0, pr, pc, pdx, pdy, pw, ph);
+  Check((pr = 1) and (pc = 1) and (pw = 120) and (ph = 80), Format('at its cell and size: %d %d %d %d', [pr, pc, pw, ph]));
+  MainForm.Grid.Model.SetObjectPlace(0, 4, 2, 0, 0, 60, 40);
+  MainForm.Grid.Model.ObjectPlace(0, pr, pc, pdx, pdy, pw, ph);
+  Check((pr = 4) and (pc = 2) and (pw = 60), 'moved and sized');
+  MainForm.Grid.SelectedObject := 0;
+  MainForm.Run(cmCopy);
+  MainForm.Grid.SelectedObject := -1;
+  MainForm.Grid.SelectCell(10, 1);
+  MainForm.Run(cmPaste);
+  Check(MainForm.Grid.Model.ObjectCount = 2, 'a copy of it pasted');
+  MainForm.Run(cmUndo);
+  Check(MainForm.Grid.Model.ObjectCount = 1, 'and undone');
+  Check(MainForm.WriteFile(Dir + 'pic.xlsx'), 'saved');
+  MainForm.OpenUser(Dir + 'pic.xlsx');
+  MainForm.SelectSheet(MainForm.Workbook.Count - 1);
+  Check(MainForm.Grid.Model.ObjectCount = 1, 'and read back: ' + IntToStr(MainForm.Grid.Model.ObjectCount));
 
   { goal seek and subtotals }
   MainForm.Run(cmInsertSheet);

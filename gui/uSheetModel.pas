@@ -82,7 +82,7 @@ function EditTextOf(sh: TSheet; r, c: Integer): string;
 
 implementation
 
-uses uArray, uTable, uFilter, uEditOps, Math, uLimits, uFormula, uCsv, uValidate, uTheme, uChartPaint, uNumFmt, uProtect;
+uses uArray, uTable, uFilter, uEditOps, Math, uLimits, uFormula, uCsv, uValidate, uTheme, uPictures, uChartPaint, uNumFmt, uProtect;
 
 function EditTextOf(sh: TSheet; r, c: Integer): string;
 var
@@ -140,13 +140,25 @@ end;
 { charts: the sheet keeps points, the grid pixels at 96 dpi }
 function TSheetModel.ObjectCount: Integer;
 begin
-  Result := FSheet.Layout.ChartCount;
+  { the charts, then the pictures }
+  Result := FSheet.Layout.ChartCount + PictureCount(FSheet.Layout);
 end;
 
 procedure TSheetModel.ObjectPlace(i: Integer; out r, c, dx, dy, w, h: Integer);
 var
   d: TChartDef;
+  row, col: Integer;
+  px, py, pw, ph: Double;
 begin
+  if i >= FSheet.Layout.ChartCount then
+  begin
+    PicturePlace(FSheet.Layout, FSheet.Layout.Kept[PictureIndex(FSheet.Layout, i - FSheet.Layout.ChartCount)], row, col, px, py, pw, ph);
+    r := row - 1;
+    c := col - 1;
+    dx := Round(ChartPx(px)); dy := Round(ChartPx(py));
+    w := Round(ChartPx(pw)); h := Round(ChartPx(ph));
+    exit;
+  end;
   d := FSheet.Layout.Chart(i);
   r := d.Row - 1;
   c := d.Col - 1;
@@ -161,6 +173,14 @@ var
   d: TChartDef;
 begin
   if Assigned(FOnBeforeObject) then FOnBeforeObject(Self);
+  if i >= FSheet.Layout.ChartCount then
+  begin
+    SetPicturePlace(FSheet.Layout.Kept[PictureIndex(FSheet.Layout, i - FSheet.Layout.ChartCount)], r + 1, c + 1,
+      dx * 72 / 96, dy * 72 / 96, w * 72 / 96, h * 72 / 96);
+    Changed;
+    if Assigned(FOnEdited) then FOnEdited(Self);
+    exit;
+  end;
   d := FSheet.Layout.Chart(i);
   d.Row := r + 1;
   d.Col := c + 1;
@@ -175,7 +195,10 @@ end;
 
 procedure TSheetModel.DrawObject(i: Integer; B: TBGRABitmap; const rc: TRect; scale: Double);
 begin
-  PaintChart(B, rc, scale, Book, FSheet, FSheet.Layout.Chart(i));
+  if i >= FSheet.Layout.ChartCount then
+    PaintPicture(B, rc, PictureData(FSheet.Layout.Kept[PictureIndex(FSheet.Layout, i - FSheet.Layout.ChartCount)]))
+  else
+    PaintChart(B, rc, scale, Book, FSheet, FSheet.Layout.Chart(i));
 end;
 
 function TSheetModel.RowCount: Integer;

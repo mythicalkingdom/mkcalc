@@ -12,6 +12,9 @@ procedure PaintChart(B: TBGRABitmap; const rc: TRect; scale: Double; book: TWork
 { a chart is d.W by d.H points: its size in pixels at 96 dpi }
 function ChartPx(points: Double): Double;
 
+{ a picture from the bytes of its file, stretched into rc; a grey box when the kind of file cannot be read }
+procedure PaintPicture(B: TBGRABitmap; const rc: TRect; const data: RawByteString);
+
 implementation
 
 uses Math, Graphics;
@@ -147,6 +150,52 @@ begin
   finally
     m.Free;
   end;
+end;
+
+var
+  { the pictures lately drawn, so that scrolling does not read them again }
+  Drawn: array[0..7] of record
+    Data: RawByteString;
+    Bmp: TBGRABitmap;
+  end;
+  NextDrawn: Integer = 0;
+
+procedure PaintPicture(B: TBGRABitmap; const rc: TRect; const data: RawByteString);
+var
+  i: Integer;
+  bmp: TBGRABitmap;
+  s: TStringStream;
+begin
+  bmp := nil;
+  for i := 0 to High(Drawn) do
+    if Pointer(Drawn[i].Data) = Pointer(data) then bmp := Drawn[i].Bmp;
+  if bmp = nil then
+  begin
+    s := TStringStream.Create(data);
+    try
+      try
+        bmp := TBGRABitmap.Create;
+        bmp.LoadFromStream(s);
+      except
+        FreeAndNil(bmp);
+      end;
+    finally
+      s.Free;
+    end;
+    if bmp <> nil then
+    begin
+      Drawn[NextDrawn].Bmp.Free;
+      Drawn[NextDrawn].Bmp := bmp;
+      Drawn[NextDrawn].Data := data;
+      NextDrawn := (NextDrawn + 1) mod Length(Drawn);
+    end;
+  end;
+  if (bmp = nil) or (bmp.Width = 0) then
+  begin
+    B.FillRect(rc.Left, rc.Top, rc.Right, rc.Bottom, BGRA(235, 235, 235), dmSet);
+    B.Rectangle(rc.Left, rc.Top, rc.Right, rc.Bottom, BGRA(150, 150, 150), dmSet);
+  end
+  else B.StretchPutImage(rc, bmp, dmDrawWithTransparency);
 end;
 
 end.

@@ -317,6 +317,12 @@ which line stopped it and why.
 * Not yet: forms and controls, events (nothing runs by itself), formulas that read another workbook. Page settings other than the
   print area and titles are left to the Print window.
 
+## Pictures
+
+**Insert > Picture...** puts a PNG or JPEG file on the sheet. Drag it to move it or by its corners to size it; Delete
+removes it, and Copy, Cut, Paste and Undo work on it. Pictures of Excel files are shown the same way. They are kept in
+`.xlsx` files, not yet in `.ods`.
+
 ## Charts
 
 Insert > Chart... makes a chart from a block of cells: column, bar, line, area, pie, scatter, column and line, doughnut,

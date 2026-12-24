@@ -27,7 +27,7 @@ type
           cmTabColor, cmProtect, cmUnprotect, cmGroup, cmUngroup, cmHideDetail, cmShowDetail,
           cmClearFormats, cmPasteValues,
           cmGridlines, cmPageBreak, cmNoPageBreak, cmInsertCopied, cmGoalSeek, cmSubtotals,
-          cmLink, cmOpenLink, cmRemoveLink, cmTracePrec, cmTraceDeps, cmTraceClear);
+          cmLink, cmOpenLink, cmRemoveLink, cmTracePrec, cmTraceDeps, cmTraceClear, cmPicture);
 
   { a file that was read for its values only, because a formula names it and it is not open }
   TSourceBook = class
@@ -129,6 +129,7 @@ type
     FFindForm: TFindForm;
     FBook: TWorkbook;
     { the cell whose arrows are showing, and how many steps out they go }
+    FPicClip: TKeptItem;       { the picture copied last, when it was a picture and not a chart (Xml '' : none) }
     FTraceSheet: TSheet;
     FTraceR, FTraceC, FTraceDepth: Integer;
     FTraceBack: Boolean;
@@ -353,6 +354,10 @@ type
     procedure DoGoalSeek;
     procedure DoTrace(precedents: Boolean);
     procedure ClearTrace;
+    procedure DoInsertPicture;
+    procedure CopyPicture(n: Integer);
+    procedure PasteKeptPicture;
+    procedure AddPicture(const k: TKeptItem; const what: string);
     function LinkHere: Integer;
     procedure EditLink;
     function GoToPlace(const place: string): Boolean;
@@ -440,6 +445,8 @@ type
     { merge: merges the selection and centres it (unmerges instead when it has merged cells already); asks before contents
       would be lost, when ask }
     procedure MergeCells(merge, ask: Boolean);
+    { '' when the picture of the file is now on the sheet, else why not }
+    function InsertPictureFile(const fn: string): string;
     function GoalSeek(const setCell, target, changeCell: string): string;
     { the address of the link on the cell of the cursor ('#...' a place in this workbook); '' none }
     function LinkAddress: string;
@@ -497,7 +504,7 @@ type
 
 implementation
 
-uses Process, uTrace, StrUtils, uFill, uLimits, uCsv, uOds, uXlsx, uNumFmt;
+uses Process, uTrace, uPictures, StrUtils, uFill, uLimits, uCsv, uOds, uXlsx, uNumFmt;
 
 const
   FontSizes: array[0..15] of Integer = (8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72);
@@ -837,6 +844,7 @@ begin
   Item('Cells, Shifting Right', cmInsertRight);
   Item('Sheet', cmInsertSheet);
   Item('Chart...', cmChart);
+  Item('Picture...', cmPicture);
   Item('Pivot Table...', cmPivot);
   Item('Table', cmTable, VK_T, [ssCtrl]);
   Item('Page Break', cmPageBreak);
@@ -7125,6 +7133,7 @@ procedure TMainForm.EditChart(Sender: TObject; Index: Integer);
 var
   d: TChartDef;
 begin
+  if Index >= ActiveSheet.Layout.ChartCount then exit;       { a picture has nothing to set }
   d := ActiveSheet.Layout.Chart(Index);
   if ChartDialog(Self, FBook, ActiveSheet, d, False) then
   begin
@@ -7138,10 +7147,18 @@ begin
 end;
 
 procedure TMainForm.DeleteChart(Sender: TObject; Index: Integer);
+var
+  i: Integer;
 begin
-  FUndo.RememberCharts('Delete chart', ActiveSheet);
+  if Index < ActiveSheet.Layout.ChartCount then FUndo.RememberCharts('Delete chart', ActiveSheet)
+  else FUndo.RememberCharts('Delete picture', ActiveSheet);
   FGrid.SelectedObject := -1;
-  ActiveSheet.Layout.DeleteChart(Index);
+  if Index < ActiveSheet.Layout.ChartCount then ActiveSheet.Layout.DeleteChart(Index)
+  else
+  begin
+    i := PictureIndex(ActiveSheet.Layout, Index - ActiveSheet.Layout.ChartCount);
+    if i >= 0 then Delete(ActiveSheet.Layout.Kept, i, 1);
+  end;
   Model.Changed;
   Touch;
 end;
@@ -7165,6 +7182,13 @@ var
   mark: TMemoryStream;
   w, h: Integer;
 begin
+  if Index >= ActiveSheet.Layout.ChartCount then
+  begin
+    CopyPicture(Index - ActiveSheet.Layout.ChartCount);
+    if Cut then DeleteChart(Self, Index);
+    Exit;
+  end;
+  FPicClip := Default(TKeptItem);
   d := ActiveSheet.Layout.Chart(Index);
   FChartClip := CopyChart(d);
   FHasChartClip := True;
@@ -7194,9 +7218,14 @@ var
   i: Integer;
   other: TChartDef;
 begin
+  if FPicClip.Xml <> '' then
+  begin
+    PasteKeptPicture;
+    Exit;
+  end;
   d := CopyChart(FChartClip);
   d.Name := ActiveSheet.Layout.NewChartName;
-  if FGrid.SelectedObject >= 0 then
+  if (FGrid.SelectedObject >= 0) and (FGrid.SelectedObject < ActiveSheet.Layout.ChartCount) then
   begin
     other := ActiveSheet.Layout.Chart(FGrid.SelectedObject);
     d.Row := other.Row; d.Col := other.Col;
@@ -7213,6 +7242,121 @@ begin
   Model.Changed;
   FGrid.SelectedObject := i;
   Touch;
+end;
+
+procedure TMainForm.CopyPicture(n: Integer);
+var
+  pic: TBGRABitmap;
+  mark: TMemoryStream;
+  row, col: Integer;
+  dx, dy, w, h: Double;
+begin
+  FPicClip := ActiveSheet.Layout.Kept[PictureIndex(ActiveSheet.Layout, n)];
+  FChartClip := Default(TChartDef);
+  FHasChartClip := True;
+  FClipSheet := nil;
+  PicturePlace(ActiveSheet.Layout, FPicClip, row, col, dx, dy, w, h);
+  pic := TBGRABitmap.Create(Max(1, Round(ChartPx(w))), Max(1, Round(ChartPx(h))), BGRAWhite);
+  mark := TMemoryStream.Create;
+  try
+    PaintPicture(pic, Rect(0, 0, pic.Width, pic.Height), PictureData(FPicClip));
+    Clipboard.Clear;
+    Clipboard.Assign(pic.Bitmap);
+    mark.WriteByte(1);
+    mark.Position := 0;
+    Clipboard.AddFormat(ChartFormat, mark);
+  finally
+    mark.Free;
+    pic.Free;
+  end;
+end;
+
+{ the copied picture at the cell under the cursor }
+procedure TMainForm.PasteKeptPicture;
+var
+  k: TKeptItem;
+  row, col: Integer;
+  dx, dy, w, h: Double;
+begin
+  k := FPicClip;
+  PicturePlace(ActiveSheet.Layout, k, row, col, dx, dy, w, h);
+  SetPicturePlace(k, FGrid.Row + 1, FGrid.Col + 1, 0, 0, w, h);
+  AddPicture(k, 'Paste picture');
+end;
+
+procedure TMainForm.AddPicture(const k: TKeptItem; const what: string);
+var
+  n: Integer;
+begin
+  FUndo.RememberCharts(what, ActiveSheet);
+  n := Length(ActiveSheet.Layout.Kept);
+  SetLength(ActiveSheet.Layout.Kept, n + 1);
+  ActiveSheet.Layout.Kept[n] := k;
+  Model.Changed;
+  FGrid.SelectedObject := ActiveSheet.Layout.ChartCount + PictureCount(ActiveSheet.Layout) - 1;
+  Touch;
+end;
+
+{ Insert > Picture: a PNG or JPEG file, at the cell under the cursor }
+function TMainForm.InsertPictureFile(const fn: string): string;
+var
+  s: TFileStream;
+  data: RawByteString;
+  bmp: TBGRABitmap;
+  ext: string;
+  w, h, most: Double;
+begin
+  Result := '';
+  ext := LowerCase(Copy(ExtractFileExt(fn), 2, MaxInt));
+  if (ext <> 'png') and (ext <> 'jpg') and (ext <> 'jpeg') then exit('Choose a PNG or JPEG picture.');
+  try
+    s := TFileStream.Create(fn, fmOpenRead or fmShareDenyNone);
+    try
+      if s.Size > 20 * 1024 * 1024 then exit('That picture is too large (over 20 MB).');
+      SetLength(data, s.Size);
+      if s.Size > 0 then s.ReadBuffer(data[1], s.Size);
+    finally
+      s.Free;
+    end;
+    bmp := TBGRABitmap.Create(fn);
+    try
+      w := bmp.Width * 72 / 96;
+      h := bmp.Height * 72 / 96;
+    finally
+      bmp.Free;
+    end;
+  except
+    on e: Exception do exit('The picture cannot be read: ' + e.Message);
+  end;
+  { a large one comes in no wider than the eye can take in; the file keeps all of it }
+  most := 480;
+  if (w > most) or (h > most) then
+  begin
+    if w > h then begin h := h * most / w; w := most; end
+    else begin w := w * most / h; h := most; end;
+  end;
+  AddPicture(NewPicture(data, ext, PictureCount(ActiveSheet.Layout) + 1, FGrid.Row + 1, FGrid.Col + 1, w, h), 'Insert picture');
+end;
+
+procedure TMainForm.DoInsertPicture;
+var
+  d: TOpenDialog;
+  msg: string;
+begin
+  d := TOpenDialog.Create(Self);
+  try
+    d.Title := 'Insert Picture';
+    d.Filter := 'Pictures (PNG, JPEG)|*.png;*.jpg;*.jpeg;*.PNG;*.JPG;*.JPEG|All files|*';
+    d.Options := d.Options + [ofFileMustExist];
+    if not d.Execute then exit;
+    msg := InsertPictureFile(d.FileName);
+    if msg <> '' then MessageForm(Self, 'Insert Picture', msg, ['OK'])
+    else if (FFile <> '') and (LowerCase(ExtractFileExt(FFile)) <> '.xlsx') and (LowerCase(ExtractFileExt(FFile)) <> '.xlsm') then
+      FStatus.RightText := 'Pictures are kept in .xlsx files';
+  finally
+    d.Free;
+    FGrid.SetFocus;
+  end;
 end;
 
 { Insert > Note: the note of the cell under the cursor }
@@ -7952,6 +8096,7 @@ begin
     cmTracePrec: DoTrace(True);
     cmTraceDeps: DoTrace(False);
     cmTraceClear: ClearTrace;
+    cmPicture: DoInsertPicture;
     cmLink: EditLink;
     cmOpenLink: FollowLink;
     cmRemoveLink: RemoveLink;
