@@ -30,6 +30,8 @@ function SparklineDialog(Owner: TComponent; var data, at: string; var kind: Inte
 { refs: the blocks, one a line }
 function ConsolidateDialog(Owner: TComponent; var refs: string; var func: TConsFunc; var top, left: Boolean): Boolean;
 
+function DataTableDialog(Owner: TComponent; var rowCell, colCell: string): Boolean;
+
 const
   SubtotalNames: array[0..4] of record Name: string; Code: Integer end = (
     (Name: 'Sum'; Code: 9), (Name: 'Count'; Code: 3), (Name: 'Average'; Code: 1), (Name: 'Largest'; Code: 4),
@@ -317,6 +319,34 @@ begin
     setCell := Trim(eSet.Text);
     target := Trim(eTarget.Text);
     changeCell := Trim(eChange.Text);
+    Result := True;
+  finally
+    f.Free;
+  end;
+end;
+
+function DataTableDialog(Owner: TComponent; var rowCell, colCell: string): Boolean;
+var
+  f: TAskWindow;
+  eRow, eCol: TEdit;
+begin
+  Result := False;
+  f := NewAsk(Owner, 'Data Table', S_(420), S_(220));
+  try
+    FlatLabel(f, 'Row input cell', S_(20), S_(22));
+    eRow := FlatField(f, S_(200), S_(16), S_(200));
+    eRow.Text := rowCell;
+    FlatLabel(f, 'Column input cell', S_(20), S_(66));
+    eCol := FlatField(f, S_(200), S_(60), S_(200));
+    eCol.Text := colCell;
+    FlatLabel(f, 'Select the values and formulas, then give the cell', S_(20), S_(104)).Font.Color := Theme.Muted;
+    FlatLabel(f, 'each set of values goes into.  One may be left empty.', S_(20), S_(124)).Font.Color := Theme.Muted;
+    FlatButton(f, 'OK', S_(204), S_(170), S_(90), True, mrOk);
+    FlatButton(f, 'Cancel', S_(310), S_(170), S_(90), False, mrCancel);
+    f.ActiveControl := eRow;
+    if f.ShowModal <> mrOk then Exit;
+    rowCell := Trim(eRow.Text);
+    colCell := Trim(eCol.Text);
     Result := True;
   finally
     f.Free;

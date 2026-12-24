@@ -399,8 +399,20 @@ procedure MacroChecks;
 const
   Src: AnsiString = 'Sub Report()'#10'Range("A1") = "Total"'#10'Range("B1").Formula = "=2*21"'#10'ActiveSheet.Name = "Done"'#10 +
     'Worksheets.Add'#10'MsgBox "ok"'#10'End Sub'#10;
+
+  { column B of the data table below }
+  function Shown(r: Integer): string;
+  var
+    x: TCell;
+  begin
+    x := TSheetModel(MainForm.Grid.Model).Sheet.Find(r + 1, 2);
+    if x = nil then Result := '' else Result := x.Raw;
+  end;
+
 var
+  s: string;
   fb: TFormButton;
+  k: Integer;
   book: TWorkbook;
   host: TGuiMacroHost;
   runner: TVbaRunner;
@@ -457,6 +469,24 @@ begin
   Application.ProcessMessages;
   Check((book.Count = count + 1) and (book.Find('Done') <> nil) and (book.Find('Done').Find(1, 1) <> nil), 'and Redo does it again');
   MainForm.Run(cmUndo);
+
+  { a data table: made from the selection, followed when an input changes, gone when cleared }
+  k := MainForm.Workbook.Count;
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, '2'); Put(1, 0, '=A1*10');
+  Put(3, 1, '=A2'); Put(4, 0, '3'); Put(5, 0, '4');
+  MainForm.Grid.SelectCell(3, 0);
+  MainForm.Grid.SelectCell(5, 1, True);
+  s := MainForm.MakeDataTable('', 'A1');
+  Check(s = '', 'a data table is made: ' + s);
+  Check(Shown(4) + ' ' + Shown(5) = '30 40', 'and worked out: ' + Shown(4) + ' ' + Shown(5));
+  MainForm.Grid.SelectCell(4, 1);
+  MainForm.Grid.SelectCell(5, 1, True);
+  MainForm.Run(cmClear);
+  Check((Shown(4) = '') and (Shown(5) = ''), 'clearing all its answers takes it away');
+  MainForm.Run(cmUndo);
+  Check(Shown(5) = '40', 'and Undo brings it back');
+  while MainForm.Workbook.Count > k do MainForm.Run(cmUndo);
 
   { a button of the sheet runs its macro when clicked }
   MainForm.Run(cmInsertSheet);

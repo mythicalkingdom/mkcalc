@@ -28,7 +28,7 @@ type
           cmTabColor, cmProtect, cmUnprotect, cmGroup, cmUngroup, cmHideDetail, cmShowDetail,
           cmClearFormats, cmPasteValues,
           cmGridlines, cmPageBreak, cmNoPageBreak, cmInsertCopied, cmGoalSeek, cmSubtotals,
-          cmLink, cmOpenLink, cmRemoveLink, cmTracePrec, cmTraceDeps, cmTraceClear, cmPicture, cmFlashFill, cmSpelling, cmConsolidate, cmSparklines, cmRemoveSparklines);
+          cmLink, cmOpenLink, cmRemoveLink, cmTracePrec, cmTraceDeps, cmTraceClear, cmPicture, cmFlashFill, cmSpelling, cmConsolidate, cmDataTable, cmSparklines, cmRemoveSparklines);
 
   TAskSpelling = function(const word: string; suggestions: TStrings; out change: string): TSpellAnswer of object;
 
@@ -361,6 +361,7 @@ type
     procedure PasteInternal;
     procedure InsertCopied;
     procedure DoGoalSeek;
+    procedure DoDataTable;
     procedure DoTrace(precedents: Boolean);
     procedure ClearTrace;
     procedure DoInsertPicture;
@@ -468,6 +469,8 @@ type
     FQuietMacros: Boolean;
   public
     function CheckSpelling: string;
+    { the selection made a data table; '' when made, else why not }
+    function MakeDataTable(const rowCell, colCell: string): string;
     function AddSparklines(const data, at: string; kind: Integer; ends, negative: Boolean): string;
     function Consolidated(const refs: string; func: TConsFunc; byTop, byLeft: Boolean): string;
     function InsertPictureFile(const fn: string): string;
@@ -966,6 +969,7 @@ begin
   Item('Flash Fill', cmFlashFill, VK_E, [ssCtrl]);
   Item('Spelling...', cmSpelling, VK_F7);
   Item('Consolidate...', cmConsolidate);
+  Item('Data Table...', cmDataTable);
   Item('Subtotals...', cmSubtotals);
   Item('Goal Seek...', cmGoalSeek);
   FMenu.AddSep;
@@ -4076,6 +4080,62 @@ begin
   until msg = '';
 end;
 
+function TMainForm.MakeDataTable(const rowCell, colCell: string): string;
+var
+  sel: TRect;
+  d: TDataTable;
+  rr, rc, cr, cc, r, c: Integer;
+  hasRow, hasCol: Boolean;
+
+  function Inside(row, col: Integer): Boolean;
+  begin
+    Result := (row >= sel.Top) and (row <= sel.Bottom) and (col >= sel.Left) and (col <= sel.Right);
+  end;
+
+begin
+  sel := Trimmed(FGrid.Selection);
+  if (sel.Bottom = sel.Top) or (sel.Right = sel.Left) then
+    exit('Select the whole table first: at least two rows and two columns.');
+  if Int64(sel.Bottom - sel.Top) * (sel.Right - sel.Left) > 10000 then exit('That is too large a table.');
+  hasRow := rowCell <> '';
+  hasCol := colCell <> '';
+  if not (hasRow or hasCol) then exit('Give a row input cell, a column input cell, or both.');
+  if hasRow and not ParseAddress(rowCell, rr, rc) then exit('"Row input cell" is not a cell, such as B2.');
+  if hasCol and not ParseAddress(colCell, cr, cc) then exit('"Column input cell" is not a cell, such as B2.');
+  if (hasRow and Inside(rr, rc)) or (hasCol and Inside(cr, cc)) then exit('An input cell cannot be inside the table.');
+  d := Default(TDataTable);
+  d.R1 := sel.Top + 2; d.C1 := sel.Left + 2; d.R2 := sel.Bottom + 1; d.C2 := sel.Right + 1;
+  d.TwoD := hasRow and hasCol;
+  d.ByRow := hasRow and not hasCol;
+  if hasRow then begin d.In1R := rr + 1; d.In1C := rc + 1; end
+  else begin d.In1R := cr + 1; d.In1C := cc + 1; end;
+  if d.TwoD then begin d.In2R := cr + 1; d.In2C := cc + 1; end;
+  RememberAll('Data Table');
+  for r := d.R1 to d.R2 do
+    for c := d.C1 to d.C2 do
+      if ActiveSheet.Find(r, c) <> nil then ActiveSheet.Put(r, c, '');
+  ActiveSheet.Layout.AddData(d);
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  Result := '';
+end;
+
+procedure TMainForm.DoDataTable;
+var
+  rowCell, colCell, msg: string;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  rowCell := '';
+  colCell := '';
+  repeat
+    if not DataTableDialog(Self, rowCell, colCell) then break;
+    msg := MakeDataTable(rowCell, colCell);
+    if msg <> '' then MessageForm(Self, 'Data Table', msg, ['OK']);
+  until msg = '';
+  FGrid.SetFocus;
+end;
+
 { the block with its headings that Subtotals works on: the selection, or the data around the cell }
 function TMainForm.SubtotalBlock: TRange;
 var
@@ -5535,12 +5595,29 @@ procedure TMainForm.ClearSelection;
 var
   sel: TRect;
   ctx: TClearCtx;
-  i: Integer;
+  i, j, n: Integer;
   cell: TCell;
   r, c: array of Integer;
+  tables: TDataTableArray;
 begin
   sel := FGrid.Selection;
-  RememberSel('Clear');
+  { data tables whose answers are all cleared are done away with (else they would be worked out again) }
+  tables := ActiveSheet.Layout.DataList;
+  n := 0;
+  for j := 0 to High(tables) do
+    if not ((tables[j].R1 > sel.Top) and (tables[j].C1 > sel.Left) and (tables[j].R2 <= sel.Bottom + 1) and
+      (tables[j].C2 <= sel.Right + 1)) then
+    begin
+      tables[n] := tables[j];
+      Inc(n);
+    end;
+  if n < Length(tables) then
+  begin
+    RememberAll('Clear');
+    SetLength(tables, n);
+    ActiveSheet.Layout.SetDataList(tables);
+  end
+  else RememberSel('Clear');
   ctx.List := TList.Create;
   try
     for i := 0 to FGrid.AreaCount - 1 do
@@ -8589,6 +8666,7 @@ begin
     cmFlashFill: DoFlashFill;
     cmSpelling: DoSpelling;
     cmConsolidate: DoConsolidate;
+    cmDataTable: DoDataTable;
     cmSparklines: DoSparklines;
     cmRemoveSparklines: DoRemoveSparklines;
     cmLink: EditLink;

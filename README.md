@@ -260,6 +260,14 @@ asks about each word that is not in the dictionary: change it (once or everywher
 words. It uses the hunspell library and dictionary of the system (the packages `libhunspell-1.7-0` and
 `hunspell-en-us`, or the dictionary of your language).
 
+## Data tables
+
+A data table shows what a formula gives for many inputs at once. Put the values down the left of a block and the formulas
+along its top (or both sets of values, with one formula in the corner), select the block, and use **Data > Data
+Table...**: give the cell each set of values goes into. The answers follow when anything changes. To remove a table,
+select all its answers and press Delete. Tables made in Excel work, and are saved in `.xlsx` files as Excel's own; `.ods`
+keeps only the answers.
+
 ## Consolidate
 
 **Data > Consolidate...** brings several blocks, from any sheets, together at the cursor: their sum, count, average,
