@@ -53,7 +53,7 @@ into the columns to the right, showing what the first cell becomes, and asks bef
 
 A double click on a sheet tab renames it and the + after the last tab adds a sheet. Text typed into a cell is finished from the
 entries above and below when only one begins that way. Ctrl+G goes to the name box (an address, a range or a name), Ctrl+` shows
-formulas instead of results, Ctrl+Shift+L switches the AutoFilter, and Ctrl+Shift+1, 4 and 5 give thousands, currency and percent.
+formulas instead of results, Ctrl+Space and Shift+Space select whole columns and rows, Ctrl+Shift+L switches the AutoFilter, and Ctrl+Shift+1, 4 and 5 give thousands, currency and percent.
 
 Numbers and dates may be typed as they are written: `1,234.50`, `$1,200`, `15%`, `(25)` for -25, `3/4/2026` (month, day,
 year), `4-Mar`, `March 4, 2026`, with the format to match. A code with leading zeros (`007`) and a fraction such as `1/2` stay
