@@ -311,8 +311,11 @@ on opening says why; saving such a workbook as `.xlsx` drops that pivot table bu
 ## Named ranges
 
 A name (typed in the cell address box, or Insert > Names..., Ctrl+F3) stands for its cells in formulas anywhere in the
-workbook; a sheet with its own range of the same name uses that one. Kept in ODS and XLSX. Names in an XLSX file that stand
-for a constant or a calculation, not for cells, are not kept (the message on opening says so).
+workbook; a sheet with its own range of the same name uses that one. Kept in ODS and XLSX.
+
+Names in an Excel file that stand for a constant or a calculation (`TaxRate` for 0.07, or a range that sizes itself with
+`OFFSET` and `COUNTA`) work in formulas, move with inserted and deleted rows, and are saved back to `.xlsx`; they cannot be
+made or edited here, and `.ods` does not keep them. One that reads cells relative to the cell using it is only carried.
 
 ## Conditional formatting
 
@@ -337,7 +340,7 @@ without knowing. Comments (as cell notes), hidden rows and columns, and AutoFilt
 one comparison) are kept. Links, pictures, shapes, and names that are not cells are neither shown nor usable here, but are held while the file
 is open and written back when you save as XLSX (they move with rows and columns); saving as another format asks first.
 Macros are
-never run on their own; they are kept and written back when you save as `.xlsm` (buttons and other form controls are not),
+never run on their own; they are kept and written back when you save as `.xlsm` (buttons are kept, other form controls are not),
 and can be run with Helpers > Run Macro (see *Macros* below). See *Pivot tables* above for those.
 
 In formulas `DATE` takes the full year and `YEAR` gives it, as in Excel and LibreOffice.
