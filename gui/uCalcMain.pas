@@ -20,7 +20,8 @@ type
           cmZoomIn, cmZoomOut, cmZoom50, cmZoom75, cmZoom100, cmZoom125, cmZoom150, cmZoom200, cmZoomCustom, cmFreeze, cmUnfreeze, cmDark, cmAbout,
           cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmBorderMenu, cmWrap, cmFunction, cmRunMacro,
           cmColWidth, cmRowHeight, cmFitCols, cmFitRows, cmContextKey,
-          cmInsertAsk, cmDeleteAsk, cmFormatCells, cmStrike);
+          cmInsertAsk, cmDeleteAsk, cmFormatCells, cmStrike, cmMerge, cmUnmerge,
+          cmDecMore, cmDecLess);
 
   { a file that was read for its values only, because a formula names it and it is not open }
   TSourceBook = class
@@ -280,6 +281,7 @@ type
     procedure SizePicked(Sender: TObject);
     procedure AskFormat;
     procedure ToggleStrike;
+    procedure ShiftDecimals(delta: Integer);
     procedure AskSize(columns: Boolean);
     procedure FitSizes(columns: Boolean);
     procedure ButtonClick(Sender: TObject);
@@ -383,6 +385,9 @@ type
     procedure SetSizes(columns: Boolean; size: Double);
     { puts onto the selection what differs between the two styles; the rest of each cell's style stays }
     procedure ApplyChanged(const was, now: TCellStyle);
+    { merge: merges the selection and centres it (unmerges instead when it has merged cells already); asks before contents
+      would be lost, when ask }
+    procedure MergeCells(merge, ask: Boolean);
     procedure GridContext(Sender: TObject; Area: TGridArea; const AtScreen: TPoint);
     procedure SelectSheet(i: Integer);
     { a hidden sheet the user is going to is shown again }
@@ -625,6 +630,9 @@ begin
   FBar.Height := S_(32);
   FBar.BevelOuter := bvNone;
   FBar.Color := Theme.Panel;
+  AddButton(FBar, 'Merge', 'Merge and centre the selected cells, or unmerge', cmMerge, S_(874), S_(60));
+  AddButton(FBar, '.0+', 'One decimal place more', cmDecMore, S_(940), S_(40));
+  AddButton(FBar, '.0-', 'One decimal place fewer', cmDecLess, S_(984), S_(40));
   FFontBox := TFlatCombo.Create(Self);
   FFontBox.Parent := FBar;
   FFontBox.SetBounds(S_(8), S_(2), S_(166), S_(28));
@@ -790,6 +798,10 @@ begin
   FMenu.AddSep;
   Item('Cells...', cmFormatCells, VK_1, [ssCtrl]);
   Item('Strikethrough', cmStrike, VK_5, [ssCtrl]);
+  Item('Merge and Centre', cmMerge);
+  Item('Unmerge Cells', cmUnmerge);
+  Item('More Decimal Places', cmDecMore);
+  Item('Fewer Decimal Places', cmDecLess);
   FMenu.AddSep;
   Item('Column Width...', cmColWidth);
   Item('Fit Column Width', cmFitCols);
@@ -2805,6 +2817,7 @@ begin
         Item('Delete...', cmDeleteAsk);
         Item('Clear Contents', cmClear, 'Del');
         Item('Format Cells...', cmFormatCells, 'Ctrl+1');
+        Item('Merge and Centre', cmMerge);
         Item('Note...', cmNote, 'Shift+F2');
         Item('Conditional Formatting...', cmCondFormat);
         FContext.AddSep;
@@ -3095,6 +3108,122 @@ begin
   now := was;
   if FormatDialog(Self, now) then ApplyChanged(was, now);
   if FGrid.CanFocus then FGrid.SetFocus;
+end;
+
+procedure TMainForm.MergeCells(merge, ask: Boolean);
+var
+  sel: TRect;
+  lay: TSheetLayout;
+  m: TMerge;
+  i, r, c, filled: Integer;
+  had: Boolean;
+  st: TCellStyle;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  sel := Trimmed(FGrid.Selection);
+  lay := ActiveSheet.Layout;
+  had := False;
+  for i := 0 to lay.MergeCount - 1 do
+  begin
+    m := lay.Merge(i);
+    had := had or ((m.R1 <= sel.Bottom + 1) and (m.R2 >= sel.Top + 1) and (m.C1 <= sel.Right + 1) and (m.C2 >= sel.Left + 1));
+  end;
+  if had then
+  begin
+    RememberAll('Unmerge cells');
+    for i := lay.MergeCount - 1 downto 0 do
+    begin
+      m := lay.Merge(i);
+      if (m.R1 <= sel.Bottom + 1) and (m.R2 >= sel.Top + 1) and (m.C1 <= sel.Right + 1) and (m.C2 >= sel.Left + 1) then
+        lay.RemoveMergeAt(m.R1, m.C1);
+    end;
+  end
+  else
+  begin
+    if not merge then Exit;
+    if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then
+    begin
+      FStatus.RightText := 'Select the cells to merge first';
+      Exit;
+    end;
+    if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 10000 then
+    begin
+      FStatus.RightText := 'That is too many cells to merge into one';
+      Exit;
+    end;
+    for r := sel.Top + 1 to sel.Bottom + 1 do
+      for c := sel.Left + 1 to sel.Right + 1 do
+        if lay.TableAt(r, c) >= 0 then
+        begin
+          FStatus.RightText := 'Cells of a table cannot be merged';
+          Exit;
+        end;
+    filled := 0;
+    for r := sel.Top to sel.Bottom do
+      for c := sel.Left to sel.Right do
+        if Model.EditText(r, c) <> '' then Inc(filled);
+    if ask and (filled > 1) then
+      if MessageDlg('Merge', 'Merging keeps only one value: the first one, row by row. Merge anyway?', mtConfirmation, [mbOK, mbCancel], 0) <> mrOk then Exit;
+    RememberAll('Merge cells');
+    { the first value found, row by row, goes to the top left; the others go }
+    if (filled > 0) and (Model.EditText(sel.Top, sel.Left) = '') then
+      for i := 0 to (sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) - 1 do
+      begin
+        r := sel.Top + i div (sel.Right - sel.Left + 1);
+        c := sel.Left + i mod (sel.Right - sel.Left + 1);
+        if Model.EditText(r, c) <> '' then
+        begin
+          ActiveSheet.Put(sel.Top + 1, sel.Left + 1, Model.EditText(r, c));
+          ActiveSheet.Put(r + 1, c + 1, '');
+          Break;
+        end;
+      end;
+    for r := sel.Top to sel.Bottom do
+      for c := sel.Left to sel.Right do
+        if ((r > sel.Top) or (c > sel.Left)) and (Model.EditText(r, c) <> '') then ActiveSheet.Put(r + 1, c + 1, '');
+    lay.AddMerge(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
+    st := lay.StyleOf(sel.Top + 1, sel.Left + 1);
+    st.HAlign := haCenter;
+    lay.SetStyle(sel.Top + 1, sel.Left + 1, st);
+    FGrid.SelectCell(sel.Top, sel.Left);
+  end;
+  ActiveSheet.MarkChanged;
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+end;
+
+{ one decimal place more or fewer for the selection, going by the format of the active cell (of its value, when it has none) }
+procedure TMainForm.ShiftDecimals(delta: Integer);
+var
+  st: TCellStyle;
+  code, s: string;
+  p, n: Integer;
+  v: Double;
+  fs: TFormatSettings;
+begin
+  st := ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1);
+  code := st.NumFmt;
+  if (code = '') or SameText(code, 'General') then
+  begin
+    n := 0;
+    fs := DefaultFormatSettings;
+    fs.DecimalSeparator := '.';
+    s := Model.CellText(FGrid.Row, FGrid.Col);
+    if TryStrToFloat(s, v, fs) and (Pos('E', UpperCase(s)) = 0) then
+    begin
+      p := Pos('.', s);
+      if p > 0 then n := Length(s) - p;
+    end;
+    n := Max(0, Min(30, n + delta));
+    code := '0';
+    if n > 0 then code := '0.' + StringOfChar('0', n);
+  end
+  else code := ChangeDecimals(code, delta);
+  if code <> st.NumFmt then ApplyNumberFormat(code);
+  UpdateBar;
 end;
 
 procedure TMainForm.SizeBegin(Sender: TObject);
@@ -6284,6 +6413,10 @@ begin
     cmInsertAsk: AskShift(False);
     cmFormatCells: AskFormat;
     cmStrike: ToggleStrike;
+    cmMerge: MergeCells(True, True);
+    cmUnmerge: MergeCells(False, True);
+    cmDecMore: ShiftDecimals(1);
+    cmDecLess: ShiftDecimals(-1);
     cmDeleteAsk: AskShift(True);
     cmFillDown, cmFillRight, cmFillSeries: DoFill(TCmd(Cmd));
     cmInsertDate: InsertNow(True);

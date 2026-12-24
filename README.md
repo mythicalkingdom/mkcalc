@@ -29,7 +29,11 @@ Height apply to everything selected.
 The font and its size are the first two boxes of the formatting bar. Format > Cells (Ctrl+1, and on the right-click menu) has the
 number format as a code like Excel's (pick one from the list or write your own; an example shows what it gives), the position
 across and up and down, indent, wrapping, and bold, italic, underline and strikethrough (also Ctrl+5). Only what you change there
-is put onto the selection. Formats on a whole column or row go to the rows in use, and at least the first 1,000.
+is put onto the selection.
+
+Merge and Centre (the Merge button, the Format and right-click menus) joins the selected cells into one; it keeps one value and
+asks first when there are several. Used on merged cells it takes them apart. The .0+ and .0- buttons show one decimal place more
+or fewer. Formats on a whole column or row go to the rows in use, and at least the first 1,000.
 
 ## Build
 

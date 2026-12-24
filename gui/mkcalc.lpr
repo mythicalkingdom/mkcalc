@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, uTable, uTableDlg, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFlat, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, BGRABitmap, BGRABitmapTypes;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFlat, uNumFmt, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, BGRABitmap, BGRABitmapTypes;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -819,6 +819,26 @@ begin
   Check(MainForm.Grid.Model.CellText(2, 0) = '$3.00', 'and shows');
   MainForm.Run(cmUndo);
   Check(sh.Layout.StyleOf(3, 1).FontSize = 0, 'and can be undone');
+  MainForm.Run(cmNew);
+  sh := MainForm.Workbook[MainForm.CurrentSheet];
+  Put(0, 1, 'Title'); Put(1, 0, '2.5');
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Grid.SelectCell(0, 3, True);
+  MainForm.MergeCells(True, False);
+  Check((sh.Layout.MergeCount = 1) and (MainForm.Grid.Model.EditText(0, 0) = 'Title') and (sh.Layout.StyleOf(1, 1).HAlign = haCenter), 'Merge and Centre keeps the value');
+  MainForm.Run(cmMerge);
+  Check(sh.Layout.MergeCount = 0, 'and merging again unmerges');
+  MainForm.Run(cmUndo);
+  Check(sh.Layout.MergeCount = 1, 'which can be undone');
+  MainForm.Grid.SelectCell(1, 0);
+  MainForm.Run(cmDecMore);
+  Check(MainForm.Grid.Model.CellText(1, 0) = '2.50', 'one decimal more');
+  MainForm.Run(cmDecLess);
+  MainForm.Run(cmDecLess);
+  Check(sh.Layout.StyleOf(2, 1).NumFmt = '0', 'and two fewer');
+  Check((ChangeDecimals('$#,##0.00;[Red]-$#,##0.00', -1) = '$#,##0.0;[Red]-$#,##0.0') and (ChangeDecimals('0%', 1) = '0.0%') and
+        (ChangeDecimals('0.0E+00', -1) = '0E+00') and (ChangeDecimals('yyyy-mm-dd', 1) = 'yyyy-mm-dd') and
+        (ChangeDecimals('"v.0" 0', 1) = '"v.0" 0.0'), 'decimals of format codes');
   MainForm.Run(cmNew);
 end;
 
