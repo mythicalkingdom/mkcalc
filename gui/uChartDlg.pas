@@ -29,8 +29,9 @@ type
     Regular: Boolean;              { the series are a block the window can describe }
     Filling: Boolean;
     Kind, SeriesIn, Legend: TFlatCombo;
-    ERange, ETitle, EX, EY: TEdit;
+    ERange, ETitle, EX, EY, EY2: TEdit;
     FirstRow, FirstCol, Stacked, Percent, Depth, Labels, Volume: TCheckBox;
+    Equation: TCheckBox;
     LX, LY, Msg, LSeries, LColour, LTrend: TLabel;
     Series, Trend: TFlatCombo;
     Right: TCheckBox;
@@ -137,12 +138,20 @@ begin
   LTrend.Visible := any and ChartHasTrend(Def);
   Trend.Visible := LTrend.Visible;
   Right.Visible := any and ChartHasSecondary(Def) and (Length(Def.Series) > 1);
-  if not any then exit;
+  Equation.Visible := Trend.Visible and (Def.Series[Max(0, i)].Trend in [trLinear, trExponential, trLogarithmic, trPower]);
+  EY2.Visible := Right.Visible;
+  if not any then
+  begin
+    Equation.Visible := False;
+    EY2.Visible := False;
+    exit;
+  end;
   was := Filling;
   Filling := True;
   Trend.ItemIndex := Ord(Def.Series[i].Trend);
   Trend.Invalidate;
   Right.Checked := Def.Series[i].Secondary;
+  Equation.Checked := Def.Series[i].Equation;
   Filling := was;
   Swatch.DiscardBitmap;
 end;
@@ -160,6 +169,8 @@ begin
   if Filling or (i < 0) then exit;
   Def.Series[i].Trend := TChartTrend(Max(0, Trend.ItemIndex));
   Def.Series[i].Secondary := Right.Checked;
+  Def.Series[i].Equation := Equation.Checked;
+  Equation.Visible := Trend.Visible and (Def.Series[i].Trend in [trLinear, trExponential, trLogarithmic, trPower]);
   Preview.DiscardBitmap;
 end;
 
@@ -254,6 +265,7 @@ begin
     Def.Series[i].Color := old[i].Color;
     Def.Series[i].Trend := old[i].Trend;
     Def.Series[i].Secondary := old[i].Secondary;
+    Def.Series[i].Equation := old[i].Equation;
   end;
   Regular := True;
   Msg.Caption := '';
@@ -354,6 +366,7 @@ begin
   Def.Title := Trim(ETitle.Text);
   Def.XTitle := Trim(EX.Text);
   Def.YTitle := Trim(EY.Text);
+  Def.Y2Title := Trim(EY2.Text);
   Def.Legend := TChartLegend(Max(0, Legend.ItemIndex));
   Def.Stacked := Stacked.Checked;
   Def.Percent := Percent.Checked and Stacked.Checked;
@@ -495,7 +508,12 @@ begin
     f.Trend.Items.Add('Logarithmic');
     f.Trend.Items.Add('Power');
     f.Trend.Items.Add('Moving average');
-    f.Right := Box('Right-hand axis', S_(530), S_(540), S_(220), @f.SeriesChanged);
+    f.Right := Box('Right-hand axis', S_(530), S_(540), S_(150), @f.SeriesChanged);
+    f.Equation := Box('Equation', S_(750), S_(505), S_(110), @f.SeriesChanged);
+    f.EY2 := FlatField(f, S_(690), S_(531), S_(170));
+    f.EY2.TextHint := 'Its title';
+    f.EY2.Text := d.Y2Title;
+    f.EY2.OnChange := @f.LookChanged;
     f.Palette := TFlatPalette.Create(f);
     f.Palette.OnPick := @f.ColourPicked;
     f.Msg := FlatLabel(f, '', S_(20), S_(578));
