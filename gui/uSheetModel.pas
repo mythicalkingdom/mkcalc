@@ -55,6 +55,8 @@ type
     function CellIsFigure(r, c: Integer): Boolean; override;
     function CellShorter(r, c, step: Integer): string; override;
     procedure CellStyle(r, c: Integer; var st: TGridCellStyle); override;
+    { the values and look of a sparkline }
+    procedure SparkInto(const d: TSparkline; var st: TGridCellStyle);
     procedure BeginPaint; override;
     function CellIsEmpty(r, c: Integer): Boolean; override;
     function CellButton(r, c: Integer): Integer; override;
@@ -345,6 +347,53 @@ begin
   FCondCache.Clear;
 end;
 
+procedure TSheetModel.SparkInto(const d: TSparkline; var st: TGridCellStyle);
+var
+  owner_: TWorkbook;
+  sh: TSheet;
+  r, c, n: Integer;
+  cell: TCell;
+  v: Double;
+  m: TSparkMark;
+begin
+  if d.Data.R1 = 0 then exit;
+  owner_ := FCalc.Book;
+  if owner_ = nil then sh := FSheet else sh := owner_.ById(d.Data.SheetId);
+  if sh = nil then exit;
+  n := 0;
+  SetLength(st.Spark, 500);
+  for r := d.Data.R1 to d.Data.R2 do
+    for c := d.Data.C1 to d.Data.C2 do
+    begin
+      if n >= 500 then break;
+      cell := sh.Find(r, c);
+      st.Spark[n] := NaN;
+      if (cell <> nil) and (cell.Raw <> '') then
+      begin
+        if cell.Formula <> nil then
+        begin
+          if (cell.Val.Kind = vkNum) and not cell.Val.IsBool then st.Spark[n] := cell.Val.Num;
+        end
+        else if IsNumberLiteral(cell.Raw, v) then st.Spark[n] := v;
+      end;
+      Inc(n);
+    end;
+  SetLength(st.Spark, n);
+  st.SparkKind := Ord(d.Kind);
+  st.SparkColor := d.Color;
+  st.SparkMarkColor := d.MarkColor;
+  for m := Low(TSparkMark) to High(TSparkMark) do
+    if m in d.Marks then
+      case m of
+        smMarkers: Include(st.SparkMarks, gsMarkers);
+        smHigh: Include(st.SparkMarks, gsHigh);
+        smLow: Include(st.SparkMarks, gsLow);
+        smFirst: Include(st.SparkMarks, gsFirst);
+        smLast: Include(st.SparkMarks, gsLast);
+        smNegative: Include(st.SparkMarks, gsNegative);
+      end;
+end;
+
 procedure TSheetModel.CellStyle(r, c: Integer; var st: TGridCellStyle);
 var
   s: TCellStyle;
@@ -374,6 +423,11 @@ begin
       if s.FontColor < 0 then s.FontColor := font;
       if strong then s.Bold := True;
     end;
+  end;
+  if FSheet.Layout.SparkCount > 0 then
+  begin
+    i := FSheet.Layout.SparkAt(r + 1, c + 1);
+    if i >= 0 then SparkInto(FSheet.Layout.Spark(i), st);
   end;
   if FSheet.Layout.CondCount > 0 then
   begin

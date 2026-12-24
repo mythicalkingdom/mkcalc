@@ -24,6 +24,9 @@ function GoalSeekDialog(Owner: TComponent; var setCell, target, changeCell: stri
 { names: the columns; key and func are the places picked in the lists; chosen: the places ticked (as text) }
 function SubtotalDialog(Owner: TComponent; names: TStrings; var key, func: Integer; chosen: TStrings; out removeAll: Boolean): Boolean;
 
+{ data: the block to draw; at: the cells to draw in; kind 0 line, 1 column, 2 gain or loss }
+function SparklineDialog(Owner: TComponent; var data, at: string; var kind: Integer; var ends, negative: Boolean): Boolean;
+
 { refs: the blocks, one a line }
 function ConsolidateDialog(Owner: TComponent; var refs: string; var func: TConsFunc; var top, left: Boolean): Boolean;
 
@@ -418,6 +421,56 @@ begin
     func := TConsFunc(cFunc.ItemIndex);
     top := cTop.Checked;
     left := cLeft.Checked;
+    Result := True;
+  finally
+    f.Free;
+  end;
+end;
+
+function SparklineDialog(Owner: TComponent; var data, at: string; var kind: Integer; var ends, negative: Boolean): Boolean;
+var
+  f: TAskWindow;
+  eData, eAt: TEdit;
+  cKind: TFlatCombo;
+  cEnds, cNeg: TCheckBox;
+begin
+  Result := False;
+  f := NewAsk(Owner, 'Sparklines', S_(420), S_(300));
+  try
+    FlatLabel(f, 'Numbers to draw', S_(20), S_(22));
+    eData := FlatField(f, S_(200), S_(16), S_(200));
+    eData.Text := data;
+    FlatLabel(f, 'Draw them in', S_(20), S_(66));
+    eAt := FlatField(f, S_(200), S_(60), S_(200));
+    eAt.Text := at;
+    FlatLabel(f, 'Kind', S_(20), S_(110));
+    cKind := TFlatCombo.Create(f);
+    cKind.Parent := f;
+    cKind.SetBounds(S_(200), S_(104), S_(200), S_(32));
+    cKind.Items.Add('Line');
+    cKind.Items.Add('Columns');
+    cKind.Items.Add('Gain or loss');
+    cKind.ItemIndex := kind;
+    cEnds := TCheckBox.Create(f);
+    cEnds.Parent := f;
+    cEnds.Caption := 'Mark the highest and lowest';
+    cEnds.SetBounds(S_(20), S_(154), S_(380), S_(26));
+    cEnds.Checked := ends;
+    cNeg := TCheckBox.Create(f);
+    cNeg.Parent := f;
+    cNeg.Caption := 'Show values below zero in red';
+    cNeg.SetBounds(S_(20), S_(184), S_(380), S_(26));
+    cNeg.Checked := negative;
+    FlatButton(f, 'OK', S_(204), S_(246), S_(90), True, mrOk);
+    FlatButton(f, 'Cancel', S_(310), S_(246), S_(90), False, mrCancel);
+    f.ActiveControl := eAt;
+    if f.ShowModal <> mrOk then exit;
+    CloseFlatPopups;
+    data := Trim(eData.Text);
+    at := Trim(eAt.Text);
+    kind := cKind.ItemIndex;
+    ends := cEnds.Checked;
+    negative := cNeg.Checked;
     Result := True;
   finally
     f.Free;

@@ -242,6 +242,12 @@ Type one or two examples in a column beside your data (a first name next to each
 first or last letters of the other columns, joined with whatever fixed text the examples have. It finds simple patterns
 only; check what it filled, and Undo takes it back.
 
+## Sparklines
+
+**Insert > Sparklines...** draws a tiny chart inside a cell for each row (or column) of a block of numbers: a line,
+columns, or gain or loss, with the highest and lowest marked if wanted. They follow the figures, move with inserted and
+deleted rows, and are kept in `.xlsx` and `.ods` files.
+
 ## Spelling
 
 **Data > Spelling...** (F7) goes through the text of the selection, or of the whole sheet when one cell is selected, and

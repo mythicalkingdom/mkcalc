@@ -1124,6 +1124,18 @@ begin
   MainForm.Run(cmUndo);
   Check(At(9, 0) = '', 'and undone');
 
+  { sparklines: a column of them beside a block, removed and undone }
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, '1'); Put(0, 1, '5'); Put(0, 2, '3'); Put(1, 0, '-2'); Put(1, 1, '4'); Put(1, 2, '1');
+  Check(MainForm.AddSparklines('A1:C2', 'D1:D2', 1, True, True) = '', 'sparklines made');
+  Check((MainForm.Workbook[MainForm.Workbook.Count - 1].Layout.SparkCount = 2) and (MainForm.Workbook[MainForm.Workbook.Count - 1].Layout.SparkAt(2, 4) >= 0), 'two of them');
+  MainForm.Grid.SelectCell(0, 3);
+  MainForm.Run(cmRemoveSparklines);
+  Check(MainForm.Workbook[MainForm.Workbook.Count - 1].Layout.SparkCount = 1, 'one removed');
+  MainForm.Run(cmUndo);
+  Check(MainForm.Workbook[MainForm.Workbook.Count - 1].Layout.SparkCount = 2, 'and back');
+  Check(MainForm.AddSparklines('A1:C2', 'D1:D5', 0, False, False) <> '', 'a count that does not fit is refused');
+
   { goal seek and subtotals }
   MainForm.Run(cmInsertSheet);
   Put(0, 0, '10'); Put(1, 0, '=A1*A1+A1'); Put(2, 0, 'x');

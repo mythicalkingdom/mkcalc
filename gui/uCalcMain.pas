@@ -28,7 +28,7 @@ type
           cmTabColor, cmProtect, cmUnprotect, cmGroup, cmUngroup, cmHideDetail, cmShowDetail,
           cmClearFormats, cmPasteValues,
           cmGridlines, cmPageBreak, cmNoPageBreak, cmInsertCopied, cmGoalSeek, cmSubtotals,
-          cmLink, cmOpenLink, cmRemoveLink, cmTracePrec, cmTraceDeps, cmTraceClear, cmPicture, cmFlashFill, cmSpelling, cmConsolidate);
+          cmLink, cmOpenLink, cmRemoveLink, cmTracePrec, cmTraceDeps, cmTraceClear, cmPicture, cmFlashFill, cmSpelling, cmConsolidate, cmSparklines, cmRemoveSparklines);
 
   TAskSpelling = function(const word: string; suggestions: TStrings; out change: string): TSpellAnswer of object;
 
@@ -365,6 +365,8 @@ type
     procedure DoFlashFill;
     procedure DoSpelling;
     procedure DoConsolidate;
+    procedure DoSparklines;
+    procedure DoRemoveSparklines;
     procedure CopyPicture(n: Integer);
     procedure PasteKeptPicture;
     procedure AddPicture(const k: TKeptItem; const what: string);
@@ -462,6 +464,7 @@ type
     OnAskSpelling: TAskSpelling;
   public
     function CheckSpelling: string;
+    function AddSparklines(const data, at: string; kind: Integer; ends, negative: Boolean): string;
     function Consolidated(const refs: string; func: TConsFunc; byTop, byLeft: Boolean): string;
     function InsertPictureFile(const fn: string): string;
     function GoalSeek(const setCell, target, changeCell: string): string;
@@ -863,6 +866,8 @@ begin
   Item('Sheet', cmInsertSheet);
   Item('Chart...', cmChart);
   Item('Picture...', cmPicture);
+  Item('Sparklines...', cmSparklines);
+  Item('Remove Sparklines', cmRemoveSparklines);
   Item('Pivot Table...', cmPivot);
   Item('Table', cmTable, VK_T, [ssCtrl]);
   Item('Page Break', cmPageBreak);
@@ -4331,6 +4336,106 @@ begin
     if msg <> '' then MessageForm(Self, 'Consolidate', msg, ['OK']);
   until msg = '';
   FGrid.SetFocus;
+end;
+
+{ Insert > Sparklines: one for each row of the data when the cells to draw in stand in a column, else one for each
+  column.  '' when made, else why not }
+function TMainForm.AddSparklines(const data, at: string; kind: Integer; ends, negative: Boolean): string;
+var
+  area: array[0..0] of TConsArea;
+  where_: array[0..0] of TConsArea;
+  n, i, count: Integer;
+  d: TSparkline;
+  g, p: TRange;
+  byRow: Boolean;
+begin
+  if Pos('!', at) > 0 then exit('The cells to draw in are on this sheet: give them without a sheet name.');
+  Result := ParseAreas(FBook, ActiveSheet, data, area, n);
+  if Result = '' then Result := ParseAreas(FBook, ActiveSheet, at, where_, n);
+  if Result <> '' then exit;
+  g := area[0].Block;
+  p := where_[0].Block;
+  if (p.C1 <> p.C2) and (p.R1 <> p.R2) then exit('Draw in one row or one column of cells.');
+  if (p.R1 <> p.R2) then byRow := True
+  else if p.C1 <> p.C2 then byRow := False
+  else byRow := g.R1 = g.R2;
+  if byRow then count := p.R2 - p.R1 + 1 else count := p.C2 - p.C1 + 1;
+  if count > 5000 then exit('That is too many sparklines.');
+  if (byRow and (g.R2 - g.R1 + 1 <> count)) or (not byRow and (g.C2 - g.C1 + 1 <> count)) then
+    exit('The data has to have one row, or one column, for each cell drawn in.');
+  RememberAll('Sparklines');
+  d := Default(TSparkline);
+  d.Kind := TSparkKind(kind);
+  d.Color := $376092;
+  d.MarkColor := $C0392B;
+  if ends then d.Marks := [smHigh, smLow];
+  if negative then Include(d.Marks, smNegative);
+  for i := 0 to count - 1 do
+  begin
+    if byRow then
+    begin
+      d.Row := p.R1 + i;
+      d.Col := p.C1;
+      d.Data := ChartRef(area[0].Sheet.SheetId, g.R1 + i, g.C1, g.R1 + i, g.C2);
+    end
+    else
+    begin
+      d.Row := p.R1;
+      d.Col := p.C1 + i;
+      d.Data := ChartRef(area[0].Sheet.SheetId, g.R1, g.C1 + i, g.R2, g.C1 + i);
+    end;
+    ActiveSheet.Layout.AddSpark(d);
+  end;
+  Model.Changed;
+  Touch;
+  UpdateStatus;
+end;
+
+procedure TMainForm.DoSparklines;
+var
+  sel: TRect;
+  data, at, msg: string;
+  kind: Integer;
+  ends, negative: Boolean;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  sel := Trimmed(FGrid.Selection);
+  data := '';
+  at := '';
+  { a block of numbers is selected: the column to its right is offered }
+  if (sel.Right > sel.Left) and (sel.Right + 1 < MaxCol) then
+  begin
+    data := CellAddress(sel.Top, sel.Left) + ':' + CellAddress(sel.Bottom, sel.Right);
+    at := CellAddress(sel.Top, sel.Right + 1);
+    if sel.Bottom > sel.Top then at := at + ':' + CellAddress(sel.Bottom, sel.Right + 1);
+  end
+  else at := CellAddress(sel.Top, sel.Left);
+  kind := 0;
+  ends := False;
+  negative := True;
+  repeat
+    if not SparklineDialog(Self, data, at, kind, ends, negative) then break;
+    msg := AddSparklines(data, at, kind, ends, negative);
+    if msg <> '' then MessageForm(Self, 'Sparklines', msg, ['OK']);
+  until msg = '';
+  FGrid.SetFocus;
+end;
+
+procedure TMainForm.DoRemoveSparklines;
+var
+  sel: TRect;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  sel := FGrid.Selection;
+  RememberAll('Remove Sparklines');
+  if ActiveSheet.Layout.RemoveSparks(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1) = 0 then
+  begin
+    DoUndo(False);
+    FStatus.RightText := 'There are no sparklines in the selected cells';
+    exit;
+  end;
+  Model.Changed;
+  Touch;
 end;
 
 type
@@ -8416,6 +8521,8 @@ begin
     cmFlashFill: DoFlashFill;
     cmSpelling: DoSpelling;
     cmConsolidate: DoConsolidate;
+    cmSparklines: DoSparklines;
+    cmRemoveSparklines: DoRemoveSparklines;
     cmLink: EditLink;
     cmOpenLink: FollowLink;
     cmRemoveLink: RemoveLink;
