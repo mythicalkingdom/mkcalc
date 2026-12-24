@@ -18,7 +18,7 @@ function PivotParseRange(book: TWorkbook; home: Integer; const s: string; out sh
 
 implementation
 
-uses uLimits, uFormula, uFilter;
+uses LCLType, uLimits, uFormula, uFilter;
 
 const
   { the choices after the date ways }
@@ -53,6 +53,11 @@ const
     (Cap: 'the smallest, how many:'; Op: poBottom));
 
 type
+  TCalcForm = class(TForm)
+  public
+    procedure Keys(Sender: TObject; var Key: Word; Shift: TShiftState);
+  end;
+
   TPivotForm = class(TForm)
   public
     Book: TWorkbook;
@@ -75,6 +80,9 @@ type
     procedure Later(Sender: TObject);
     procedure Preview;
     procedure AddTo(Sender: TObject);
+    procedure Calculated(Sender: TObject);
+    function Columns: TStringArray;
+    procedure ValueChoices(i: Integer);
     procedure RemoveFrom(Sender: TObject);
     procedure MoveUp(Sender: TObject);
     procedure ValuePicked(Sender: TObject);
@@ -133,6 +141,12 @@ begin
   Result := r2 > r1;
 end;
 
+procedure TCalcForm.Keys(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if Key = VK_RETURN then begin Key := 0; ModalResult := mrOk; end
+  else if Key = VK_ESCAPE then begin Key := 0; ModalResult := mrCancel; end;
+end;
+
 function TPivotForm.ReadData: Boolean;
 var
   s, r1, c1, r2, c2: Integer;
@@ -149,11 +163,119 @@ end;
 procedure TPivotForm.FillFields;
 var
   s: string;
+  i: Integer;
 begin
   Fields.Clear;
   if Def.SourceSheet = 0 then exit;
-  for s in PivotFieldNames(Book.ById(Def.SourceSheet), Def.SR1, Def.SC1, Def.SR2, Def.SC2) do Fields.Add(s);
+  for s in Columns do Fields.Add(s);
+  { the calculated fields come after the columns of the data }
+  for i := 0 to High(Def.Calcs) do Fields.Add(Def.Calcs[i].Name);
   if Fields.Count > 0 then Fields.ItemIndex := 0;
+end;
+
+function TPivotForm.Columns: TStringArray;
+begin
+  Result := PivotFieldNames(Book.ById(Def.SourceSheet), Def.SR1, Def.SC1, Def.SR2, Def.SC2);
+end;
+
+{ the total and the showing of value i; a calculated field is worked from totals, so it has no kind of total }
+procedure TPivotForm.ValueChoices(i: Integer);
+begin
+  if (i < 0) or (i > High(Def.Values)) then exit;
+  CFunc.ItemIndex := Ord(Def.Values[i].Func);
+  CFunc.Enabled := PivotCalcIndex(Def, Def.Values[i].Field) < 0;
+  if CShow <> nil then CShow.ItemIndex := Ord(Def.Values[i].Show);
+end;
+
+{ a new calculated field, or the one picked among the fields }
+procedure TPivotForm.Calculated(Sender: TObject);
+var
+  f: TCalcForm;
+  EName, EFormula: TEdit;
+  names: TStringArray;
+  called, formula, err: string;
+  old, i, n: Integer;
+begin
+  if Timer.Enabled then Later(nil);
+  if Def.SourceSheet = 0 then begin Msg.Caption := 'Give the data first.'; exit; end;
+  names := Columns;
+  old := Fields.ItemIndex - Length(names);
+  if (old < 0) or (old > High(Def.Calcs)) then old := -1;
+  f := TCalcForm.CreateNew(Self);
+  try
+    f.Scaled := False;
+    f.Caption := 'Calculated Field';
+    f.BorderStyle := bsDialog;
+    f.Position := poOwnerFormCenter;
+    f.ClientWidth := S_(460);
+    f.ClientHeight := S_(230);
+    f.KeyPreview := True;
+    f.OnKeyDown := @f.Keys;
+    ThemeDialog(f);
+    FlatLabel(f, 'Name', S_(20), S_(14));
+    EName := FlatField(f, S_(20), S_(38), S_(420));
+    FlatLabel(f, 'Formula on the totals of the fields, such as Qty*''Unit Price''', S_(20), S_(80));
+    EFormula := FlatField(f, S_(20), S_(104), S_(420));
+    if old >= 0 then
+    begin
+      EName.Text := Def.Calcs[old].Name;
+      EFormula.Text := Def.Calcs[old].Formula;
+      FlatLabel(f, 'Empty the formula to remove the field.', S_(20), S_(144));
+    end;
+    FlatButton(f, 'OK', S_(250), S_(180), S_(90), True, mrOk);
+    FlatButton(f, 'Cancel', S_(350), S_(180), S_(90), False, mrCancel);
+    if old >= 0 then f.ActiveControl := EFormula else f.ActiveControl := EName;
+    if f.ShowModal <> mrOk then exit;
+    called := Trim(EName.Text);
+    formula := Trim(EFormula.Text);
+  finally
+    f.Free;
+  end;
+  if Copy(formula, 1, 1) = '=' then Delete(formula, 1, 1);
+  Def.Calcs := Copy(Def.Calcs);
+  if (old >= 0) and (formula = '') then
+  begin
+    { gone, with its values }
+    n := 0;
+    for i := 0 to High(Def.Values) do
+      if not SameText(Def.Values[i].Field, Def.Calcs[old].Name) then begin Def.Values[n] := Def.Values[i]; Inc(n); end;
+    SetLength(Def.Values, n);
+    Delete(Def.Calcs, old, 1);
+    Def.Conds := nil;
+  end
+  else
+  begin
+    err := '';
+    if called = '' then err := 'Give the field a name.';
+    for i := 0 to High(names) do
+      if SameText(names[i], called) then err := 'The data already has a column of that name.';
+    for i := 0 to High(Def.Calcs) do
+      if (i <> old) and SameText(Def.Calcs[i].Name, called) then err := 'There is already a calculated field of that name.';
+    if err = '' then err := PivotCalcCheck(Book, Def, names, formula);
+    if err <> '' then begin Msg.Caption := err; exit; end;
+    if old >= 0 then
+    begin
+      for i := 0 to High(Def.Values) do
+        if SameText(Def.Values[i].Field, Def.Calcs[old].Name) then Def.Values[i].Field := called;
+      Def.Calcs[old].Name := called;
+      Def.Calcs[old].Formula := formula;
+    end
+    else
+    begin
+      { a new one is put straight into Values }
+      n := Length(Def.Calcs);
+      SetLength(Def.Calcs, n + 1);
+      Def.Calcs[n].Name := called;
+      Def.Calcs[n].Formula := formula;
+      n := Length(Def.Values);
+      SetLength(Def.Values, n + 1);
+      Def.Values[n] := Default(TPivotValue);
+      Def.Values[n].Field := called;
+    end;
+  end;
+  FillFields;
+  FillBoxes;
+  Preview;
 end;
 
 function Filtered(const def: TPivotDef; const field: string): string;
@@ -327,12 +449,7 @@ begin
   end;
   for k := 0 to 3 do
     if Boxes[k].Count > 0 then Boxes[k].ItemIndex := Max(0, Min(keep[k], Boxes[k].Count - 1));
-  i := Boxes[Vals_].ItemIndex;
-  if (i >= 0) and (i <= High(Def.Values)) then
-  begin
-    CFunc.ItemIndex := Ord(Def.Values[i].Func);
-    if CShow <> nil then CShow.ItemIndex := Ord(Def.Values[i].Show);
-  end;
+  ValueChoices(Boxes[Vals_].ItemIndex);
   Filling := False;
   ShowDates;
 end;
@@ -580,7 +697,23 @@ var
 begin
   if Fields.ItemIndex < 0 then exit;
   to_ := TControl(Sender).Tag;
-  field := PivotFieldNames(Book.ById(Def.SourceSheet), Def.SR1, Def.SC1, Def.SR2, Def.SC2)[Fields.ItemIndex];
+  if Fields.ItemIndex > High(Columns) then
+  begin
+    { a calculated field is a value and nothing else }
+    if to_ <> Vals_ then begin Msg.Caption := 'A calculated field can only be a value.'; exit; end;
+    i := Fields.ItemIndex - Length(Columns);
+    if i > High(Def.Calcs) then exit;
+    n := Length(Def.Values);
+    SetLength(Def.Values, n + 1);
+    Def.Values[n] := Default(TPivotValue);
+    Def.Values[n].Field := Def.Calcs[i].Name;
+    FillBoxes;
+    Boxes[Vals_].ItemIndex := n;
+    ValueChoices(n);
+    Preview;
+    exit;
+  end;
+  field := Columns[Fields.ItemIndex];
   if to_ = Vals_ then
   begin
     { a sum for a column of numbers, else a count }
@@ -598,8 +731,7 @@ begin
     if numbers > 0 then Def.Values[n].Func := pfSum else Def.Values[n].Func := pfCount;
     FillBoxes;
     Boxes[Vals_].ItemIndex := n;
-    CFunc.ItemIndex := Ord(Def.Values[n].Func);
-    CShow.ItemIndex := Ord(Def.Values[n].Show);
+    ValueChoices(n);
   end
   else
   begin
@@ -698,12 +830,7 @@ var
   i: Integer;
 begin
   if Filling then exit;
-  i := Boxes[Vals_].ItemIndex;
-  if (i >= 0) and (i <= High(Def.Values)) then
-  begin
-    CFunc.ItemIndex := Ord(Def.Values[i].Func);
-    CShow.ItemIndex := Ord(Def.Values[i].Show);
-  end;
+  ValueChoices(Boxes[Vals_].ItemIndex);
 end;
 
 procedure TPivotForm.ShowPicked(Sender: TObject);
@@ -839,6 +966,7 @@ begin
     SetLength(f.Def.RowFields, Length(f.Def.RowFields));
     SetLength(f.Def.ColFields, Length(f.Def.ColFields));
     SetLength(f.Def.Values, Length(f.Def.Values));
+    SetLength(f.Def.Calcs, Length(f.Def.Calcs));
     SetLength(f.Def.Filters, Length(f.Def.Filters));
     SetLength(f.Def.Conds, Length(f.Def.Conds));
     f.Editing := editing;
@@ -873,7 +1001,8 @@ begin
     FlatLabel(f, 'Fields of the data', S_(20), S_(62));
     f.Fields := TFlatListView.Create(f);
     f.Fields.Parent := f;
-    f.Fields.SetBounds(S_(20), S_(86), S_(240), S_(246));
+    f.Fields.SetBounds(S_(20), S_(86), S_(240), S_(208));
+    FlatButton(f, 'Calculated field...', S_(20), S_(300), S_(240), False).OnClick := @f.Calculated;
     for k := 0 to 3 do
     begin
       x := S_(20 + (k mod 2) * 124);

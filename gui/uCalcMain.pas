@@ -15,7 +15,7 @@ const
 type
   TAreaList = array of TRect;
 
-  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmPassword, cmQuit, cmCtlButton, cmCtlCheck, cmCtlOption, cmCtlDrop, cmCtlList, cmCtlSpin, cmCtlScroll, cmCtlGroup, cmCtlLabel,
+  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmPassword, cmQuit, cmControls, cmCtlButton, cmCtlCheck, cmCtlOption, cmCtlDrop, cmCtlList, cmCtlSpin, cmCtlScroll, cmCtlGroup, cmCtlLabel,
           cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmTableSettings, cmValidation, cmNote, cmChart, cmTable, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
@@ -267,6 +267,8 @@ type
     procedure DoRunMacro;
     procedure ButtonPressed(Sender: TObject; index: Integer);
     procedure ControlEntry(Sender: TObject);
+    procedure ChooseControl;
+    procedure ControlKindPicked(Sender: TObject);
     procedure EditControl(index: Integer);
     procedure RunButton(index: PtrInt);
     procedure ShowMacroSheet(Sender: TObject);
@@ -926,15 +928,7 @@ begin
   Item('Cells, Shifting Right', cmInsertRight);
   Item('Sheet', cmInsertSheet);
   Item('Chart...', cmChart);
-  Item('Check Box...', cmCtlCheck);
-  Item('Option Button...', cmCtlOption);
-  Item('Drop-Down List...', cmCtlDrop);
-  Item('List Box...', cmCtlList);
-  Item('Spin Button...', cmCtlSpin);
-  Item('Scroll Bar...', cmCtlScroll);
-  Item('Group Box...', cmCtlGroup);
-  Item('Label...', cmCtlLabel);
-  Item('Button...', cmCtlButton);
+  Item('Form Control...', cmControls);
   Item('Picture...', cmPicture);
   Item('Sparklines...', cmSparklines);
   Item('Remove Sparklines', cmRemoveSparklines);
@@ -6212,6 +6206,34 @@ begin
   if Model.ClickedValue(index, value) then UseControl(index, value);
 end;
 
+{ the kinds of form control, to pick one to put at the selection }
+procedure TMainForm.ChooseControl;
+const
+  Order: array[0..8] of Integer = (ctCheck, ctOption, ctDrop, ctList, ctSpin, ctScroll, ctGroup, ctLabel, ctButton);
+var
+  i: Integer;
+  item: TMenuItem;
+  at_: TPoint;
+begin
+  FreeAndNil(FControlMenu);
+  FControlMenu := TPopupMenu.Create(Self);
+  for i := 0 to High(Order) do
+  begin
+    item := TMenuItem.Create(FControlMenu);
+    item.Caption := ControlTitles[Order[i]];
+    item.Tag := Order[i];
+    item.OnClick := @ControlKindPicked;
+    FControlMenu.Items.Add(item);
+  end;
+  at_ := Mouse.CursorPos;
+  FControlMenu.PopUp(at_.X, at_.Y);
+end;
+
+procedure TMainForm.ControlKindPicked(Sender: TObject);
+begin
+  DoInsertControl(TMenuItem(Sender).Tag);
+end;
+
 procedure TMainForm.ControlEntry(Sender: TObject);
 begin
   UseControl(FControlAt, TMenuItem(Sender).Tag);
@@ -9038,11 +9060,13 @@ end;
 { is anything held from an Excel file that only an .xlsx file takes? }
 function HoldsForExcel(book: TWorkbook): Boolean;
 var
-  i: Integer;
+  i, k: Integer;
 begin
   Result := Length(book.KeptNames) > 0;
   for i := 0 to book.Count - 1 do
     Result := Result or (Length(book[i].Layout.Kept) > 0) or (Length(book[i].Layout.ButtonList) > 0);
+  for i := 0 to book.Count - 1 do
+    for k := 0 to High(book[i].Layout.Pivots) do Result := Result or PivotUsesCalcs(book[i].Layout.Pivots[k]);
 end;
 
 function HasTables(book: TWorkbook): Boolean;
@@ -9077,7 +9101,7 @@ begin
      (MessageDlg('Save', 'Only .ods and .xlsx files keep pivot tables. In this kind of file their cells are saved, but they can no ' +
        'longer be refreshed.' + LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
   if (ext <> '.xlsx') and (ext <> '.xlsm') and HoldsForExcel(FBook) and (not FQueryNoAsk) and
-     (MessageDlg('Save', 'The Excel file this came from holds things mkcalc can only write back to .xlsx (links, pictures, form controls or names that are not cells); ' +
+     (MessageDlg('Save', 'The Excel file this came from holds things mkcalc can only write back to .xlsx (links, pictures, form controls, calculated pivot fields or names that are not cells); ' +
        'saved as this kind of file they are lost.' + LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
   if (ext <> '.xlsx') and (ext <> '.xlsm') and HasTables(FBook) and (not FQueryNoAsk) and
      (MessageDlg('Save', 'This workbook has Excel tables, which only .xlsx keeps. Saved as this kind of file, formulas are written ' +
@@ -9405,6 +9429,7 @@ begin
     cmHelperInput: DoHelperInput;
     cmNote: DoNote;
     cmChart: DoInsertChart;
+    cmControls: ChooseControl;
     cmCtlButton..cmCtlLabel: DoInsertControl(ctButton + Ord(cmd) - Ord(cmCtlButton));
     cmTable: DoMakeTable;
     cmTableSettings: DoTableSettings;

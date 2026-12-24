@@ -257,7 +257,7 @@ shown plain), and saved back to `.xlsx` with its parts as long as the text is no
 
 ## Form controls
 
-The Insert menu puts check boxes, option buttons, drop-down and list boxes, spin buttons, scroll bars, group boxes, labels
+Insert > Form Control puts check boxes, option buttons, drop-down and list boxes, spin buttons, scroll bars, group boxes, labels
 and buttons on a sheet. A control writes its **linked cell** and shows what that cell holds, so formulas can use it: a check
 box writes TRUE or FALSE, a group of option buttons the number of the one chosen, a list the number of its entry. Option
 buttons inside a group box form a group of their own. A control can also run a macro. Click a control to use it;
@@ -322,6 +322,11 @@ groups dates into spans of so many days (7 for weeks, counted from the first dat
 give (a number on the line between two ranges goes into the higher). The grouping is kept in .ods and
 .xlsx and Excel shows it; LibreOffice shows the figures but drops the grouping, so refreshing there lists every date. It is made of ordinary cells, so formulas and charts can use them.
 
+**Calculated field...** makes a value out of the totals of other columns, such as `Qty*'Unit Price'` or `Sales-Cost` (a
+name with spaces goes in quotes). The formula works on the totals of each line, not row by row, as in Excel. Pick the field
+among the fields and press the button again to change it; an empty formula removes it. Excel files keep calculated fields;
+a table that uses one is saved to `.ods` as plain cells.
+
 *Show value* turns a value into its share of the grand total, of its row's total or of its column's total.
 
 After the data changes, use **Data > Refresh Pivot Table**. Rows added directly below the data are taken in, up to the
@@ -330,7 +335,7 @@ first empty row or a line of totals, and you are told how many. Added columns ar
 
 Pivot tables are saved in `.ods` and `.xlsx` files. Excel builds the table again, in its own layout, when it opens a file
 mkcalc saved. Pivot tables from Excel files can be refreshed and edited. One that uses something mkcalc does not have
-(calculated fields, outside data, hand-made groups) stays as plain cells, and the message
+(calculated items, outside data, hand-made groups) stays as plain cells, and the message
 on opening says why; it cannot be refreshed here, but saving as `.xlsx` writes it back for Excel.
 
 ## Named ranges
