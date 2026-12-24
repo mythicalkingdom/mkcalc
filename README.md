@@ -220,6 +220,13 @@ footer. It is read from and written to `.xlsx` and `.ods`, and macros can set it
 number, number of pages, date, time, file and sheet. Manual page breaks are not kept yet, and first and even page headers are
 kept in `.xlsx` but not printed.
 
+## Split panes
+
+View > Split Panes, or Remove the Split, divides the view above and to the left of the current cell into panes that scroll
+apart. Drag a divider to move it; double-click it, or drag it to the headings, to remove it. The wheel scrolls the pane under
+the mouse and the scroll bars move the pane last clicked in. A sheet is either split or has frozen rows and columns, not both.
+The split is saved in .xlsx and .ods.
+
 ## Inserting and deleting
 
 Insert and Delete work on whole rows and columns, on sheets, and on a block of cells: *Cells, Shifting Down/Right* and
