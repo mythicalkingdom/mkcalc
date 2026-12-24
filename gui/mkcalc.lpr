@@ -1069,6 +1069,15 @@ begin
   MainForm.SelectSheet(MainForm.Workbook.Count - 1);
   Check(MainForm.Grid.Model.ObjectCount = 1, 'and read back: ' + IntToStr(MainForm.Grid.Model.ObjectCount));
 
+  { flash fill, under a heading and undone in one }
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, 'Name'); Put(0, 1, 'First'); Put(1, 0, 'John Smith'); Put(1, 1, 'John'); Put(2, 0, 'Mary Jones'); Put(3, 0, 'Al Green');
+  MainForm.Grid.SelectCell(2, 1);
+  Check(MainForm.FlashFillColumn = '', 'flash fill runs');
+  Check((At(2, 1) = 'Mary') and (At(3, 1) = 'Al') and (At(0, 1) = 'First'), 'flash fill: ' + At(2, 1) + ' ' + At(3, 1));
+  MainForm.Run(cmUndo);
+  Check(At(2, 1) = '', 'and undone');
+
   { goal seek and subtotals }
   MainForm.Run(cmInsertSheet);
   Put(0, 0, '10'); Put(1, 0, '=A1*A1+A1'); Put(2, 0, 'x');

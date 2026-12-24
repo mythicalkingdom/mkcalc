@@ -235,6 +235,13 @@ date into a column of the standard width widens it.
 500, say. **Data > Subtotals...** puts a line of totals after each run of equal entries in a column (sort by it first),
 with a grand total at the end, grouped so that the detail folds away. *Remove All* in the same window takes them out.
 
+## Flash Fill
+
+Type one or two examples in a column beside your data (a first name next to each full name, say) and choose
+**Data > Flash Fill** (Ctrl+E). The empty cells of the column are made the same way: from words, initials, digits or the
+first or last letters of the other columns, joined with whatever fixed text the examples have. It finds simple patterns
+only; check what it filled, and Undo takes it back.
+
 ## Pivot tables
 
 Put the cursor in a block of data with a row of headings and choose **Insert > Pivot Table**. Put fields in *Rows*,

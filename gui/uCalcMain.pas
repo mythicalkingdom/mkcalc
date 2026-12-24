@@ -27,7 +27,7 @@ type
           cmTabColor, cmProtect, cmUnprotect, cmGroup, cmUngroup, cmHideDetail, cmShowDetail,
           cmClearFormats, cmPasteValues,
           cmGridlines, cmPageBreak, cmNoPageBreak, cmInsertCopied, cmGoalSeek, cmSubtotals,
-          cmLink, cmOpenLink, cmRemoveLink, cmTracePrec, cmTraceDeps, cmTraceClear, cmPicture);
+          cmLink, cmOpenLink, cmRemoveLink, cmTracePrec, cmTraceDeps, cmTraceClear, cmPicture, cmFlashFill);
 
   { a file that was read for its values only, because a formula names it and it is not open }
   TSourceBook = class
@@ -355,6 +355,7 @@ type
     procedure DoTrace(precedents: Boolean);
     procedure ClearTrace;
     procedure DoInsertPicture;
+    procedure DoFlashFill;
     procedure CopyPicture(n: Integer);
     procedure PasteKeptPicture;
     procedure AddPicture(const k: TKeptItem; const what: string);
@@ -446,6 +447,7 @@ type
       would be lost, when ask }
     procedure MergeCells(merge, ask: Boolean);
     { '' when the picture of the file is now on the sheet, else why not }
+    function FlashFillColumn: string;
     function InsertPictureFile(const fn: string): string;
     function GoalSeek(const setCell, target, changeCell: string): string;
     { the address of the link on the cell of the cursor ('#...' a place in this workbook); '' none }
@@ -504,7 +506,7 @@ type
 
 implementation
 
-uses Process, uTrace, uPictures, StrUtils, uFill, uLimits, uCsv, uOds, uXlsx, uNumFmt;
+uses Process, uTrace, uPictures, uFlash, StrUtils, uFill, uLimits, uCsv, uOds, uXlsx, uNumFmt;
 
 const
   FontSizes: array[0..15] of Integer = (8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72);
@@ -936,6 +938,7 @@ begin
   Item('Validation...', cmValidation);
   Item('Remove Duplicates...', cmRemoveDups);
   Item('Text to Columns...', cmTextColumns);
+  Item('Flash Fill', cmFlashFill, VK_E, [ssCtrl]);
   Item('Subtotals...', cmSubtotals);
   Item('Goal Seek...', cmGoalSeek);
   FMenu.AddSep;
@@ -4170,6 +4173,94 @@ begin
   else if n = 0 then FStatus.RightText := 'No duplicates found'
   else if n = 1 then FStatus.RightText := '1 duplicate row removed'
   else FStatus.RightText := IntToStr(n) + ' duplicate rows removed';
+end;
+
+{ Data > Flash Fill: the empty cells of the cursor's column, made from the columns beside it the way the typed ones
+  were.  '' when some were filled, else why not. }
+function TMainForm.FlashFillColumn: string;
+var
+  g: TRange;
+  r, c, col, n, skip, filled: Integer;
+  rows: array of TFlashRow;
+  given: array of string;
+  results: TFlashRow;
+  ok: Boolean;
+  cell: TCell;
+  s: string;
+
+  function Try_(from: Integer): Boolean;
+  var
+    i: Integer;
+    rs: array of TFlashRow;
+    gs: array of string;
+  begin
+    SetLength(rs, Length(rows) - from);
+    SetLength(gs, Length(rows) - from);
+    for i := from to High(rows) do
+    begin
+      rs[i - from] := rows[i];
+      gs[i - from] := given[i];
+    end;
+    Result := FlashFill(rs, gs, results);
+    if Result then skip := from;
+  end;
+
+begin
+  Result := '';
+  if FGrid.Editing then FGrid.CommitEdit;
+  col := FGrid.Col + 1;
+  g := CurrentRegion(ActiveSheet, FGrid.Row + 1, col);
+  if (g.C1 = g.C2) or (g.R2 = g.R1) then exit('Flash Fill goes by the columns beside: type an example next to your data first.');
+  n := Min(g.R2 - g.R1 + 1, 100000);
+  SetLength(rows, n);
+  SetLength(given, n);
+  filled := 0;
+  for r := 0 to n - 1 do
+  begin
+    SetLength(rows[r], g.C2 - g.C1);
+    skip := 0;
+    for c := g.C1 to g.C2 do
+      if c = col then
+      begin
+        given[r] := Model.CellText(g.R1 + r - 1, c - 1);
+        if given[r] <> '' then Inc(filled);
+      end
+      else
+      begin
+        rows[r][skip] := Model.CellText(g.R1 + r - 1, c - 1);
+        Inc(skip);
+      end;
+  end;
+  if filled = 0 then exit('Type one or two examples in this column, then ask again.');
+  skip := 0;
+  { a first line that is only a heading takes no part; when the examples do not agree with it, it is one }
+  ok := Try_(0);
+  if not ok and (given[0] <> '') and (filled > 1) then ok := Try_(1);
+  if not ok then exit('No pattern was found. Another example or two may help.');
+  RememberAll('Flash Fill');
+  for r := 0 to High(results) do
+    if results[r] <> '' then
+    begin
+      s := results[r];
+      { text that would be read as a formula stays text }
+      if s[1] in ['=', '''', '+'] then s := '''' + s;
+      cell := ActiveSheet.Find(g.R1 + skip + r, col);
+      if (cell = nil) or (cell.Raw = '') then ActiveSheet.Put(g.R1 + skip + r, col, s);
+    end;
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+end;
+
+procedure TMainForm.DoFlashFill;
+var
+  msg: string;
+begin
+  msg := FlashFillColumn;
+  if msg <> '' then FStatus.RightText := msg;
+  FGrid.SetFocus;
 end;
 
 procedure TMainForm.DoTextColumns;
@@ -8097,6 +8188,7 @@ begin
     cmTraceDeps: DoTrace(False);
     cmTraceClear: ClearTrace;
     cmPicture: DoInsertPicture;
+    cmFlashFill: DoFlashFill;
     cmLink: EditLink;
     cmOpenLink: FollowLink;
     cmRemoveLink: RemoveLink;
