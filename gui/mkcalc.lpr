@@ -520,6 +520,11 @@ begin
     MainForm.Grid.SelectCell(1, 3);
     MainForm.Run(cmPaste);
     Check((Find(2, 5).Raw = '1') and (Find(3, 5).Raw = '3') and (Find(4, 5) = nil), 'only the shown rows are pasted');
+    MainForm.Grid.SelectCell(4, 1);
+    MainForm.Run(cmAutoSum);
+    MainForm.Grid.CommitEdit;
+    Check((Find(5, 2) <> nil) and (Pos('SUBTOTAL(9', UpperCase(Find(5, 2).Raw)) > 0) and (Find(5, 2).Val.Num = 4),
+      'AutoSum under a filtered list totals what is shown');
     MainForm.Grid.SelectCell(1, 1);
     MainForm.Grid.SelectCell(3, 1, True);
     MainForm.Run(cmClear);
