@@ -49,6 +49,12 @@ Data > Remove Duplicates keeps the first of the rows that are the same in the co
 Data > Text to Columns cuts the text of the selected cells of one column at tabs, semicolons, commas, spaces or another character
 into the columns to the right, showing what the first cell becomes, and asks before writing over anything.
 
+## Small things
+
+A double click on a sheet tab renames it and the + after the last tab adds a sheet. Text typed into a cell is finished from the
+entries above and below when only one begins that way. Ctrl+G goes to the name box (an address, a range or a name), Ctrl+` shows
+formulas instead of results, Ctrl+Shift+L switches the AutoFilter, and Ctrl+Shift+1, 4 and 5 give thousands, currency and percent.
+
 ## Build
 
     git clone --recurse-submodules <this repo>

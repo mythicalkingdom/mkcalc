@@ -943,6 +943,51 @@ begin
   MainForm.Run(cmNew);
 end;
 
+procedure SmallChecks;
+var
+  n: Integer;
+
+  procedure Typed(const s: string);
+  var
+    k: Integer;
+  begin
+    for k := 1 to Length(s) do
+    begin
+      MainForm.Grid.Editor.SelText := s[k];
+      Application.ProcessMessages;
+    end;
+  end;
+
+begin
+  MainForm.Run(cmNew);
+  Put(0, 0, 'Charlotte'); Put(1, 0, 'Charles'); Put(2, 0, 'Dana');
+  MainForm.Grid.SelectCell(3, 0);
+  MainForm.Grid.BeginEdit('', True);
+  MainForm.Grid.Editor.Text := '';
+  Application.ProcessMessages;
+  Typed('da');
+  Check((MainForm.Grid.Editor.Text = 'dana') and (MainForm.Grid.Editor.SelText = 'na'), 'text is finished from the column');
+  MainForm.Grid.CancelEdit;
+  MainForm.Grid.SelectCell(3, 0);
+  MainForm.Grid.BeginEdit('', True);
+  MainForm.Grid.Editor.Text := '';
+  Application.ProcessMessages;
+  Typed('Char');
+  Check(MainForm.Grid.Editor.Text = 'Char', 'nothing is guessed while two entries fit');
+  Typed('lo');
+  Check(MainForm.Grid.Editor.Text = 'Charlotte', 'until one does');
+  MainForm.Grid.CancelEdit;
+  Put(0, 2, '=1+2');
+  MainForm.Run(cmShowFormulas);
+  Check(Pos('1+2', MainForm.Grid.Model.CellText(0, 2)) > 0, 'formulas can be shown');
+  MainForm.Run(cmShowFormulas);
+  Check(MainForm.Grid.Model.CellText(0, 2) = '3', 'and values again');
+  MainForm.Grid.SelectCell(0, 2);
+  MainForm.SheetKeys(VK_5, [ssCtrl, ssShift]);
+  Check(MainForm.Grid.Model.CellText(0, 2) = '300%', 'Ctrl+Shift+5 is percent');
+  MainForm.Run(cmNew);
+end;
+
 procedure MenuChecks;
 var
   sh: TSheet;
@@ -2578,6 +2623,7 @@ begin
     ChooseChecks;
     CutChecks;
     MenuChecks;
+    SmallChecks;
     DataToolChecks;
     KeyChecks;
     CompleteChecks;

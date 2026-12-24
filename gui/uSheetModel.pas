@@ -25,6 +25,8 @@ type
     FOnArrayPart: TNotifyEvent;
     FOnBeforeObject: TNotifyEvent;
   public
+    ShowFormulas: Boolean;            { View > Show Formulas }
+  public
     Book: TWorkbook;               { charts may show the cells of other sheets }
     EditedR, EditedC: Integer;     { the cell last typed into (from 0) }
     ActiveR, ActiveC: Integer;     { the cell with the cursor: a list rule shows its drop-down button there }
@@ -179,7 +181,14 @@ begin
 end;
 
 function TSheetModel.CellText(r, c: Integer): string;
+var
+  cell: TCell;
 begin
+  if ShowFormulas then
+  begin
+    cell := FSheet.Find(r + 1, c + 1);
+    if (cell <> nil) and (cell.Formula <> nil) then Exit(EditText(r, c));
+  end;
   Result := uCsv.CellText(FSheet, r + 1, c + 1, True);
 end;
 

@@ -21,7 +21,7 @@ type
           cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmBorderMenu, cmWrap, cmFunction, cmRunMacro,
           cmColWidth, cmRowHeight, cmFitCols, cmFitRows, cmContextKey,
           cmInsertAsk, cmDeleteAsk, cmFormatCells, cmStrike, cmMerge, cmUnmerge,
-          cmDecMore, cmDecLess, cmRemoveDups, cmTextColumns);
+          cmDecMore, cmDecLess, cmRemoveDups, cmTextColumns, cmGoTo, cmShowFormulas);
 
   { a file that was read for its values only, because a formula names it and it is not open }
   TSourceBook = class
@@ -68,6 +68,8 @@ type
     FBar, FFormulaBar: TPanel;
     FName, FFx: TEdit;
     FContext: TFlatContextMenu;
+    FShowFormulas: Boolean;
+    FTyped: string;                  { what was in the cell editor at the last look, for completing from the column }
     FComplete: TCompleter;
     FCompleteFor: TCustomEdit;
     FFontBox, FSizeBox: TFlatCombo;
@@ -276,7 +278,10 @@ type
     procedure TabClosed(Sender: TObject; Index: Integer);
     procedure SizeBegin(Sender: TObject);
     procedure TabContext(Sender: TObject; Index: Integer);
+    procedure TabRename(Sender: TObject; Index: Integer);
+    procedure TabAdd(Sender: TObject);
     procedure ContextAtCell;
+    procedure CompleteFromColumn;
     procedure AskShift(deleting: Boolean);
     procedure FillFontList;
     procedure FontPicked(Sender: TObject);
@@ -502,6 +507,9 @@ begin
   FTabs.OnSelect := @TabSelected;
   FTabs.OnClose := @TabClosed;
   FTabs.OnContext := @TabContext;
+  FTabs.OnRename := @TabRename;
+  FTabs.ShowAdd := True;
+  FTabs.OnAdd := @TabAdd;
   FStatus.Top := 10000;
   FTabs.Top := 9000;
   FGrid := TFlatGrid.Create(Self);
@@ -747,6 +755,7 @@ begin
   Item('Undo', cmUndo, VK_Z, [ssCtrl]);
   Item('Redo', cmRedo, VK_Y, [ssCtrl]);
   FMenu.AddSep;
+  Item('Go To...', cmGoTo, VK_G, [ssCtrl]);
   Item('Find...', cmFind, VK_F, [ssCtrl]);
   Item('Find Next', cmFindNext, VK_F3, []);
   Item('Find Previous', cmFindPrev, VK_F3, [ssShift]);
@@ -835,13 +844,14 @@ begin
   Item('Freeze Rows and Columns Above and Left', cmFreeze);
   Item('Unfreeze', cmUnfreeze);
   FMenu.AddSep;
+  Item('Show Formulas', cmShowFormulas, VK_OEM_3, [ssCtrl]);
   Item('Dark Mode', cmDark);
   FMenu.AddMenu('Data', 'a');
   Item('Sort...', cmSort);
   Item('Sort A to Z', cmSortAsc);
   Item('Sort Z to A', cmSortDesc);
   FMenu.AddSep;
-  Item('AutoFilter', cmAutoFilter);
+  Item('AutoFilter', cmAutoFilter, VK_L, [ssCtrl, ssShift]);
   Item('Table Settings...', cmTableSettings);
   Item('Filter...', cmFilter);
   Item('Validation...', cmValidation);
@@ -924,6 +934,9 @@ begin
     sel := FGrid.Selection;
     FGrid.SelectRows(sel.Top, sel.Bottom);
   end
+  else if (Shift = [ssCtrl, ssShift]) and (Key = VK_1) then ApplyNumberFormat('#,##0.00')
+  else if (Shift = [ssCtrl, ssShift]) and (Key = VK_4) then ApplyNumberFormat('$#,##0.00')
+  else if (Shift = [ssCtrl, ssShift]) and (Key = VK_5) then ApplyNumberFormat('0%')
   else
     Result := False;
 end;
@@ -2212,6 +2225,7 @@ begin
     FBook[i].Layout.DefaultRowHeight := 15;
     FBook[i].Layout.DefaultColWidth := 56;
     m := TSheetModel.Create(FBook[i], FCalc);
+    m.ShowFormulas := FShowFormulas;
     m.OnEdited := @SheetEdited;
     m.OnFigureEntered := @FigureEntered;
     m.OnBeforeEdit := @BeforeCellEdit;
@@ -2950,6 +2964,59 @@ begin
   FContext.Popup(Self, p);
 end;
 
+procedure TMainForm.TabRename(Sender: TObject; Index: Integer);
+begin
+  Run(cmRenameSheet);
+end;
+
+procedure TMainForm.TabAdd(Sender: TObject);
+begin
+  Run(cmInsertSheet);
+end;
+
+{ text being typed that begins like one entry of the column around the cell is finished from it: the rest is selected, so
+  typing on replaces it and Enter takes it }
+procedure TMainForm.CompleteFromColumn;
+var
+  ed: TEdit;
+  typed, s, found: string;
+  r, dir, k: Integer;
+  cell: TCell;
+  longer: Boolean;
+begin
+  ed := FGrid.Editor;
+  typed := ed.Text;
+  longer := (Length(typed) > Length(FTyped)) and (Copy(typed, 1, Length(FTyped)) = FTyped);
+  FTyped := typed;
+  if not longer or (typed = '') or (typed[1] in ['=', '+', '-', '''', '0'..'9']) or (ed.SelStart < Length(UTF8Decode(typed))) then Exit;
+  found := '';
+  { upwards, then downwards }
+  for k := 0 to 1 do
+  begin
+    dir := 2 * k - 1;
+    r := FGrid.Row + 1 + dir;
+    while (r >= 1) and (r <= MaxRow) do
+    begin
+      cell := ActiveSheet.Find(r, FGrid.Col + 1);
+      if cell = nil then Break;
+      s := Model.EditText(r - 1, FGrid.Col);
+      if s = '' then Break;
+      if (cell.Formula = nil) and (Length(s) > Length(typed)) and SameText(Copy(s, 1, Length(typed)), typed) then
+      begin
+        { two different entries begin so: nothing is guessed }
+        if (found <> '') and not SameText(found, s) then Exit;
+        found := s;
+      end;
+      Inc(r, dir);
+    end;
+  end;
+  if found = '' then Exit;
+  s := typed + Copy(found, Length(typed) + 1, MaxInt);
+  ed.Text := s;
+  ed.SelStart := Length(UTF8Decode(typed));
+  ed.SelLength := Length(UTF8Decode(s)) - ed.SelStart;
+end;
+
 { the menu key: the menu of the selection, under the active cell }
 procedure TMainForm.ContextAtCell;
 var
@@ -3477,7 +3544,7 @@ var
   a: TArrayPlace;
 begin
   if (Model = nil) or (FFxSheet >= 0) then Exit;
-  if not FGrid.Editing and (FComplete <> nil) then FComplete.Close;
+  if not FGrid.Editing then begin FTyped := ''; if FComplete <> nil then FComplete.Close; end;
   sel := FGrid.Selection;
   if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then s := CellAddress(FGrid.Row, FGrid.Col)
   else s := CellAddress(sel.Top, sel.Left) + ':' + CellAddress(sel.Bottom, sel.Right);
@@ -4330,6 +4397,7 @@ begin
     FComplete.Close;
     Exit;
   end;
+  if ed = FGrid.Editor then CompleteFromColumn;
   FComplete.Look(Self, ed.ClientToScreen(Point(0, ed.Height + 2)), ed.Text, ed.SelStart);
 end;
 
@@ -6579,6 +6647,19 @@ begin
     cmFormatCells: AskFormat;
     cmStrike: ToggleStrike;
     cmRemoveDups: DoRemoveDuplicates;
+    cmGoTo:
+      begin
+        { the name box takes an address, a range or a name }
+        if FGrid.Editing then FGrid.CommitEdit;
+        FName.SetFocus;
+        FName.SelectAll;
+      end;
+    cmShowFormulas:
+      begin
+        FShowFormulas := not FShowFormulas;
+        Model.ShowFormulas := FShowFormulas;
+        Model.Changed;
+      end;
     cmTextColumns: DoTextColumns;
     cmMerge: MergeCells(True, True);
     cmUnmerge: MergeCells(False, True);
