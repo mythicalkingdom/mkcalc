@@ -94,6 +94,8 @@ begin
     if sh = nil then continue;
     Inc(total);
     cell := sh.Find(StrToInt(f[1]), StrToInt(f[2]));
+    { (and an empty text there leaves no cell at all) }
+    if (cell = nil) and (f[3] = 's') and (f[4] = '') then begin Inc(held); continue; end;
     { (a cell of an array formula's block holds its value and no formula of its own) }
     if (cell <> nil) and (cell.Formula = nil) and SameRaw(cell.Raw, f[3], Plain(f[4])) then begin Inc(held); continue; end;
     if (cell = nil) or (cell.Formula = nil) then
@@ -128,7 +130,7 @@ begin
       vkNA: got := '#N/A';
       vkErr: got := '#error ' + IntToStr(cell.Val.ErrCode);
     end;
-    if total - same - unread - changing - held <= Shown then
+    if (total - same - unread - changing - held <= Shown) or (ParamCount > 3) then
       WriteLn('  ', Plain(f[0]), '!', ColName(StrToInt(f[2])), f[1], '  ', Copy(cell.Raw, 1, 90), '  Excel ', Copy(want, 1, 30), '  here ', Copy(got, 1, 30));
   end;
   f.Free;
