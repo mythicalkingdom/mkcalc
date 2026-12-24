@@ -977,6 +977,27 @@ begin
   Check((At(0, 0) = 'two') and (At(1, 0) = 'three') and (At(2, 0) = 'one') and (At(3, 0) = 'one'), 'a row moved down: ' + At(0, 0) + At(1, 0) + At(2, 0) + At(3, 0));
   MainForm.Run(cmUndo);
 
+  { goal seek and subtotals }
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, '10'); Put(1, 0, '=A1*A1+A1'); Put(2, 0, 'x');
+  Check(MainForm.GoalSeek('A2', '30', 'A1') = '', 'goal seek runs');
+  Check((At(0, 0) = '5') and (At(1, 0) = '30'), 'goal seek: ' + At(0, 0) + ' ' + At(1, 0));
+  MainForm.Run(cmUndo);
+  Check(At(0, 0) = '10', 'and undone');
+  Check(MainForm.GoalSeek('A2', '-100', 'A1') <> '', 'no such value');
+  Check(At(0, 0) = '10', 'leaves the cell alone: ' + At(0, 0));
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, 'Who'); Put(0, 1, 'Amount');
+  Put(1, 0, 'ann'); Put(1, 1, '1'); Put(2, 0, 'ann'); Put(2, 1, '2'); Put(3, 0, 'bob'); Put(3, 1, '4');
+  MainForm.Grid.SelectCell(1, 0);
+  Check(MainForm.Subtotals(MainForm.SubtotalBlock, 0, 9, [1]) = '', 'subtotals added');
+  Check((At(3, 0) = 'ann Total') and (At(3, 1) = '3') and (At(5, 0) = 'bob Total') and (At(5, 1) = '4') and
+    (At(6, 0) = 'Grand Total') and (At(6, 1) = '7'), 'subtotals: ' + At(3, 0) + At(3, 1) + At(5, 1) + At(6, 0) + At(6, 1));
+  Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.GroupLevel(True, 2) = 2, 'and grouped');
+  MainForm.Grid.SelectCell(1, 0);
+  MainForm.Subtotals(MainForm.SubtotalBlock, -1, 9, []);
+  Check((At(3, 0) = 'bob') and (At(4, 0) = '') and (MainForm.Workbook[MainForm.CurrentSheet].Layout.GroupLevel(True, 2) = 0), 'removed again');
+
   MainForm.Run(cmInsertSheet);
   Put(0, 0, 'second');
   MainForm.SheetMoved(nil, MainForm.CurrentSheet, 0);

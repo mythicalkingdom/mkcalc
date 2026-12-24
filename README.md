@@ -217,6 +217,12 @@ A number or date is never shown cut off, where the part left could read as anoth
 written with a power of ten to fit; a date or a formatted number shows `####` until the column is wide enough. Typing a
 date into a column of the standard width widens it.
 
+## Goal Seek and Subtotals
+
+**Data > Goal Seek...** changes one cell until a formula gives the value you want: the loan amount that makes the payment
+500, say. **Data > Subtotals...** puts a line of totals after each run of equal entries in a column (sort by it first),
+with a grand total at the end, grouped so that the detail folds away. *Remove All* in the same window takes them out.
+
 ## Pivot tables
 
 Put the cursor in a block of data with a row of headings and choose **Insert > Pivot Table**. Put fields in *Rows*,

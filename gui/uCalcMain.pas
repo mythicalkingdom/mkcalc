@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uProtect, uComplete, uDataTools, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uProtect, uComplete, uDataTools, uWhatIf, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -24,7 +24,7 @@ type
           cmDecMore, cmDecLess, cmRemoveDups, cmTextColumns, cmGoTo, cmShowFormulas, cmPainter,
           cmTabColor, cmProtect, cmUnprotect, cmGroup, cmUngroup, cmHideDetail, cmShowDetail,
           cmClearFormats, cmPasteValues,
-          cmGridlines, cmPageBreak, cmNoPageBreak, cmInsertCopied);
+          cmGridlines, cmPageBreak, cmNoPageBreak, cmInsertCopied, cmGoalSeek, cmSubtotals);
 
   { a file that was read for its values only, because a formula names it and it is not open }
   TSourceBook = class
@@ -340,6 +340,8 @@ type
     procedure PasteClipboard;
     procedure PasteInternal;
     procedure InsertCopied;
+    procedure DoGoalSeek;
+    procedure DoSubtotals;
     procedure PasteTiles(h, w: Integer; out r, c, down, across: Integer);
     procedure GiveTexts(const texts: TNewTexts);
     function ClipBook(out book: TWorkbook; out fileName: string): Boolean;
@@ -422,6 +424,9 @@ type
     { merge: merges the selection and centres it (unmerges instead when it has merged cells already); asks before contents
       would be lost, when ask }
     procedure MergeCells(merge, ask: Boolean);
+    function GoalSeek(const setCell, target, changeCell: string): string;
+    function SubtotalBlock: TRange;
+    function Subtotals(g: TRange; key, func: Integer; const cols: array of Integer): string;
     procedure RemoveDuplicatesIn(const g: TRange; const cols: array of Integer; header: Boolean);
     procedure SplitIn(const g: TRange; const seps: string; together: Boolean);
     procedure GridContext(Sender: TObject; Area: TGridArea; const AtScreen: TPoint);
@@ -900,6 +905,8 @@ begin
   Item('Validation...', cmValidation);
   Item('Remove Duplicates...', cmRemoveDups);
   Item('Text to Columns...', cmTextColumns);
+  Item('Subtotals...', cmSubtotals);
+  Item('Goal Seek...', cmGoalSeek);
   Item('Show All Rows', cmShowAllRows);
   FMenu.AddSep;
   Item('Hide Rows', cmHideRows);
@@ -3541,6 +3548,130 @@ begin
   Touch;
   UpdateBar;
   UpdateStatus;
+end;
+
+{ ---------------------------------------------------------------- Goal Seek, Subtotals }
+
+function TMainForm.GoalSeek(const setCell, target, changeCell: string): string;
+var
+  sr, sc, cr, cc: Integer;
+  want, found: Double;
+  cell: TCell;
+begin
+  Result := '';
+  if not ParseAddress(setCell, sr, sc) then exit('"Set the cell" is not a cell, such as B8.');
+  if not ParseAddress(changeCell, cr, cc) then
+    exit('"By changing the cell" is not a cell, such as B2.');
+  if not TryStrToFloat(Trim(target), want) then exit('"To the value" needs a number.');
+  Inc(sr); Inc(sc); Inc(cr); Inc(cc);        { (the sheet counts from 1) }
+  cell := ActiveSheet.Find(sr, sc);
+  if (cell = nil) or (cell.Formula = nil) then exit('The cell to set must hold a formula.');
+  cell := ActiveSheet.Find(cr, cc);
+  if (cell <> nil) and (cell.Formula <> nil) then exit('The cell to change must hold a number, not a formula.');
+  Remember('Goal Seek', cr - 1, cc - 1, cr - 1, cc - 1);
+  if SeekGoal(ActiveSheet, FCalc, sr, sc, cr, cc, want, found) then
+  begin
+    FStatus.RightText := 'Goal Seek: ' + UpperCase(changeCell) + ' is now ' + GeneralText(found);
+    Touch;
+  end
+  else
+  begin
+    DoUndo(False);
+    Result := 'No value of ' + UpperCase(changeCell) + ' was found that gives ' + Trim(target) + '.';
+  end;
+  FCalc.Recalc;
+  Model.Changed;
+  UpdateBar;
+end;
+
+procedure TMainForm.DoGoalSeek;
+var
+  setCell, target, changeCell, msg: string;
+  cell: TCell;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  setCell := '';
+  cell := ActiveSheet.Find(FGrid.Row + 1, FGrid.Col + 1);
+  if (cell <> nil) and (cell.Formula <> nil) then setCell := GridColumnLetters(FGrid.Col) + IntToStr(FGrid.Row + 1);
+  target := '';
+  changeCell := '';
+  repeat
+    if not GoalSeekDialog(Self, setCell, target, changeCell) then Exit;
+    msg := GoalSeek(setCell, target, changeCell);
+    if msg <> '' then MessageDlg('Goal Seek', msg, mtInformation, [mbOK], 0);
+  until msg = '';
+end;
+
+{ the block with its headings that Subtotals works on: the selection, or the data around the cell }
+function TMainForm.SubtotalBlock: TRange;
+var
+  sel: TRect;
+begin
+  sel := Trimmed(FGrid.Selection);
+  if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then Result := CurrentRegion(ActiveSheet, FGrid.Row + 1, FGrid.Col + 1)
+  else Result := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
+end;
+
+{ key and cols count from the block's first column; func is a SUBTOTAL number; key < 0 only takes the totals out }
+function TMainForm.Subtotals(g: TRange; key, func: Integer; const cols: array of Integer): string;
+var
+  i, gone: Integer;
+  at: array of Integer;
+begin
+  Result := '';
+  RememberAll('Subtotals');
+  gone := RemoveSubtotalRows(ActiveSheet, g);
+  if key >= 0 then
+  begin
+    SetLength(at, Length(cols));
+    for i := 0 to High(cols) do at[i] := g.C1 + cols[i];
+    Result := AddSubtotalRows(ActiveSheet, g, g.C1 + key, func, at);
+  end
+  else if gone = 0 then Result := 'There are no subtotals here';
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+end;
+
+procedure TMainForm.DoSubtotals;
+var
+  g: TRange;
+  names, chosen: TStringList;
+  i, key, func: Integer;
+  cols: array of Integer;
+  removeAll: Boolean;
+  msg, s: string;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  g := SubtotalBlock;
+  if g.R2 <= g.R1 then begin FStatus.RightText := 'Put the cursor in a block of data with a row of headings'; Exit; end;
+  names := TStringList.Create;
+  chosen := TStringList.Create;
+  try
+    for i := g.C1 to g.C2 do
+    begin
+      s := Model.CellText(g.R1 - 1, i - 1);
+      if s = '' then s := 'Column ' + GridColumnLetters(i - 1);
+      names.Add(Copy(s, 1, 30));
+    end;
+    key := 0;
+    func := 0;
+    chosen.Add(IntToStr(g.C2 - g.C1));      { usually the figures are at the right }
+    if not SubtotalDialog(Self, names, key, func, chosen, removeAll) then Exit;
+    if removeAll then msg := Subtotals(g, -1, 9, [])
+    else
+    begin
+      SetLength(cols, chosen.Count);
+      for i := 0 to chosen.Count - 1 do cols[i] := StrToInt(chosen[i]);
+      msg := Subtotals(g, key, SubtotalNames[func].Code, cols);
+    end;
+    if msg <> '' then FStatus.RightText := msg;
+  finally
+    names.Free;
+    chosen.Free;
+  end;
 end;
 
 { ---------------------------------------------------------------- Remove Duplicates, Text to Columns }
@@ -7153,7 +7284,7 @@ begin
   { formats and the shape of a protected sheet stay as they are }
   if (Cmd in [cmBold, cmItalic, cmUnderline, cmStrike, cmFormatCells, cmMerge, cmUnmerge, cmPainter, cmInsertRow, cmInsertCol,
     cmDeleteRow, cmDeleteCol, cmSort, cmSortAsc, cmSortDesc, cmHideRows, cmHideCols, cmUnhide, cmColWidth, cmRowHeight,
-    cmFitCols, cmFitRows, cmCondFormat, cmClearFormats, cmInsertCopied, cmValidation, cmNote, cmTable, cmChart, cmPivot, cmGroup, cmUngroup, cmTextColumns,
+    cmFitCols, cmFitRows, cmCondFormat, cmClearFormats, cmInsertCopied, cmSubtotals, cmValidation, cmNote, cmTable, cmChart, cmPivot, cmGroup, cmUngroup, cmTextColumns,
     cmRemoveDups]) and (Model <> nil) and ActiveSheet.Layout.IsProtected then
   begin
     Refuse(nil);
@@ -7280,6 +7411,8 @@ begin
     cmPasteValues: PasteSpecialWith(pwValues, False);
     cmClearFormats: ClearFormats;
     cmInsertCopied: InsertCopied;
+    cmGoalSeek: DoGoalSeek;
+    cmSubtotals: DoSubtotals;
     cmGridlines:
       begin
         FUndo.RememberAll('Gridlines', ActiveSheet);
