@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uProtect, uComplete, uDataTools, uWhatIf, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uProtect, uComplete, uDataTools, uLinkDlg, LCLIntf, uWhatIf, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -24,7 +24,8 @@ type
           cmDecMore, cmDecLess, cmRemoveDups, cmTextColumns, cmGoTo, cmShowFormulas, cmPainter,
           cmTabColor, cmProtect, cmUnprotect, cmGroup, cmUngroup, cmHideDetail, cmShowDetail,
           cmClearFormats, cmPasteValues,
-          cmGridlines, cmPageBreak, cmNoPageBreak, cmInsertCopied, cmGoalSeek, cmSubtotals);
+          cmGridlines, cmPageBreak, cmNoPageBreak, cmInsertCopied, cmGoalSeek, cmSubtotals,
+          cmLink, cmOpenLink, cmRemoveLink);
 
   { a file that was read for its values only, because a formula names it and it is not open }
   TSourceBook = class
@@ -341,6 +342,10 @@ type
     procedure PasteInternal;
     procedure InsertCopied;
     procedure DoGoalSeek;
+    function LinkHere: Integer;
+    procedure EditLink;
+    function GoToPlace(const place: string): Boolean;
+    procedure GridMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
     procedure DoSubtotals;
     procedure PasteTiles(h, w: Integer; out r, c, down, across: Integer);
     procedure GiveTexts(const texts: TNewTexts);
@@ -425,6 +430,11 @@ type
       would be lost, when ask }
     procedure MergeCells(merge, ask: Boolean);
     function GoalSeek(const setCell, target, changeCell: string): string;
+    { the address of the link on the cell of the cursor ('#...' a place in this workbook); '' none }
+    function LinkAddress: string;
+    procedure SetLink(address: string; const words: string);
+    procedure RemoveLink;
+    procedure FollowLink;
     function SubtotalBlock: TRange;
     function Subtotals(g: TRange; key, func: Integer; const cols: array of Integer): string;
     procedure RemoveDuplicatesIn(const g: TRange; const cols: array of Integer; header: Boolean);
@@ -548,6 +558,7 @@ begin
   FGrid.Align := alClient;
   FGrid.ScrollBarWidth := 16;             { scrolling is much of the work in a sheet }
   FGrid.OnSelect := @GridSelect;
+  FGrid.OnMouseUp := @GridMouseUp;
   FGrid.OnClear := @GridClear;
   FGrid.OnEditState := @EditState;
   FGrid.OnSizeBegin := @SizeBegin;
@@ -825,6 +836,7 @@ begin
   Item('Time', cmInsertTime, VK_OEM_1, [ssCtrl, ssShift]);
   FMenu.AddSep;
   Item('Function...', cmFunction2, VK_F3, [ssShift]);
+  Item('Link...', cmLink, VK_K, [ssCtrl]);
   Item('Note...', cmNote, VK_F2, [ssShift]);
   Item('Names...', cmNames, VK_F3, [ssCtrl]);
   FMenu.AddMenu('Delete', 'D');
@@ -3007,6 +3019,13 @@ begin
         Item('Format Cells...', cmFormatCells, 'Ctrl+1');
         Item('Merge and Centre', cmMerge);
         Item('Note...', cmNote, 'Shift+F2');
+        if LinkAddress <> '' then Item('Open Link', cmOpenLink, 'Ctrl+click');
+        if LinkHere >= 0 then
+        begin
+          Item('Edit Link...', cmLink, 'Ctrl+K');
+          Item('Remove Link', cmRemoveLink);
+        end
+        else Item('Link...', cmLink, 'Ctrl+K');
         Item('Conditional Formatting...', cmCondFormat);
         FContext.AddSep;
         Item('Sort A to Z', cmSortAsc);
@@ -3550,6 +3569,223 @@ begin
   UpdateStatus;
 end;
 
+{ ---------------------------------------------------------------- links }
+
+{ the link (among what the sheet holds) that covers the cell of the cursor; -1 none }
+function TMainForm.LinkHere: Integer;
+var
+  i, r, c: Integer;
+begin
+  r := FGrid.Row + 1;
+  c := FGrid.Col + 1;
+  for i := 0 to High(ActiveSheet.Layout.Kept) do
+    with ActiveSheet.Layout.Kept[i] do
+      if IsLink and (r >= R1) and (r <= R2) and (c >= C1) and (c <= C2) then Exit(i);
+  Result := -1;
+end;
+
+function TMainForm.LinkAddress: string;
+var
+  i, p: Integer;
+  cell: TCell;
+  s: string;
+begin
+  Result := '';
+  if Model = nil then Exit;
+  i := LinkHere;
+  if i >= 0 then
+    with ActiveSheet.Layout.Kept[i] do
+    begin
+      if Location <> '' then s := NumbersToSheets(FBook, Location) else s := '';
+      if Target = '' then
+      begin
+        if s <> '' then Result := '#' + s;
+      end
+      else if s = '' then Result := Target
+      else Result := Target + '#' + s;
+      Exit;
+    end;
+  { =HYPERLINK("address"; ...) with the address written out }
+  cell := ActiveSheet.Find(FGrid.Row + 1, FGrid.Col + 1);
+  if (cell = nil) or (cell.Formula = nil) or (Pos('=HYPERLINK("', UpperCase(cell.Raw)) <> 1) then Exit;
+  s := Copy(cell.Raw, Length('=HYPERLINK("') + 1, MaxInt);
+  p := Pos('"', s);
+  if p > 0 then Result := Copy(s, 1, p - 1);
+end;
+
+{ goes to Sheet2!B5, 'My sheet'!A1:C3, A7 or a range name; False when there is no such place }
+function TMainForm.GoToPlace(const place: string): Boolean;
+var
+  p, i, sheet, r1, c1, r2, c2: Integer;
+  sheetName, at: string;
+  g: TRange;
+  named: TSheet;
+begin
+  Result := False;
+  p := LastDelimiter('!', place);
+  at := Copy(place, p + 1, MaxInt);
+  sheet := FCurrent;
+  if p > 0 then
+  begin
+    name := Copy(place, 1, p - 1);
+    if (Length(sheetName) > 1) and (sheetName[1] = '''') and (sheetName[Length(sheetName)] = '''') then
+      sheetName := StringReplace(Copy(sheetName, 2, Length(sheetName) - 2), '''''', '''', [rfReplaceAll]);
+    sheet := -1;
+    for i := 0 to FBook.Count - 1 do
+      if AnsiSameText(FBook.Names[i], sheetName) then sheet := i;
+    if sheet < 0 then Exit;
+  end;
+  p := Pos(':', at);
+  if p = 0 then p := Length(at) + 1;
+  if ParseAddress(Copy(at, 1, p - 1), r1, c1) then
+  begin
+    if sheet <> FCurrent then ShowSheet(sheet);
+    FGrid.SelectCell(r1, c1);
+    if (p <= Length(at)) and ParseAddress(Copy(at, p + 1, MaxInt), r2, c2) then FGrid.SelectCell(r2, c2, True);
+    Exit(True);
+  end;
+  if FBook.FindName(FBook[sheet], at, named, g) then
+  begin
+    ShowSheet(FBook.IndexOf(named));
+    FGrid.SelectCell(g.R1 - 1, g.C1 - 1);
+    FGrid.SelectCell(g.R2 - 1, g.C2 - 1, True);
+    Exit(True);
+  end;
+end;
+
+procedure TMainForm.FollowLink;
+var
+  address, low, fn, ext: string;
+begin
+  address := LinkAddress;
+  if address = '' then begin FStatus.RightText := 'There is no link in this cell'; Exit; end;
+  if address[1] = '#' then
+  begin
+    if not GoToPlace(Copy(address, 2, MaxInt)) then
+      MessageDlg('Link', 'The place this link names is not in the workbook:' + LineEnding + Copy(address, 2, MaxInt), mtInformation, [mbOK], 0);
+    Exit;
+  end;
+  low := LowerCase(address);
+  if (Pos('http://', low) = 1) or (Pos('https://', low) = 1) or (Pos('mailto:', low) = 1) then
+  begin
+    if not OpenURL(address) then MessageDlg('Link', 'Nothing here could open:' + LineEnding + address, mtInformation, [mbOK], 0);
+    Exit;
+  end;
+  { a file: only a spreadsheet is opened, here.  Anything else is not run on the say of a workbook }
+  fn := address;
+  if Pos('file://', low) = 1 then Delete(fn, 1, 7);
+  fn := StringReplace(fn, '%20', ' ', [rfReplaceAll]);
+  if (fn <> '') and (fn[1] <> '/') and (FFile <> '') then fn := ExtractFilePath(ExpandFileName(FFile)) + fn;
+  ext := LowerCase(ExtractFileExt(fn));
+  if ((ext = '.xlsx') or (ext = '.xlsm') or (ext = '.ods') or (ext = '.csv')) and FileExists(fn) then OpenUser(fn)
+  else MessageDlg('Link', 'This link is to a file that mkcalc does not open:' + LineEnding + address, mtInformation, [mbOK], 0);
+end;
+
+procedure TMainForm.SetLink(address: string; const words: string);
+var
+  sel: TRect;
+  item: TKeptItem;
+  i, r, c, n, p, rr, cc: Integer;
+  st: TCellStyle;
+  place: string;
+  cell: TCell;
+  internal: Boolean;
+begin
+  address := Trim(address);
+  if address = '' then Exit;
+  sel := Trimmed(FGrid.Selection);
+  RememberAll('Link');
+  { a place in this workbook, with or without the # in front: Sheet2!A1, B7 }
+  internal := address[1] = '#';
+  if internal then place := Copy(address, 2, MaxInt) else place := address;
+  p := LastDelimiter('!', place);
+  if not internal and (Pos('://', place) = 0) and (Pos('@', place) = 0) then
+  begin
+    i := Pos(':', Copy(place, p + 1, MaxInt));
+    if i = 0 then internal := ParseAddress(Copy(place, p + 1, MaxInt), rr, cc)
+    else internal := ParseAddress(Copy(place, p + 1, i - 1), rr, cc);
+  end;
+  item := Default(TKeptItem);
+  item.IsLink := True;
+  if internal then item.Location := SheetsToNumbers(FBook, place)
+  else item.Target := NormalizeUrl(address);
+  i := LinkHere;
+  if i >= 0 then
+    with ActiveSheet.Layout.Kept[i] do
+    begin
+      item.R1 := R1; item.C1 := C1; item.R2 := R2; item.C2 := C2;
+      item.Tip := Tip;
+      ActiveSheet.Layout.Kept[i] := item;
+    end
+  else
+  begin
+    item.R1 := sel.Top + 1; item.C1 := sel.Left + 1; item.R2 := sel.Bottom + 1; item.C2 := sel.Right + 1;
+    n := Length(ActiveSheet.Layout.Kept);
+    SetLength(ActiveSheet.Layout.Kept, n + 1);
+    ActiveSheet.Layout.Kept[n] := item;
+  end;
+  r := FGrid.Row + 1;
+  c := FGrid.Col + 1;
+  cell := ActiveSheet.Find(r, c);
+  { the words of the link, in a cell that has none or has plain text }
+  if (cell = nil) or (cell.Raw = '') then
+  begin
+    if words <> '' then ActiveSheet.Put(r, c, '''' + words) else ActiveSheet.Put(r, c, '''' + address);
+  end
+  else if (cell.Formula = nil) and (words <> '') and (words <> Model.CellText(r - 1, c - 1)) then
+    ActiveSheet.Put(r, c, '''' + words);
+  st := ActiveSheet.Layout.StyleOf(r, c);
+  st.Underline := True;
+  st.FontColor := $0563C1;
+  ActiveSheet.Layout.SetStyle(r, c, st);
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+end;
+
+procedure TMainForm.RemoveLink;
+var
+  i, j: Integer;
+  st: TCellStyle;
+begin
+  i := LinkHere;
+  if i < 0 then begin FStatus.RightText := 'There is no link in this cell'; Exit; end;
+  RememberAll('Remove link');
+  for j := i to High(ActiveSheet.Layout.Kept) - 1 do ActiveSheet.Layout.Kept[j] := ActiveSheet.Layout.Kept[j + 1];
+  SetLength(ActiveSheet.Layout.Kept, Length(ActiveSheet.Layout.Kept) - 1);
+  st := ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1);
+  st.Underline := False;
+  st.FontColor := -1;
+  ActiveSheet.Layout.SetStyle(FGrid.Row + 1, FGrid.Col + 1, st);
+  Model.Changed;
+  Touch;
+  UpdateStatus;
+end;
+
+procedure TMainForm.EditLink;
+var
+  url, words: string;
+  cell: TCell;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  url := LinkAddress;
+  words := '';
+  cell := ActiveSheet.Find(FGrid.Row + 1, FGrid.Col + 1);
+  if (cell <> nil) and (cell.Formula = nil) then words := Model.CellText(FGrid.Row, FGrid.Col);
+  case LinkDialog(Self, url, words, (cell = nil) or (cell.Formula = nil), LinkHere >= 0) of
+    lrOk: if Trim(url) <> '' then SetLink(url, words);
+    lrRemove: RemoveLink;
+  end;
+end;
+
+{ Ctrl+click on a link follows it }
+procedure TMainForm.GridMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+begin
+  if (Button = mbLeft) and (ssCtrl in Shift) and (Model <> nil) and not FGrid.Editing and (LinkAddress <> '') then FollowLink;
+end;
+
 { ---------------------------------------------------------------- Goal Seek, Subtotals }
 
 function TMainForm.GoalSeek(const setCell, target, changeCell: string): string;
@@ -3988,6 +4224,8 @@ begin
     ctx.Count := ActiveSheet.Layout.QueryAt(FGrid.Row + 1, FGrid.Col + 1);
     if ctx.Count >= 0 then FStatus.RightText := QueryNotes(FCurrent, ctx.Count);
   end;
+  if (s = '') and (LinkAddress <> '') then
+    FStatus.RightText := 'Link: ' + Copy(LinkAddress, 1, 80) + '   (Ctrl+click to open)';
   if (FStatus.RightText = '') and (ActiveSheet.Layout.RunCount > 0) then
   begin
     ctx.Count := ActiveSheet.Layout.RunAt(FGrid.Row + 1, FGrid.Col + 1);
@@ -7284,7 +7522,7 @@ begin
   { formats and the shape of a protected sheet stay as they are }
   if (Cmd in [cmBold, cmItalic, cmUnderline, cmStrike, cmFormatCells, cmMerge, cmUnmerge, cmPainter, cmInsertRow, cmInsertCol,
     cmDeleteRow, cmDeleteCol, cmSort, cmSortAsc, cmSortDesc, cmHideRows, cmHideCols, cmUnhide, cmColWidth, cmRowHeight,
-    cmFitCols, cmFitRows, cmCondFormat, cmClearFormats, cmInsertCopied, cmSubtotals, cmValidation, cmNote, cmTable, cmChart, cmPivot, cmGroup, cmUngroup, cmTextColumns,
+    cmFitCols, cmFitRows, cmCondFormat, cmClearFormats, cmInsertCopied, cmSubtotals, cmLink, cmRemoveLink, cmValidation, cmNote, cmTable, cmChart, cmPivot, cmGroup, cmUngroup, cmTextColumns,
     cmRemoveDups]) and (Model <> nil) and ActiveSheet.Layout.IsProtected then
   begin
     Refuse(nil);
@@ -7412,6 +7650,9 @@ begin
     cmClearFormats: ClearFormats;
     cmInsertCopied: InsertCopied;
     cmGoalSeek: DoGoalSeek;
+    cmLink: EditLink;
+    cmOpenLink: FollowLink;
+    cmRemoveLink: RemoveLink;
     cmSubtotals: DoSubtotals;
     cmGridlines:
       begin

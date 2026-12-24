@@ -72,6 +72,11 @@ kept in .xlsx files.
 below down, or whole rows or columns aside when those were copied. After *Cut* the cells move and the gap closes, which
 is the quick way to reorder rows.
 
+**Links**: **Insert > Link...** (Ctrl+K) puts a web or mail address, or a place in the workbook such as `Sheet2!A1`, on
+the selected cells. **Ctrl+click** a link to follow it, or right-click for *Open Link*. Links from Excel files work the
+same way. A link to another spreadsheet opens it; links to other kinds of file are shown but not run. Only `.xlsx` files
+keep links.
+
 ## Keys for entering data
 
 Enter after tabbing along a row goes back under the cell where you began. Backspace starts a cell afresh, F2 edits it.

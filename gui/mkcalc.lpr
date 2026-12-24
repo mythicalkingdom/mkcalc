@@ -977,6 +977,27 @@ begin
   Check((At(0, 0) = 'two') and (At(1, 0) = 'three') and (At(2, 0) = 'one') and (At(3, 0) = 'one'), 'a row moved down: ' + At(0, 0) + At(1, 0) + At(2, 0) + At(3, 0));
   MainForm.Run(cmUndo);
 
+  { links }
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, 'go');
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.SetLink('C5', 'go');
+  Check(MainForm.LinkAddress = '#C5', 'a link within the sheet: ' + MainForm.LinkAddress);
+  MainForm.FollowLink;
+  Check((MainForm.Grid.Row = 4) and (MainForm.Grid.Col = 2), 'followed');
+  MainForm.Grid.SelectCell(1, 0);
+  MainForm.SetLink('example.com', 'site');
+  Check((At(1, 0) = 'site') and (MainForm.LinkAddress = 'http://example.com'), 'a web link: ' + MainForm.LinkAddress);
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Run(cmInsertRow);
+  MainForm.Grid.SelectCell(2, 0);
+  Check(MainForm.LinkAddress = 'http://example.com', 'a link moves with its row');
+  MainForm.Run(cmRemoveLink);
+  Check(MainForm.LinkAddress = '', 'removed');
+  MainForm.Run(cmUndo);
+  MainForm.Grid.SelectCell(2, 0);
+  Check(MainForm.LinkAddress = 'http://example.com', 'and back with Undo');
+
   { goal seek and subtotals }
   MainForm.Run(cmInsertSheet);
   Put(0, 0, '10'); Put(1, 0, '=A1*A1+A1'); Put(2, 0, 'x');
