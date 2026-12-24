@@ -55,6 +55,15 @@ A double click on a sheet tab renames it and the + after the last tab adds a she
 entries above and below when only one begins that way. Ctrl+G goes to the name box (an address, a range or a name), Ctrl+` shows
 formulas instead of results, Ctrl+Shift+L switches the AutoFilter, and Ctrl+Shift+1, 4 and 5 give thousands, currency and percent.
 
+## Protected sheets, groups and tab colours
+
+Data > Protect Sheet keeps locked cells from being changed, with or without a password; Format Cells says which cells
+are locked (all are unless unticked) and can hide a formula. Protected Excel sheets open protected.
+
+Data > Group puts the selected rows or columns in a group, which gets a button in the headings to fold it away
+(Alt+Shift+Right and Alt+Shift+Left group and ungroup). A tab's right-click menu has Tab Colour, and tabs can be dragged
+into another order. Groups, protection and tab colours are kept in .xlsx files, not yet in .ods.
+
 ## Keys for entering data
 
 Enter after tabbing along a row goes back under the cell where you began. Backspace starts a cell afresh, F2 edits it.

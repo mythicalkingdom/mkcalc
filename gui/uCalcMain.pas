@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uComplete, uDataTools, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uProtect, uComplete, uDataTools, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -21,7 +21,8 @@ type
           cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmBorderMenu, cmWrap, cmFunction, cmRunMacro,
           cmColWidth, cmRowHeight, cmFitCols, cmFitRows, cmContextKey,
           cmInsertAsk, cmDeleteAsk, cmFormatCells, cmStrike, cmMerge, cmUnmerge,
-          cmDecMore, cmDecLess, cmRemoveDups, cmTextColumns, cmGoTo, cmShowFormulas, cmPainter);
+          cmDecMore, cmDecLess, cmRemoveDups, cmTextColumns, cmGoTo, cmShowFormulas, cmPainter,
+          cmTabColor, cmProtect, cmUnprotect, cmGroup, cmUngroup, cmHideDetail, cmShowDetail);
 
   { a file that was read for its values only, because a formula names it and it is not open }
   TSourceBook = class
@@ -209,6 +210,15 @@ type
     function EntryRefused(const Rule: TValRule; const Msg: string): Boolean;
     procedure ToggleWrap;
     procedure UpdateMode;
+    procedure Refuse(Sender: TObject);
+    procedure Folded(Sender: TObject);
+    procedure NotProtected;
+  public
+    procedure SheetMoved(Sender: TObject; From, To_: Integer);
+    procedure SetProtection(on_: Boolean; const password: string);
+    procedure GroupLines(deeper: Boolean);
+    procedure FoldDetail(fold: Boolean);
+  private
     procedure Remember(const what: string; r1, c1, r2, c2: Integer);
     procedure RememberSel(const what: string);
     function Trimmed(const sel: TRect; least: Integer = 0): TRect;
@@ -515,6 +525,7 @@ begin
   FTabs.Align := alBottom;
   FTabs.Height := S_(34);
   FTabs.OnSelect := @TabSelected;
+  FTabs.OnMoved := @SheetMoved;
   FTabs.OnClose := @TabClosed;
   FTabs.OnContext := @TabContext;
   FTabs.OnRename := @TabRename;
@@ -861,6 +872,14 @@ begin
   Item('Show Formulas', cmShowFormulas, VK_OEM_3, [ssCtrl]);
   Item('Dark Mode', cmDark);
   FMenu.AddMenu('Data', 'a');
+  Item('Protect Sheet...', cmProtect);
+  Item('Unprotect Sheet...', cmUnprotect);
+  FMenu.AddSep;
+  Item('Group', cmGroup, VK_RIGHT, [ssAlt, ssShift]);
+  Item('Ungroup', cmUngroup, VK_LEFT, [ssAlt, ssShift]);
+  Item('Hide Detail', cmHideDetail);
+  Item('Show Detail', cmShowDetail);
+  FMenu.AddSep;
   Item('Sort...', cmSort);
   Item('Sort A to Z', cmSortAsc);
   Item('Sort Z to A', cmSortDesc);
@@ -986,6 +1005,9 @@ begin
   else if (Shift = [ssCtrl, ssShift]) and (Key = VK_1) then ApplyNumberFormat('#,##0.00')
   else if (Shift = [ssCtrl, ssShift]) and (Key = VK_4) then ApplyNumberFormat('$#,##0.00')
   else if (Shift = [ssCtrl, ssShift]) and (Key = VK_5) then ApplyNumberFormat('0%')
+  { (here, before the grid takes the arrows) }
+  else if (Shift = [ssAlt, ssShift]) and (Key = VK_RIGHT) then Run(cmGroup)
+  else if (Shift = [ssAlt, ssShift]) and (Key = VK_LEFT) then Run(cmUngroup)
   else if (Shift = []) and (Key = VK_F12) then Run(cmSaveAs)
   else if (Shift = [ssShift]) and (Key = VK_F11) then Run(cmInsertSheet)
   else if (Shift = [ssCtrl]) and (Key = VK_9) then Run(cmHideRows)
@@ -1361,7 +1383,8 @@ end;
 procedure TMainForm.ShowPalette(Cmd: TCmd; Anchor: TControl);
 begin
   FPaletteFor := Cmd;
-  if Cmd = cmFontColor then FPalette.Popup(Self, Anchor.ClientToScreen(Point(0, Anchor.Height)), 'Automatic')
+  if Cmd = cmTabColor then FPalette.Popup(Self, Mouse.CursorPos, 'No colour')
+  else if Cmd = cmFontColor then FPalette.Popup(Self, Anchor.ClientToScreen(Point(0, Anchor.Height)), 'Automatic')
   else FPalette.Popup(Self, Anchor.ClientToScreen(Point(0, Anchor.Height)), 'No fill');
 end;
 
@@ -1396,6 +1419,16 @@ var
   r, c: Integer;
   st: TCellStyle;
 begin
+  if Cmd = cmTabColor then
+  begin
+    NotProtected;
+    FUndo.RememberAll('Tab Colour', ActiveSheet);
+    ActiveSheet.Layout.TabColor := rgb;
+    ActiveSheet.Layout.TabColorXml := '';
+    FTabs.SetColor(FCurrent, rgb);
+    Touch;
+    Exit;
+  end;
   sel := Trimmed(FGrid.Selection, 1000);
   if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then Exit;
   RememberSel('Colour');
@@ -2299,6 +2332,8 @@ begin
     m.OnEdited := @SheetEdited;
     m.OnFigureEntered := @FigureEntered;
     m.OnBeforeEdit := @BeforeCellEdit;
+    m.OnRefused := @Refuse;
+    m.OnFolded := @Folded;
     m.OnValidate := @EntryRefused;
     m.OnArrayPart := @ArrayPartRefused;
     m.Book := FBook;
@@ -2319,6 +2354,7 @@ begin
   begin
     FTabs.Add(FBook.Names[i], False);
     FTabs.SetHidden(i, FBook[i].Layout.Visibility <> svShown);
+    FTabs.SetColor(i, FBook[i].Layout.TabColor);
   end;
 end;
 
@@ -2998,6 +3034,7 @@ begin
   Item('Rename...', cmRenameSheet);
   Item('Move or Copy...', cmMoveSheet);
   FContext.AddSep;
+  Item('Tab Colour...', cmTabColor);
   Item('Hide Sheet', cmHideSheet);
   Item('Unhide...', cmUnhideSheet);
   p := Mouse.CursorPos;
@@ -3341,6 +3378,8 @@ begin
       if now.Indent <> was.Indent then st.Indent := now.Indent;
       if now.Wrap <> was.Wrap then st.Wrap := now.Wrap;
       if now.NumFmt <> was.NumFmt then st.NumFmt := now.NumFmt;
+      if now.Unlocked <> was.Unlocked then st.Unlocked := now.Unlocked;
+      if now.HideFormula <> was.HideFormula then st.HideFormula := now.HideFormula;
       ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
     end;
   { rows grow to hold bigger or wrapped letters, unless a height was set for them }
@@ -3731,7 +3770,10 @@ begin
   else s := CellAddress(sel.Top, sel.Left) + ':' + CellAddress(sel.Bottom, sel.Right);
   FName.Text := s;
   FSettingFx := True;
-  FFx.Text := Model.EditText(FGrid.Row, FGrid.Col);
+  if ActiveSheet.Layout.IsProtected and ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1).HideFormula then
+    FFx.Text := ''
+  else
+    FFx.Text := Model.EditText(FGrid.Row, FGrid.Col);
   if not FFx.Focused and ArrayOf(ActiveSheet.Find(FGrid.Row + 1, FGrid.Col + 1), a) then FFx.Text := '{' + FFx.Text + '}';
   FSettingFx := False;
   st := ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1);
@@ -4382,8 +4424,116 @@ begin
   UpdateStatus;
 end;
 
-procedure TMainForm.Remember(const what: string; r1, c1, r2, c2: Integer);
+procedure TMainForm.SetProtection(on_: Boolean; const password: string);
+var
+  lay: TSheetLayout;
 begin
+  lay := ActiveSheet.Layout;
+  if (not on_) and not CheckPassword(lay.Protection, password) then
+  begin
+    MessageDlg('Unprotect Sheet', 'That is not the password.', mtInformation, [mbOK], 0);
+    Exit;
+  end;
+  FUndo.RememberAll('Protection', ActiveSheet);
+  if on_ then lay.Protection := MakeProtection(password) else lay.Protection := '';
+  Touch;
+  UpdateBar;
+  if on_ then FStatus.RightText := 'The sheet is protected: only unlocked cells can be changed'
+  else FStatus.RightText := 'The sheet is no longer protected';
+end;
+
+{ the selected rows (or, when whole columns are selected, columns) a level deeper in the outline, or a level out }
+procedure TMainForm.GroupLines(deeper: Boolean);
+var
+  sel: TRect;
+  i, a, b, d: Integer;
+  isRow: Boolean;
+  lay: TSheetLayout;
+begin
+  sel := FGrid.Selection;
+  isRow := WholeSelection <> 2;
+  if isRow then begin a := sel.Top + 1; b := sel.Bottom + 1; end
+  else begin a := sel.Left + 1; b := sel.Right + 1; end;
+  if b - a > 100000 then Exit;
+  lay := ActiveSheet.Layout;
+  if deeper then d := 1 else d := -1;
+  FUndo.RememberAll('Group', ActiveSheet);
+  for i := a to b do
+  begin
+    lay.SetGroupLevel(isRow, i, Max(0, lay.GroupLevel(isRow, i) + d));
+    { a line that leaves its last group shows again }
+    if (not deeper) and (lay.GroupLevel(isRow, i) = 0) then
+      if isRow then lay.SetRowHidden(i, False) else lay.SetColHidden(i, False);
+  end;
+  Model.Changed;
+  Touch;
+end;
+
+{ folds or opens the group the cell is in, or that it sums }
+procedure TMainForm.FoldDetail(fold: Boolean);
+var
+  isRow: Boolean;
+  at, n: Integer;
+  lay: TSheetLayout;
+begin
+  lay := ActiveSheet.Layout;
+  isRow := WholeSelection <> 2;
+  if isRow then at := FGrid.Row + 1 else at := FGrid.Col + 1;
+  n := lay.GroupAt(isRow, at);
+  if (n = 0) and (WholeSelection = 0) then
+  begin
+    isRow := False;
+    at := FGrid.Col + 1;
+    n := lay.GroupAt(isRow, at);
+  end;
+  if n = 0 then begin FStatus.RightText := 'This is not in a group (Data > Group)'; Exit; end;
+  lay.SetFolded(isRow, n, fold);
+  Model.Changed;
+  Touch;
+end;
+
+{ a protected sheet: what would change a locked cell stops here, before anything is done (every change asks to be
+  remembered first) }
+procedure TMainForm.Refuse(Sender: TObject);
+begin
+  FStatus.RightText := 'The sheet is protected (Data > Unprotect Sheet)';
+end;
+
+{ a sheet's tab was dragged to another place }
+procedure TMainForm.SheetMoved(Sender: TObject; From, To_: Integer);
+var
+  sh: TSheet;
+begin
+  if (From < 0) or (From >= FBook.Count) or (To_ < 0) or (To_ >= FBook.Count) or (From = To_) then Exit;
+  sh := FBook[From];
+  FGrid.Model := nil;
+  FBook.Move(From, To_);
+  FUndo.MovedSheet('Move sheet', sh, From);
+  RebuildSheets(To_);
+  Touch;
+end;
+
+procedure TMainForm.Folded(Sender: TObject);
+begin
+  Touch;
+end;
+
+procedure TMainForm.NotProtected;
+begin
+  if not ActiveSheet.Layout.IsProtected then Exit;
+  Refuse(nil);
+  Abort;
+end;
+
+procedure TMainForm.Remember(const what: string; r1, c1, r2, c2: Integer);
+var
+  g: TRange;
+begin
+  if ActiveSheet.Layout.IsProtected then
+  begin
+    g := NormRange(r1 + 1, c1 + 1, r2 + 1, c2 + 1);
+    if AnyLocked(ActiveSheet, g.R1, g.C1, g.R2, g.C2) then NotProtected;
+  end;
   if FUndo <> nil then FUndo.Remember(what, ActiveSheet, NormRange(r1 + 1, c1 + 1, r2 + 1, c2 + 1));
 end;
 
@@ -4409,6 +4559,7 @@ end;
 
 procedure TMainForm.RememberAll(const what: string);
 begin
+  NotProtected;
   if FUndo <> nil then FUndo.RememberAll(what, ActiveSheet);
 end;
 
@@ -6842,7 +6993,35 @@ var
   i: Integer;
   sh: TSheet;
 begin
+  { formats and the shape of a protected sheet stay as they are }
+  if (Cmd in [cmBold, cmItalic, cmUnderline, cmStrike, cmFormatCells, cmMerge, cmUnmerge, cmPainter, cmInsertRow, cmInsertCol,
+    cmDeleteRow, cmDeleteCol, cmSort, cmSortAsc, cmSortDesc, cmHideRows, cmHideCols, cmUnhide, cmColWidth, cmRowHeight,
+    cmFitCols, cmFitRows, cmCondFormat, cmValidation, cmNote, cmTable, cmChart, cmPivot, cmGroup, cmUngroup, cmTextColumns,
+    cmRemoveDups]) and (Model <> nil) and ActiveSheet.Layout.IsProtected then
+  begin
+    Refuse(nil);
+    Exit;
+  end;
+  try
   case Cmd of
+    cmTabColor: ShowPalette(cmTabColor, nil);
+    cmProtect:
+      begin
+        s := '';
+        if ActiveSheet.Layout.IsProtected then FStatus.RightText := 'The sheet is protected already'
+        else if InputQuery('Protect Sheet', 'Password to unprotect it (may be left empty):', True, s) then SetProtection(True, s);
+      end;
+    cmUnprotect:
+      begin
+        s := '';
+        if not ActiveSheet.Layout.IsProtected then FStatus.RightText := 'The sheet is not protected'
+        else if (not HasPassword(ActiveSheet.Layout.Protection)) or InputQuery('Unprotect Sheet', 'Password:', True, s) then
+          SetProtection(False, s);
+      end;
+    cmGroup: GroupLines(True);
+    cmUngroup: GroupLines(False);
+    cmHideDetail: FoldDetail(True);
+    cmShowDetail: FoldDetail(False);
     cmNew:
       if FSingle then begin if Confirm then NewDocument; end
       else
@@ -7017,6 +7196,9 @@ begin
       end;
   end;
   if (Cmd in [cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight, cmFreeze, cmUnfreeze, cmWrap, cmBorderBox, cmBorderNone, cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtMoney, cmFmtDate, cmFmtTime, cmCopy, cmPaste, cmPasteSpecial, cmCut, cmClear]) and not FGrid.Editing then FGrid.SetFocus;
+  except
+    on EAbort do ;      { refused: the message is on the status bar }
+  end;
 end;
 
 { ---------------------------------------------------------------- database queries }

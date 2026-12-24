@@ -74,7 +74,7 @@ var
   f: TFmtWindow;
   CH, CV: TFlatCombo;
   EIndent: TEdit;
-  cWrap, cStrike, cBold, cItalic, cUnder: TCheckBox;
+  cWrap, cStrike, cBold, cItalic, cUnder, cLocked, cHide: TCheckBox;
   i: Integer;
 
   function Tick(const caption: string; x, y: Integer; checked: Boolean): TCheckBox;
@@ -112,7 +112,7 @@ begin
     f.BorderStyle := bsDialog;
     f.Position := poOwnerFormCenter;
     f.ClientWidth := S_(420);
-    f.ClientHeight := S_(468);
+    f.ClientHeight := S_(532);
     ThemeDialog(f);
     f.KeyPreview := True;
     f.OnKeyDown := @f.Keys;
@@ -151,8 +151,12 @@ begin
     cUnder := Tick('Underline', S_(20), S_(362), st.Underline);
     cStrike := Tick('Strikethrough', S_(220), S_(362), st.Strike);
 
-    FlatButton(f, 'OK', S_(184), S_(414), S_(100), True, mrOk);
-    FlatButton(f, 'Cancel', S_(300), S_(414), S_(100), False, mrCancel);
+    FlatLabel(f, 'While the sheet is protected', S_(20), S_(404));
+    cLocked := Tick('Locked', S_(20), S_(428), not st.Unlocked);
+    cHide := Tick('Hide the formula', S_(220), S_(428), st.HideFormula);
+
+    FlatButton(f, 'OK', S_(184), S_(478), S_(100), True, mrOk);
+    FlatButton(f, 'Cancel', S_(300), S_(478), S_(100), False, mrCancel);
     if f.ShowModal <> mrOk then Exit;
     st.NumFmt := f.Code.Text;
     if SameText(st.NumFmt, 'General') then st.NumFmt := '';
@@ -170,6 +174,8 @@ begin
     st.Italic := cItalic.Checked;
     st.Underline := cUnder.Checked;
     st.Strike := cStrike.Checked;
+    st.Unlocked := not cLocked.Checked;
+    st.HideFormula := cHide.Checked;
     Result := True;
   finally
     f.Free;

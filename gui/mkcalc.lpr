@@ -875,6 +875,67 @@ begin
   Check(not MainForm.SheetKeys(VK_OEM_MINUS, [ssCtrl]), 'with only a cell selected Ctrl+Minus still zooms');
 end;
 
+{ protected sheets, grouped rows and dragged sheet tabs }
+procedure OutlineChecks;
+var
+  lay: TSheetLayout;
+  st: TCellStyle;
+  mark: Integer;
+
+  function At(r, c: Integer): string;
+  begin
+    Result := MainForm.Grid.Model.CellText(r, c);
+  end;
+
+begin
+  MainForm.Run(cmNew);
+  Put(0, 0, '1'); Put(1, 0, '2'); Put(2, 0, '3'); Put(3, 0, '=SUM(A1:A3)');
+  lay := MainForm.Workbook[MainForm.CurrentSheet].Layout;
+  st := lay.StyleOf(2, 1);
+  st.Unlocked := True;
+  lay.SetStyle(2, 1, st);
+  MainForm.SetProtection(True, 'open');
+  Check(lay.IsProtected, 'the sheet is protected');
+  Put(0, 0, '9');
+  Check(At(0, 0) = '1', 'a locked cell cannot be typed over');
+  Put(1, 0, '7');
+  Check(At(1, 0) = '7', 'an unlocked one can');
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Run(cmClear);
+  Check(At(0, 0) = '1', 'nor cleared');
+  MainForm.Run(cmInsertRow);
+  MainForm.Run(cmBold);
+  Check((At(0, 0) = '1') and not lay.StyleOf(1, 1).Bold, 'nor the sheet reshaped or formatted');
+  MainForm.Grid.SelectCell(1, 0);
+  MainForm.Run(cmClear);
+  Check(At(1, 0) = '', 'clearing an unlocked cell works');
+  MainForm.SetProtection(False, 'open');
+  Check(not lay.IsProtected, 'unprotected with the password');
+  Put(0, 0, '9');
+  Check(At(0, 0) = '9', 'and typing works again');
+
+  MainForm.Grid.SelectRows(0, 2);
+  MainForm.GroupLines(True);
+  Check((lay.GroupLevel(True, 1) = 1) and (lay.GroupLevel(True, 3) = 1) and (lay.GroupLevel(True, 4) = 0), 'rows are grouped');
+  MainForm.Grid.Model.GroupMark(True, 3, mark);
+  Check(mark = 1, 'the row below carries the button');
+  MainForm.Grid.Model.ToggleGroup(True, 3);
+  Check(lay.RowHidden(1) and lay.RowHidden(3) and not lay.RowHidden(4), 'which folds them');
+  MainForm.Grid.Model.GroupMark(True, 3, mark);
+  Check(mark = 2, 'and then offers to open');
+  MainForm.Grid.SelectCell(3, 0);
+  MainForm.FoldDetail(False);
+  Check(not lay.RowHidden(2), 'Show Detail opens them');
+  MainForm.Grid.SelectRows(0, 2);
+  MainForm.GroupLines(False);
+  Check(lay.GroupLevel(True, 1) = 0, 'and Ungroup ends it');
+
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, 'second');
+  MainForm.SheetMoved(nil, MainForm.CurrentSheet, 0);
+  Check((MainForm.CurrentSheet = 0) and (At(0, 0) = 'second') and (MainForm.Workbook[1].Find(1, 1) <> nil), 'a dragged tab takes its sheet along');
+end;
+
 procedure FormatChecks;
 var
   sh: TSheet;
@@ -1163,6 +1224,7 @@ begin
   FormatChecks;
   TileChecks;
   HabitChecks;
+  OutlineChecks;
 end;
 
 procedure CutChecks;

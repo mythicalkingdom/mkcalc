@@ -24,6 +24,8 @@ type
     FOnValidate: TValidateEvent;
     FOnArrayPart: TNotifyEvent;
     FOnBeforeObject: TNotifyEvent;
+    FOnRefused: TNotifyEvent;
+    FOnFolded: TNotifyEvent;
   public
     ShowFormulas: Boolean;            { View > Show Formulas }
   public
@@ -38,6 +40,8 @@ type
     property OnBeforeEdit: TNotifyEvent read FOnBefore write FOnBefore;     { before the user's text is put into a cell: the program remembers the cell for undo }
     property OnEdited: TNotifyEvent read FOnEdited write FOnEdited;     { the user typed a value into a cell }
     property OnFigureEntered: TSheetCellNotify read FOnFigure write FOnFigure;   { a date or other formatted value was typed into a cell }
+    property OnFolded: TNotifyEvent read FOnFolded write FOnFolded;         { a group was folded or opened in the headings }
+    property OnRefused: TNotifyEvent read FOnRefused write FOnRefused;      { a locked cell of a protected sheet }
     property OnBeforeObject: TNotifyEvent read FOnBeforeObject write FOnBeforeObject;   { before a chart is moved or sized }
     { the last row and column (from 0) that a chart covers; False when there is no chart }
     function ChartExtent(out lastRow, lastCol: Integer): Boolean;
@@ -62,6 +66,9 @@ type
     function FrozenRows: Integer; override;
     function FrozenCols: Integer; override;
     procedure UsedExtent(out lastRow, lastCol: Integer); override;
+    function Grouped(isRow: Boolean): Boolean; override;
+    function GroupMark(isRow: Boolean; i: Integer; out mark: Integer): Integer; override;
+    procedure ToggleGroup(isRow: Boolean; i: Integer); override;
     function CanEdit(r, c: Integer): Boolean; override;
     function EditText(r, c: Integer): string; override;
     function SetCellText(r, c: Integer; const text: string): Boolean; override;
@@ -74,7 +81,7 @@ function EditTextOf(sh: TSheet; r, c: Integer): string;
 
 implementation
 
-uses uArray, uTable, uFilter, uEditOps, Math, uLimits, uFormula, uCsv, uValidate, uTheme, uChartPaint, uNumFmt;
+uses uArray, uTable, uFilter, uEditOps, Math, uLimits, uFormula, uCsv, uValidate, uTheme, uChartPaint, uNumFmt, uProtect;
 
 function EditTextOf(sh: TSheet; r, c: Integer): string;
 var
@@ -447,9 +454,42 @@ begin
   lastCol := Max(0, c - 1);
 end;
 
+function TSheetModel.Grouped(isRow: Boolean): Boolean;
+begin
+  Result := Length(FSheet.Layout.Grouped(isRow)) > 0;
+end;
+
+function TSheetModel.GroupMark(isRow: Boolean; i: Integer; out mark: Integer): Integer;
+var
+  lay: TSheetLayout;
+  j: Integer;
+begin
+  lay := FSheet.Layout;
+  Result := lay.GroupLevel(isRow, i + 1);
+  mark := 0;
+  j := lay.GroupAt(isRow, i + 1);
+  if (j = 0) or (j = i + 1) then Exit;
+  if (isRow and lay.RowHidden(j)) or ((not isRow) and lay.ColHidden(j)) then mark := 2 else mark := 1;
+end;
+
+procedure TSheetModel.ToggleGroup(isRow: Boolean; i: Integer);
+var
+  lay: TSheetLayout;
+  j, mark: Integer;
+begin
+  GroupMark(isRow, i, mark);
+  if mark = 0 then Exit;
+  lay := FSheet.Layout;
+  j := lay.GroupAt(isRow, i + 1);
+  lay.SetFolded(isRow, j, mark = 1);
+  Changed;
+  if Assigned(FOnFolded) then FOnFolded(Self);
+end;
+
 function TSheetModel.CanEdit(r, c: Integer): Boolean;
 begin
-  Result := True;
+  Result := (not FSheet.Layout.IsProtected) or not CellLocked(FSheet, r + 1, c + 1);
+  if (not Result) and Assigned(FOnRefused) then FOnRefused(Self);
 end;
 
 function TSheetModel.EditText(r, c: Integer): string;
@@ -470,6 +510,12 @@ var
 begin
   EditedR := r;
   EditedC := c;
+  if FSheet.Layout.IsProtected and CellLocked(FSheet, r + 1, c + 1) then
+  begin
+    { (the formula bar gives back what was there: nothing to say then) }
+    if (text <> EditText(r, c)) and Assigned(FOnRefused) then FOnRefused(Self);
+    Exit(False);
+  end;
   if ArrayOf(FSheet.Find(r + 1, c + 1), a) then
   begin
     { left as it was: it stays an array formula }
