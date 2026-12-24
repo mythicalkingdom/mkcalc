@@ -95,7 +95,8 @@ begin
     Inc(total);
     cell := sh.Find(StrToInt(f[1]), StrToInt(f[2]));
     { (and an empty text there leaves no cell at all) }
-    if (cell = nil) and (f[3] = 's') and (f[4] = '') then begin Inc(held); continue; end;
+    { blank in Excel and blank here: nothing to compare (the recording lists the covered cells of a merge) }
+    if (cell = nil) and (f[3] = 's') and (f[4] = '') then begin Dec(total); continue; end;
     { (a cell of an array formula's block holds its value and no formula of its own) }
     if (cell <> nil) and (cell.Formula = nil) and SameRaw(cell.Raw, f[3], Plain(f[4])) then begin Inc(held); continue; end;
     if (cell = nil) or (cell.Formula = nil) then
