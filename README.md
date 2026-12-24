@@ -146,8 +146,11 @@ The function helper lists them all with their arguments. Beyond the everyday one
 `VLOOKUP`, `INDEX`/`MATCH`, `OFFSET`, `INDIRECT`, `ADDRESS`), the `...IFS` family with `IFS` and `SWITCH`, `TEXTJOIN`,
 `CONCAT`, `TEXT` and `VALUE`, ranks and percentiles, dates (`EDATE`, `EOMONTH`, `NETWORKDAYS`, `WORKDAY`, `DATEDIF`,
 `YEARFRAC`) and money (`PMT`, `PV`, `FV`, `RATE`, `NPV`, `IRR`, `XNPV`, `XIRR`). They give what Excel and LibreOffice give and
-are saved under the names both know. Not yet: functions that fill several cells by themselves (`FILTER`, `SORT`, `UNIQUE`),
-`LET`, `LAMBDA`, `AGGREGATE` and structured references such as `Table1[Amount]`.
+are saved under the names both know. Also `AVERAGEIF`, `LOOKUP`, `XMATCH`, `TEXTBEFORE`/`TEXTAFTER`, `FIXED`, `DOLLAR`,
+`HYPERLINK` (shows its text), the statistics of a fitted line (`SLOPE`, `INTERCEPT`, `CORREL`, `RSQ`, `FORECAST`), other means
+and spreads, `COMBIN`, the hyperbolic functions and more depreciation and loan figures. Dates written 2026-03-01 are read by
+`DATEVALUE`. Not yet: functions that fill several cells by themselves (`FILTER`, `SORT`, `UNIQUE`), `LET`, `LAMBDA` and
+`AGGREGATE`.
 
 ## Array formulas
 
