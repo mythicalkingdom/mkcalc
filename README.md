@@ -43,6 +43,12 @@ The functions whose names start as the word being typed are listed below the cel
 in with its bracket, Escape closes the list. Inside a function its arguments show, with the number of the one being typed. F4
 changes a reference between A1, $A$1, A$1 and $A1.
 
+## Duplicates and text in one column
+
+Data > Remove Duplicates keeps the first of the rows that are the same in the columns you tick (as they show, capitals aside).
+Data > Text to Columns cuts the text of the selected cells of one column at tabs, semicolons, commas, spaces or another character
+into the columns to the right, showing what the first cell becomes, and asks before writing over anything.
+
 ## Build
 
     git clone --recurse-submodules <this repo>

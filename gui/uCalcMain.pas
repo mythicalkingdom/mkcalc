@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uComplete, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uComplete, uDataTools, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -21,7 +21,7 @@ type
           cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmBorderMenu, cmWrap, cmFunction, cmRunMacro,
           cmColWidth, cmRowHeight, cmFitCols, cmFitRows, cmContextKey,
           cmInsertAsk, cmDeleteAsk, cmFormatCells, cmStrike, cmMerge, cmUnmerge,
-          cmDecMore, cmDecLess);
+          cmDecMore, cmDecLess, cmRemoveDups, cmTextColumns);
 
   { a file that was read for its values only, because a formula names it and it is not open }
   TSourceBook = class
@@ -283,6 +283,8 @@ type
     procedure SizePicked(Sender: TObject);
     procedure AskFormat;
     procedure ToggleStrike;
+    procedure DoRemoveDuplicates;
+    procedure DoTextColumns;
     procedure LookComplete(data: PtrInt);
     procedure CompleteAccepted(Sender: TObject);
     procedure ShiftDecimals(delta: Integer);
@@ -392,6 +394,8 @@ type
     { merge: merges the selection and centres it (unmerges instead when it has merged cells already); asks before contents
       would be lost, when ask }
     procedure MergeCells(merge, ask: Boolean);
+    procedure RemoveDuplicatesIn(const g: TRange; const cols: array of Integer; header: Boolean);
+    procedure SplitIn(const g: TRange; const seps: string; together: Boolean);
     procedure GridContext(Sender: TObject; Area: TGridArea; const AtScreen: TPoint);
     procedure SelectSheet(i: Integer);
     { a hidden sheet the user is going to is shown again }
@@ -841,6 +845,8 @@ begin
   Item('Table Settings...', cmTableSettings);
   Item('Filter...', cmFilter);
   Item('Validation...', cmValidation);
+  Item('Remove Duplicates...', cmRemoveDups);
+  Item('Text to Columns...', cmTextColumns);
   Item('Show All Rows', cmShowAllRows);
   FMenu.AddSep;
   Item('Hide Rows', cmHideRows);
@@ -3225,6 +3231,94 @@ begin
     FGrid.SelectCell(sel.Top, sel.Left);
   end;
   ActiveSheet.MarkChanged;
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  UpdateStatus;
+end;
+
+{ ---------------------------------------------------------------- Remove Duplicates, Text to Columns }
+
+procedure TMainForm.DoRemoveDuplicates;
+var
+  sel: TRect;
+  g: TRange;
+  names, chosen: TStringList;
+  header: Boolean;
+  cols: array of Integer;
+  i: Integer;
+  s: string;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  sel := Trimmed(FGrid.Selection);
+  if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then g := CurrentRegion(ActiveSheet, FGrid.Row + 1, FGrid.Col + 1)
+  else g := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
+  if g.R2 <= g.R1 then begin FStatus.RightText := 'There is nothing to compare here'; Exit; end;
+  header := GuessHeader(ActiveSheet, g);
+  names := TStringList.Create;
+  chosen := TStringList.Create;
+  try
+    for i := g.C1 to g.C2 do
+    begin
+      s := 'Column ' + GridColumnLetters(i - 1);
+      if header and (Model.CellText(g.R1 - 1, i - 1) <> '') then s := s + ' - ' + Copy(Model.CellText(g.R1 - 1, i - 1), 1, 30);
+      names.Add(s);
+    end;
+    if not DuplicatesDialog(Self, names, header, chosen) then Exit;
+    SetLength(cols, chosen.Count);
+    for i := 0 to chosen.Count - 1 do cols[i] := g.C1 + StrToInt(chosen[i]);
+    RemoveDuplicatesIn(g, cols, header);
+  finally
+    names.Free;
+    chosen.Free;
+  end;
+end;
+
+procedure TMainForm.RemoveDuplicatesIn(const g: TRange; const cols: array of Integer; header: Boolean);
+var
+  n: Integer;
+  msg: string;
+begin
+  RememberAll('Remove duplicates');
+  n := RemoveDuplicateRows(ActiveSheet, g, cols, header, msg);
+  FCalc.Recalc;
+  Model.Changed;
+  if n > 0 then Touch;
+  UpdateBar;
+  UpdateStatus;
+  if msg <> '' then FStatus.RightText := msg
+  else if n = 0 then FStatus.RightText := 'No duplicates found'
+  else if n = 1 then FStatus.RightText := '1 duplicate row removed'
+  else FStatus.RightText := IntToStr(n) + ' duplicate rows removed';
+end;
+
+procedure TMainForm.DoTextColumns;
+var
+  sel: TRect;
+  g: TRange;
+  seps, sample: string;
+  together: Boolean;
+  r: Integer;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  sel := Trimmed(FGrid.Selection);
+  if sel.Left <> sel.Right then begin FStatus.RightText := 'Select cells of one column first'; Exit; end;
+  g := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
+  sample := '';
+  for r := sel.Top to sel.Bottom do
+    if (sample = '') then sample := Model.CellText(r, sel.Left);
+  if sample = '' then begin FStatus.RightText := 'There is no text here to cut up'; Exit; end;
+  if not SplitDialog(Self, sample, seps, together) then Exit;
+  if (SplitWouldCover(ActiveSheet, g, seps, together) > 0) and
+     (MessageDlg('Text to Columns', 'Cells to the right already hold something. Write over them?', mtConfirmation, [mbOK, mbCancel], 0) <> mrOk) then Exit;
+  SplitIn(g, seps, together);
+end;
+
+procedure TMainForm.SplitIn(const g: TRange; const seps: string; together: Boolean);
+begin
+  RememberAll('Text to Columns');
+  SplitColumn(ActiveSheet, g, seps, together);
   FCalc.Recalc;
   Model.Changed;
   Touch;
@@ -6484,6 +6578,8 @@ begin
     cmInsertAsk: AskShift(False);
     cmFormatCells: AskFormat;
     cmStrike: ToggleStrike;
+    cmRemoveDups: DoRemoveDuplicates;
+    cmTextColumns: DoTextColumns;
     cmMerge: MergeCells(True, True);
     cmUnmerge: MergeCells(False, True);
     cmDecMore: ShiftDecimals(1);

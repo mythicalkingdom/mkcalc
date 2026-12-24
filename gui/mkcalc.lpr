@@ -913,6 +913,36 @@ begin
   MainForm.Run(cmNew);
 end;
 
+procedure DataToolChecks;
+var
+  sh: TSheet;
+
+  function T(r, c: Integer): string;
+  begin
+    Result := MainForm.Grid.Model.CellText(r, c);
+  end;
+
+begin
+  MainForm.Run(cmNew);
+  sh := MainForm.Workbook[MainForm.CurrentSheet];
+  Put(0, 0, 'fruit'); Put(0, 1, 'n');
+  Put(1, 0, 'fig'); Put(1, 1, '1');
+  Put(2, 0, 'date'); Put(2, 1, '2');
+  Put(3, 0, 'FIG'); Put(3, 1, '1');
+  Put(4, 0, 'fig'); Put(4, 1, '3');
+  MainForm.RemoveDuplicatesIn(NormRange(1, 1, 5, 2), [1, 2], True);
+  Check((T(1, 0) = 'fig') and (T(2, 0) = 'date') and (T(3, 0) = 'fig') and (T(3, 1) = '3') and (T(4, 0) = ''), 'rows repeated in both columns go');
+  MainForm.RemoveDuplicatesIn(NormRange(1, 1, 4, 2), [1], True);
+  Check((T(2, 0) = 'date') and (T(3, 0) = ''), 'or in the one chosen');
+  MainForm.Run(cmUndo);
+  Check(T(3, 1) = '3', 'and can be undone');
+  Put(6, 0, 'a,b,"c,d",12,=x');
+  Put(7, 0, 'e,,f');
+  MainForm.SplitIn(NormRange(7, 1, 8, 1), ',', False);
+  Check((T(6, 0) = 'a') and (T(6, 2) = 'c,d') and (T(6, 3) = '12') and (T(6, 4) = '=x') and (T(7, 1) = '') and (T(7, 2) = 'f'), 'text is cut into columns');
+  MainForm.Run(cmNew);
+end;
+
 procedure MenuChecks;
 var
   sh: TSheet;
@@ -2548,6 +2578,7 @@ begin
     ChooseChecks;
     CutChecks;
     MenuChecks;
+    DataToolChecks;
     KeyChecks;
     CompleteChecks;
     if Shot <> '' then Snap(Shot);
