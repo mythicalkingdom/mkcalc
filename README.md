@@ -183,15 +183,18 @@ The function helper lists them all with their arguments. Beyond the everyday one
 are saved under the names both know. Also `AVERAGEIF`, `LOOKUP`, `XMATCH`, `TEXTBEFORE`/`TEXTAFTER`, `FIXED`, `DOLLAR`,
 `HYPERLINK` (shows its text), the statistics of a fitted line (`SLOPE`, `INTERCEPT`, `CORREL`, `RSQ`, `FORECAST`), other means
 and spreads, `COMBIN`, the hyperbolic functions and more depreciation and loan figures. Dates written 2026-03-01 are read by
-`DATEVALUE`. Not yet: functions that fill several cells by themselves (`FILTER`, `SORT`, `UNIQUE`), `LET`, `LAMBDA` and
-`AGGREGATE`.
+`DATEVALUE`. Also the t and chi-square distributions and their tests, `TREND`, `LINEST` and `GROWTH`, bond and bill figures
+(`PRICE`, `YIELD`, `DURATION`, `ACCRINT` ...), `CONVERT`, the base converters, and `LET`. `FILTER`, `SORT`, `UNIQUE`,
+`SEQUENCE`, `TEXTSPLIT` and the like work inside other functions and in array formulas; they do not yet spill into
+neighbouring cells by themselves. Not yet: `LAMBDA`.
 
 ## Array formulas
 
 Ctrl+Shift+Enter enters what is typed as an array formula: ranges are taken cell by cell, so `=SUM(A2:A9*B2:B9)` adds up the
 products and `=MAX(IF(C2:C9="x";B2:B9))` picks among the rows that match. With several cells selected the result fills them.
 The formula bar shows it in braces. A block is changed as a whole, from any of its cells, again with Ctrl+Shift+Enter. They
-are read from and written to `.xlsx` and `.ods` as array formulas. Not yet: `MMULT`, `TRANSPOSE` and `FREQUENCY`.
+are read from and written to `.xlsx` and `.ods` as array formulas. Lists can be written in the formula
+itself: `{1,2;3,4}`.
 
 ## Printing and zoom
 
@@ -300,7 +303,8 @@ runs on has a Stop button. This is a first version of a VBA interpreter, so expe
 which line stopped it and why.
 
 * The language: variables and arrays, `If`, `Select Case`, the loops, `With`, `Sub` and `Function`, `On Error`, the usual
-  text, number and date functions, `Collection` and `Scripting.Dictionary`, `MsgBox` and `InputBox`.
+  text, number and date functions, `Collection` and `Scripting.Dictionary`, `MsgBox` and `InputBox`, user types, `Enum`
+  and class modules with properties.
 * The workbook: `Range`, `Cells`, `Rows`, `Columns`, `Selection`, `ActiveCell`, values and formulas (also R1C1), `Offset`,
   `Resize`, `End`, inserting and deleting rows, columns and blocks of cells, copy, paste, fill, sort, filter, remove duplicates, text to columns, find and replace, number
   formats, fonts, fills, borders, alignment, widths, merged and hidden cells, sheets (add, copy, move, delete),
@@ -310,7 +314,7 @@ which line stopped it and why.
   `Application.Run`.
 * A macro is given no files, no other programs and no network. It cannot save the workbook. It can read the workbook's
   own path and your user name (`ThisWorkbook.Path`, `Application.UserName`).
-* Not yet: forms and controls, events, classes and user types, formulas that read another workbook. Page settings other than the
+* Not yet: forms and controls, events (nothing runs by itself), formulas that read another workbook. Page settings other than the
   print area and titles are left to the Print window.
 
 ## Charts
