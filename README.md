@@ -184,7 +184,7 @@ rows only, and Find and Replace pass over the others; cutting moves them all. Ch
 ## Functions
 
 The function helper lists them all with their arguments. Beyond the everyday ones there are the lookup functions (`XLOOKUP`,
-`VLOOKUP`, `INDEX`/`MATCH`, `OFFSET`, `INDIRECT`, `ADDRESS`), the `...IFS` family with `IFS` and `SWITCH`, `TEXTJOIN`,
+`VLOOKUP`, `INDEX`/`MATCH`, `OFFSET`, `INDIRECT`, `ADDRESS`, `GETPIVOTDATA`), the `...IFS` family with `IFS` and `SWITCH`, `TEXTJOIN`,
 `CONCAT`, `TEXT` and `VALUE`, ranks and percentiles, dates (`EDATE`, `EOMONTH`, `NETWORKDAYS`, `WORKDAY`, `DATEDIF`,
 `YEARFRAC`) and money (`PMT`, `PV`, `FV`, `RATE`, `NPV`, `IRR`, `XNPV`, `XIRR`). They give what Excel and LibreOffice give and
 are saved under the names both know. Also `AVERAGEIF`, `LOOKUP`, `XMATCH`, `TEXTBEFORE`/`TEXTAFTER`, `FIXED`, `DOLLAR`,
