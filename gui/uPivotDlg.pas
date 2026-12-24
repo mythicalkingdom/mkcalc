@@ -55,7 +55,7 @@ type
     Def: TPivotDef;
     Editing, Filling: Boolean;
     EData, ECell: TEdit;
-    CWhere, CFunc, COrder, CDates: TFlatCombo;
+    CWhere, CFunc, CShow, COrder, CDates: TFlatCombo;
     Axis: Integer;                { Rows_ or Cols_: where a date field was last picked }
     BZero: TCheckBox;
     Fields: TFlatListView;
@@ -74,6 +74,7 @@ type
     procedure MoveUp(Sender: TObject);
     procedure ValuePicked(Sender: TObject);
     procedure FuncPicked(Sender: TObject);
+    procedure ShowPicked(Sender: TObject);
     procedure Items(Sender: TObject);
     procedure FilterField(Sender: TObject);
     procedure PruneConds;
@@ -321,7 +322,11 @@ begin
   for k := 0 to 3 do
     if Boxes[k].Count > 0 then Boxes[k].ItemIndex := Max(0, Min(keep[k], Boxes[k].Count - 1));
   i := Boxes[Vals_].ItemIndex;
-  if (i >= 0) and (i <= High(Def.Values)) then CFunc.ItemIndex := Ord(Def.Values[i].Func);
+  if (i >= 0) and (i <= High(Def.Values)) then
+  begin
+    CFunc.ItemIndex := Ord(Def.Values[i].Func);
+    if CShow <> nil then CShow.ItemIndex := Ord(Def.Values[i].Show);
+  end;
   Filling := False;
   ShowDates;
 end;
@@ -537,10 +542,12 @@ begin
     SetLength(Def.Values, n + 1);
     Def.Values[n].Field := field;
     Def.Values[n].Title := '';
+    Def.Values[n].Show := shPlain;
     if numbers > 0 then Def.Values[n].Func := pfSum else Def.Values[n].Func := pfCount;
     FillBoxes;
     Boxes[Vals_].ItemIndex := n;
     CFunc.ItemIndex := Ord(Def.Values[n].Func);
+    CShow.ItemIndex := Ord(Def.Values[n].Show);
   end
   else
   begin
@@ -640,7 +647,21 @@ var
 begin
   if Filling then exit;
   i := Boxes[Vals_].ItemIndex;
-  if (i >= 0) and (i <= High(Def.Values)) then CFunc.ItemIndex := Ord(Def.Values[i].Func);
+  if (i >= 0) and (i <= High(Def.Values)) then
+  begin
+    CFunc.ItemIndex := Ord(Def.Values[i].Func);
+    CShow.ItemIndex := Ord(Def.Values[i].Show);
+  end;
+end;
+
+procedure TPivotForm.ShowPicked(Sender: TObject);
+var
+  i: Integer;
+begin
+  i := Boxes[Vals_].ItemIndex;
+  if (i < 0) or (i > High(Def.Values)) or (CShow.ItemIndex < 0) then exit;
+  Def.Values[i].Show := TPivotShow(CShow.ItemIndex);
+  Preview;
 end;
 
 procedure TPivotForm.FuncPicked(Sender: TObject);
@@ -775,7 +796,7 @@ begin
     f.BorderStyle := bsDialog;
     f.Position := poOwnerFormCenter;
     f.ClientWidth := S_(780);
-    f.ClientHeight := S_(700);
+    f.ClientHeight := S_(740);
     ThemeDialog(f);
     FlatLabel(f, 'Data', S_(20), S_(24));
     f.EData := FlatField(f, S_(80), S_(18), S_(300));
@@ -857,6 +878,16 @@ begin
     for k := 0 to High(DateWays) do f.CDates.Items.Add(DateWays[k].Cap);
     f.CDates.ItemIndex := 0;
     f.CDates.OnSelect := @f.DatesPicked;
+    FlatLabel(f, 'Show value', S_(20), S_(486));
+    f.CShow := TFlatCombo.Create(f);
+    f.CShow.Parent := f;
+    f.CShow.SetBounds(S_(110), S_(480), S_(240), S_(32));
+    f.CShow.Items.Add('As it is');
+    f.CShow.Items.Add('% of grand total');
+    f.CShow.Items.Add('% of row total');
+    f.CShow.Items.Add('% of column total');
+    f.CShow.ItemIndex := 0;
+    f.CShow.OnSelect := @f.ShowPicked;
     FlatLabel(f, 'Order', S_(20), S_(446));
     f.COrder := TFlatCombo.Create(f);
     f.COrder.Parent := f;
@@ -875,16 +906,16 @@ begin
     f.BZero.OnChange := @f.ChoicePicked;
     f.Grid := TStringGrid.Create(f);
     f.Grid.Parent := f;
-    f.Grid.SetBounds(S_(20), S_(482), S_(740), S_(138));
+    f.Grid.SetBounds(S_(20), S_(522), S_(740), S_(138));
     f.Grid.FixedCols := 0;
     f.Grid.FixedRows := 0;
     f.Grid.Options := f.Grid.Options - [goEditing] + [goColSizing];
     f.Grid.Font.Height := -S_(14);
     f.Grid.DefaultRowHeight := S_(22);
-    f.Msg := FlatLabel(f, '', S_(20), S_(628));
+    f.Msg := FlatLabel(f, '', S_(20), S_(668));
     f.Msg.Font.Color := Theme.Muted;
-    FlatButton(f, 'OK', S_(560), S_(652), S_(95), True).OnClick := @f.Done;
-    FlatButton(f, 'Cancel', S_(665), S_(652), S_(95), False, mrCancel);
+    FlatButton(f, 'OK', S_(560), S_(692), S_(95), True).OnClick := @f.Done;
+    FlatButton(f, 'Cancel', S_(665), S_(692), S_(95), False, mrCancel);
     f.Timer := TTimer.Create(f);
     f.Timer.Enabled := False;
     f.Timer.Interval := 400;

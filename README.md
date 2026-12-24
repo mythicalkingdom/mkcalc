@@ -228,6 +228,8 @@ A field of dates in *Rows* or *Columns* can be grouped with the **Dates** box: b
 quarters or months under them. Months alone put the January of every year together. The grouping is kept in .ods and
 .xlsx and Excel shows it; LibreOffice shows the figures but drops the grouping, so refreshing there lists every date. It is made of ordinary cells, so formulas and charts can use them.
 
+*Show value* turns a value into its share of the grand total, of its row's total or of its column's total.
+
 After the data changes, use **Data > Refresh Pivot Table**. Rows added directly below the data are taken in, up to the
 first empty row or a line of totals, and you are told how many. Added columns are not (open the table again and widen
 *Data*). *Pivot Table...* with the cursor in a table edits it.
