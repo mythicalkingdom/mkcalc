@@ -31,6 +31,7 @@ type
     FOnFolded: TNotifyEvent;
   public
     ShowFormulas: Boolean;            { View > Show Formulas }
+    Spill: Boolean;                   { View > Spill Array Results }
   public
     Book: TWorkbook;               { charts may show the cells of other sheets }
     EditedR, EditedC: Integer;     { the cell last typed into (from 0) }
@@ -705,6 +706,8 @@ var
   st: TCellStyle;
   vi: Integer;
   a: TArrayPlace;
+  f: TFormula;
+  badAt: Integer;
 begin
   EditedR := r;
   EditedC := c;
@@ -719,7 +722,8 @@ begin
     { left as it was: it stays an array formula }
     if text = '=' + a.Text then Exit(True);
     { one cell of a block cannot be typed over by itself }
-    if ((a.Rows > 1) or (a.Cols > 1)) and ArrayWhole(FSheet, r + 1, c + 1, a) then
+    { (a cell a result spilled into may be typed over: the formula then says it has no room) }
+    if not a.Spill and ((a.Rows > 1) or (a.Cols > 1)) and ArrayWhole(FSheet, r + 1, c + 1, a) then
     begin
       if Assigned(FOnArrayPart) then FOnArrayPart(Self);
       Exit(False);
@@ -752,6 +756,12 @@ begin
       vi := TableBeside(FSheet, r + 1, c + 1);
       if vi >= 0 then WidenTable(FSheet, vi);
     end;
+  end;
+  { a formula that gives several values takes the cells it needs }
+  if Spill and (Copy(raw, 1, 1) = '=') and CompileFormula(raw, f, badAt) then
+  begin
+    if f.CanSpill then raw := '=SPILLFORMULA(' + Copy(raw, 2, MaxInt) + ')';
+    f.Free;
   end;
   FSheet.Put(r + 1, c + 1, raw);
   if fmt <> '' then

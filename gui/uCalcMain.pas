@@ -27,7 +27,7 @@ type
           cmDecMore, cmDecLess, cmRemoveDups, cmTextColumns, cmGoTo, cmShowFormulas, cmPainter,
           cmTabColor, cmProtect, cmUnprotect, cmGroup, cmUngroup, cmHideDetail, cmShowDetail,
           cmClearFormats, cmPasteValues,
-          cmGridlines, cmPageBreak, cmNoPageBreak, cmInsertCopied, cmGoalSeek, cmSubtotals,
+          cmGridlines, cmSpill, cmPageBreak, cmNoPageBreak, cmInsertCopied, cmGoalSeek, cmSubtotals,
           cmLink, cmOpenLink, cmRemoveLink, cmTracePrec, cmTraceDeps, cmTraceClear, cmPicture, cmFlashFill, cmSpelling, cmConsolidate, cmDataTable, cmScenarios, cmSparklines, cmRemoveSparklines);
 
   TAskSpelling = function(const word: string; suggestions: TStrings; out change: string): TSpellAnswer of object;
@@ -78,6 +78,7 @@ type
     FName, FFx: TEdit;
     FContext: TFlatContextMenu;
     FShowFormulas: Boolean;
+    FSpill: Boolean;
     FPainting: Boolean;              { the format painter is waiting for where to paint }
     FPaint: array of array of TCellStyle;
     FTyped: string;                  { what was in the cell editor at the last look, for completing from the column }
@@ -674,6 +675,9 @@ begin
   LoadHelpers;
   NewDocument;
   { recovery copies; the setting autosave is the seconds between them, 0 none }
+  FSpill := GetSetting('spill', '1') = '1';
+  FMenu.SetChecked(Ord(cmSpill), FSpill);
+  for i := 0 to FModels.Count - 1 do TSheetModel(FModels[i]).Spill := FSpill;
   i := StrToIntDef(GetSetting('autosave', '60'), 60);
   if i > 0 then
   begin
@@ -955,6 +959,7 @@ begin
   FMenu.AddSep;
   Item('Show Formulas', cmShowFormulas, VK_OEM_3, [ssCtrl]);
   Item('Gridlines', cmGridlines);
+  FMenu.AddCheck('Spill Array Results', Ord(cmSpill));
   Item('Dark Mode', cmDark);
   FMenu.AddMenu('Data', 'a');
   Item('Protect Sheet...', cmProtect);
@@ -2437,6 +2442,7 @@ begin
     if Abs(FBook[i].Layout.DefaultColWidth - 48) < 0.01 then FBook[i].Layout.DefaultColWidth := 56;
     m := TSheetModel.Create(FBook[i], FCalc);
     m.ShowFormulas := FShowFormulas;
+    m.Spill := FSpill;
     m.OnEdited := @SheetEdited;
     m.OnFigureEntered := @FigureEntered;
     m.OnBeforeEdit := @BeforeCellEdit;
@@ -4995,7 +5001,7 @@ begin
     FFx.Text := ''
   else
     FFx.Text := Model.EditText(FGrid.Row, FGrid.Col);
-  if not FFx.Focused and ArrayOf(ActiveSheet.Find(FGrid.Row + 1, FGrid.Col + 1), a) then FFx.Text := '{' + FFx.Text + '}';
+  if not FFx.Focused and ArrayOf(ActiveSheet.Find(FGrid.Row + 1, FGrid.Col + 1), a) and not a.Spill then FFx.Text := '{' + FFx.Text + '}';
   FSettingFx := False;
   st := ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1);
   FBtnB.Down := st.Bold;
@@ -6479,10 +6485,13 @@ begin
   FGrid.CancelEdit;
   RememberSel('Fill with entry');
   FNoRemember := True;
+  { (the same formula in every cell: none of them spills over the next) }
+  Model.Spill := False;
   try
     Model.SetCellText(r, c, txt);
   finally
     FNoRemember := False;
+    Model.Spill := FSpill;
   end;
   if (sel.Left <> sel.Right) or (sel.Top <> sel.Bottom) then
   begin
@@ -8859,6 +8868,13 @@ begin
         FShowFormulas := not FShowFormulas;
         Model.ShowFormulas := FShowFormulas;
         Model.Changed;
+      end;
+    cmSpill:
+      begin
+        FSpill := not FSpill;
+        PutSetting('spill', IntToStr(Ord(FSpill)));
+        FMenu.SetChecked(Ord(cmSpill), FSpill);
+        for i := 0 to FModels.Count - 1 do TSheetModel(FModels[i]).Spill := FSpill;
       end;
     cmTextColumns: DoTextColumns;
     cmMerge: MergeCells(True, True);

@@ -192,8 +192,9 @@ are saved under the names both know. Also `AVERAGEIF`, `LOOKUP`, `XMATCH`, `TEXT
 and spreads, `COMBIN`, the hyperbolic functions and more depreciation and loan figures. Dates written 2026-03-01 are read by
 `DATEVALUE`. Also the t and chi-square distributions and their tests, `TREND`, `LINEST` and `GROWTH`, bond and bill figures
 (`PRICE`, `YIELD`, `DURATION`, `ACCRINT` ...), `CONVERT`, the base converters, and `LET`. `FILTER`, `SORT`, `UNIQUE`,
-`SEQUENCE`, `TEXTSPLIT` and the like work inside other functions and in array formulas; they do not yet spill into
-neighbouring cells by themselves. Not yet: `LAMBDA`.
+`SEQUENCE`, `TEXTSPLIT` and the like, typed into a cell, spill: the result fills as many cells below and to the right as it
+needs, grows and shrinks with its data, and shows `#SPILL!` when something is in the way. View > Spill Array Results turns
+that off, so that only the first value shows. Dynamic arrays in `.xlsx` files are read and written as such.
 
 ## Array formulas
 
