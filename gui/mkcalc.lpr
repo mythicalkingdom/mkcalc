@@ -952,6 +952,31 @@ begin
   Check(MainForm.Grid.Model.ShowLines and not MainForm.Workbook[MainForm.CurrentSheet].Layout.HasBreak(True, 6), 'and back');
   MainForm.Workbook[MainForm.CurrentSheet].Layout.HideZeros := False;
 
+  { insert copied cells, and insert cut rows }
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, 'one'); Put(1, 0, 'two'); Put(2, 0, 'three'); Put(3, 0, '=A1');
+  MainForm.Grid.SelectCell(2, 0);
+  MainForm.Run(cmCopy);
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Run(cmInsertCopied);
+  Check((At(0, 0) = 'three') and (At(1, 0) = 'one') and (At(3, 0) = 'three') and (At(4, 0) = 'one'), 'copied cells inserted: ' + At(0, 0) + At(1, 0) + At(4, 0));
+  MainForm.Run(cmUndo);
+  Check((At(0, 0) = 'one') and (At(2, 0) = 'three'), 'and undone in one step');
+  MainForm.Grid.SelectCell(2, 0);
+  MainForm.Run(cmCut);
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Run(cmInsertCopied);
+  Check((At(0, 0) = 'three') and (At(1, 0) = 'one') and (At(2, 0) = 'two') and (At(3, 0) = 'one'), 'cut cells inserted: ' + At(0, 0) + At(1, 0) + At(2, 0) + At(3, 0));
+  MainForm.Run(cmUndo);
+  Check((At(0, 0) = 'one') and (At(2, 0) = 'three') and (At(3, 0) = 'one'), 'undone too: ' + At(0, 0) + At(2, 0) + At(3, 0));
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Grid.SelectCell(0, MainForm.Grid.Model.ColCount - 1, True);
+  MainForm.Run(cmCut);
+  MainForm.Grid.SelectCell(3, 0);
+  MainForm.Run(cmInsertCopied);
+  Check((At(0, 0) = 'two') and (At(1, 0) = 'three') and (At(2, 0) = 'one') and (At(3, 0) = 'one'), 'a row moved down: ' + At(0, 0) + At(1, 0) + At(2, 0) + At(3, 0));
+  MainForm.Run(cmUndo);
+
   MainForm.Run(cmInsertSheet);
   Put(0, 0, 'second');
   MainForm.SheetMoved(nil, MainForm.CurrentSheet, 0);

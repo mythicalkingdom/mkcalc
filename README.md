@@ -68,6 +68,10 @@ View > Gridlines turns the lines between cells off and on, and Insert > Page Bre
 These, the zoom and usual row and column sizes of each sheet, hidden zeros and the sheet the file was saved on are
 kept in .xlsx files.
 
+**Insert > Copied Cells** (also on the right-click menu) makes room and puts what was copied there, moving the cells
+below down, or whole rows or columns aside when those were copied. After *Cut* the cells move and the gap closes, which
+is the quick way to reorder rows.
+
 ## Keys for entering data
 
 Enter after tabbing along a row goes back under the cell where you began. Backspace starts a cell afresh, F2 edits it.

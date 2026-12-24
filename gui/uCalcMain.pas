@@ -24,7 +24,7 @@ type
           cmDecMore, cmDecLess, cmRemoveDups, cmTextColumns, cmGoTo, cmShowFormulas, cmPainter,
           cmTabColor, cmProtect, cmUnprotect, cmGroup, cmUngroup, cmHideDetail, cmShowDetail,
           cmClearFormats, cmPasteValues,
-          cmGridlines, cmPageBreak, cmNoPageBreak);
+          cmGridlines, cmPageBreak, cmNoPageBreak, cmInsertCopied);
 
   { a file that was read for its values only, because a formula names it and it is not open }
   TSourceBook = class
@@ -135,6 +135,7 @@ type
     FClipRange: TRange;
     FClipText: string;
     FClipCut: Boolean;
+    FClipRows, FClipCols: Boolean;    { whole rows or columns were what was copied }
     FClipDoc: TObject;           { the workbook (TDocState) it was copied in }
     FChartClip: TChartDef;       { a copied chart }
     FHasChartClip: Boolean;
@@ -338,6 +339,7 @@ type
     procedure CopySelection(cut: Boolean);
     procedure PasteClipboard;
     procedure PasteInternal;
+    procedure InsertCopied;
     procedure PasteTiles(h, w: Integer; out r, c, down, across: Integer);
     procedure GiveTexts(const texts: TNewTexts);
     function ClipBook(out book: TWorkbook; out fileName: string): Boolean;
@@ -804,6 +806,7 @@ begin
   Item('Row Above', cmInsertRow);
   Item('Column Left', cmInsertCol);
   Item('Cells, Shifting Down', cmInsertDown);
+  Item('Copied Cells', cmInsertCopied);
   Item('Cells, Shifting Right', cmInsertRight);
   Item('Sheet', cmInsertSheet);
   Item('Chart...', cmChart);
@@ -2986,6 +2989,7 @@ begin
   Item('Paste', cmPaste, 'Ctrl+V');
   Item('Paste Values', cmPasteValues);
   Item('Paste Special...', cmPasteSpecial, 'Ctrl+Shift+V');
+  if (FClipSheet <> nil) and not FHasChartClip then Item('Insert Copied Cells', cmInsertCopied);
   FContext.AddSep;
   case Area of
     gaCell:
@@ -3975,6 +3979,9 @@ begin
     Exit;
   end;
   FHasChartClip := False;
+  sel := FGrid.Selection;
+  FClipRows := (sel.Left = 0) and (sel.Right >= Model.ColCount - 1);
+  FClipCols := (sel.Top = 0) and (sel.Bottom >= Model.RowCount - 1) and not FClipRows;
   sel := Trimmed(FGrid.Selection);
   if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 1000000 then
   begin
@@ -4203,6 +4210,112 @@ begin
   if FClipCut and (FClipSheet = ActiveSheet) then     { (to another sheet, they went with the cells) }
     CarryExtras(FClipSheet, FClipRange, ActiveSheet, r, c, False, True, CarryAll);
   if FClipCut then FClipSheet := nil;
+  FCalc.Recalc;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+end;
+
+{ Insert Copied Cells: room is made at the selection (whole rows or columns for those, else the cells below move down),
+  and what was copied goes into it.  After Cut the cells move there and the gap they leave closes. }
+procedure TMainForm.InsertCopied;
+var
+  book: TWorkbook;
+  fn, msg: string;
+  src, gone: TRange;
+  sel: TRect;
+  r, c, h, w: Integer;
+  rows, cols, cut, same: Boolean;
+  from: TSheet;
+  mark: Pointer;
+
+  procedure No(const why: string);
+  begin
+    MessageDlg('Insert Copied Cells', why, mtInformation, [mbOK], 0);
+  end;
+
+begin
+  if (FClipSheet = nil) or FHasChartClip or not ClipBook(book, fn) or (book <> FBook) or
+     not Clipboard.HasFormat(CF_Text) or (Clipboard.AsText <> FClipText) then
+  begin
+    FStatus.RightText := 'Copy or cut some cells of this workbook first';
+    Exit;
+  end;
+  src := FClipRange;
+  from := FClipSheet;
+  cut := FClipCut;
+  h := src.R2 - src.R1 + 1;
+  w := src.C2 - src.C1 + 1;
+  sel := FGrid.Selection;
+  r := sel.Top + 1;
+  c := sel.Left + 1;
+  rows := FClipRows;
+  cols := FClipCols;
+  if rows then c := 1;
+  if cols then r := 1;
+  same := from = ActiveSheet;
+  if same then
+  begin
+    { where the copied cells will be once the room is made }
+    if rows then
+    begin
+      if (r > src.R1) and (r <= src.R2) then begin No('That would split the rows that were copied.'); Exit; end;
+      if cut and ((r = src.R1) or (r = src.R2 + 1)) then Exit;
+      if r <= src.R1 then begin Inc(src.R1, h); Inc(src.R2, h); end;
+    end
+    else if cols then
+    begin
+      if (c > src.C1) and (c <= src.C2) then begin No('That would split the columns that were copied.'); Exit; end;
+      if cut and ((c = src.C1) or (c = src.C2 + 1)) then Exit;
+      if c <= src.C1 then begin Inc(src.C1, w); Inc(src.C2, w); end;
+    end
+    else if (src.C2 >= c) and (src.C1 <= c + w - 1) and (src.R2 >= r) then
+    begin
+      { cells move down only under the columns the room is made in }
+      if (r > src.R1) or (src.C1 < c) or (src.C2 > c + w - 1) then
+      begin
+        No('That would move only part of what was copied.  Choose another place.');
+        Exit;
+      end;
+      if cut and (r = src.R1) and (c = src.C1) then Exit;
+      Inc(src.R1, h);
+      Inc(src.R2, h);
+    end
+    else if cut and (c = src.C1) and (r = src.R2 + 1) then Exit;
+  end;
+  if FUndo = nil then mark := nil else mark := FUndo.Mark;
+  RememberAll('Insert copied cells');
+  RememberReferring('Insert copied cells', ActiveSheet);
+  if rows then msg := InsertRows(ActiveSheet, r, h)
+  else if cols then msg := InsertCols(ActiveSheet, c, w)
+  else msg := InsertCells(ActiveSheet, NormRange(r, c, r + h - 1, c + w - 1), True);
+  if msg <> '' then begin No(msg); DoUndo(False); Exit; end;
+  FClipRange := src;
+  FGrid.SelectCell(r - 1, c - 1);
+  FGrid.SelectCell(r + h - 2, c + w - 2, True);
+  PasteInternal;
+  if cut then
+  begin
+    { close the gap the cells left }
+    gone := src;
+    if from <> ActiveSheet then
+    begin
+      if FUndo <> nil then FUndo.Keep('Insert copied cells', from, TSheetSnap.TakeAll(from), True);
+    end
+    else RememberAll('Insert copied cells');
+    RememberReferring('Insert copied cells', from);
+    if rows then msg := DeleteRows(from, gone.R1, gone.R2)
+    else if cols then msg := DeleteCols(from, gone.C1, gone.C2)
+    else msg := DeleteCells(from, gone, True);
+    if msg <> '' then No(msg);
+  end;
+  if FUndo <> nil then FUndo.JoinAfter(mark);
+  { the selection stays on what arrived }
+  if cut and same and rows and (gone.R1 < r) then Dec(r, h);
+  if cut and same and cols and (gone.C1 < c) then Dec(c, w);
+  if cut and same and not rows and not cols and (gone.C1 = c) and (gone.R1 < r) then Dec(r, h);
+  FGrid.SelectCell(r - 1, c - 1);
+  FGrid.SelectCell(r + h - 2, c + w - 2, True);
   FCalc.Recalc;
   Model.Changed;
   Touch;
@@ -7040,7 +7153,7 @@ begin
   { formats and the shape of a protected sheet stay as they are }
   if (Cmd in [cmBold, cmItalic, cmUnderline, cmStrike, cmFormatCells, cmMerge, cmUnmerge, cmPainter, cmInsertRow, cmInsertCol,
     cmDeleteRow, cmDeleteCol, cmSort, cmSortAsc, cmSortDesc, cmHideRows, cmHideCols, cmUnhide, cmColWidth, cmRowHeight,
-    cmFitCols, cmFitRows, cmCondFormat, cmClearFormats, cmValidation, cmNote, cmTable, cmChart, cmPivot, cmGroup, cmUngroup, cmTextColumns,
+    cmFitCols, cmFitRows, cmCondFormat, cmClearFormats, cmInsertCopied, cmValidation, cmNote, cmTable, cmChart, cmPivot, cmGroup, cmUngroup, cmTextColumns,
     cmRemoveDups]) and (Model <> nil) and ActiveSheet.Layout.IsProtected then
   begin
     Refuse(nil);
@@ -7166,6 +7279,7 @@ begin
     cmPasteSpecial: PasteSpecial;
     cmPasteValues: PasteSpecialWith(pwValues, False);
     cmClearFormats: ClearFormats;
+    cmInsertCopied: InsertCopied;
     cmGridlines:
       begin
         FUndo.RememberAll('Gridlines', ActiveSheet);
