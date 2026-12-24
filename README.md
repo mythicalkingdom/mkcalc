@@ -305,9 +305,12 @@ which line stopped it and why.
   `Resize`, `End`, inserting and deleting rows, columns and blocks of cells, copy, paste, fill, sort, filter, remove duplicates, text to columns, find and replace, number
   formats, fonts, fills, borders, alignment, widths, merged and hidden cells, sheets (add, copy, move, delete),
   comments, range names, print area and titles, conditional formats, validation, and `WorksheetFunction`.
+* Also tables (`ListObjects`), charts (`ChartObjects`, `Shapes.AddChart2`), pivot tables (`PivotCaches`, `PivotFields`,
+  `AddDataField`, `RefreshAll`), hyperlinks, sheet protection, tab colours, grouping, array formulas and
+  `Application.Run`.
 * A macro is given no files, no other programs and no network. It cannot save the workbook. It can read the workbook's
   own path and your user name (`ThisWorkbook.Path`, `Application.UserName`).
-* Not yet: forms and controls, events, classes and user types, charts and pivot tables from a macro, formulas that read another workbook. Page settings other than the
+* Not yet: forms and controls, events, classes and user types, formulas that read another workbook. Page settings other than the
   print area and titles are left to the Print window.
 
 ## Charts
