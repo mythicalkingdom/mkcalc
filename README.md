@@ -55,6 +55,10 @@ A double click on a sheet tab renames it and the + after the last tab adds a she
 entries above and below when only one begins that way. Ctrl+G goes to the name box (an address, a range or a name), Ctrl+` shows
 formulas instead of results, Ctrl+Shift+L switches the AutoFilter, and Ctrl+Shift+1, 4 and 5 give thousands, currency and percent.
 
+Numbers and dates may be typed as they are written: `1,234.50`, `$1,200`, `15%`, `(25)` for -25, `3/4/2026` (month, day,
+year), `4-Mar`, `March 4, 2026`, with the format to match. A code with leading zeros (`007`) and a fraction such as `1/2` stay
+text; so does anything in a cell formatted `@`, or typed after an apostrophe.
+
 ## Protected sheets, groups and tab colours
 
 Data > Protect Sheet keeps locked cells from being changed, with or without a password; Format Cells says which cells
