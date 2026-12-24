@@ -70,6 +70,9 @@ begin
   if not c then begin Inc(Fails); WriteLn('FAIL: ', w); end;
 end;
 
+var
+  FilterBlock: TFilterArea;
+
 procedure Put(r, c: Integer; const text: string);
 begin
   MainForm.Grid.SelectCell(r, c);
@@ -495,6 +498,33 @@ begin
   Put(0, 0, '=100*TaxRate');
   Check(Abs(TSheetModel(MainForm.Grid.Model).Sheet.Find(1, 1).Val.Num - 7) < 1e-9, 'and used in a formula');
   MainForm.Workbook.ClearKeptNames;
+  while MainForm.Workbook.Count > k do MainForm.Run(cmUndo);
+
+  { a filtered list: copying, clearing and filling leave the rows taken away alone }
+  k := MainForm.Workbook.Count;
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, 'Kind'); Put(0, 1, 'Qty');
+  Put(1, 0, 'a'); Put(1, 1, '1'); Put(2, 0, 'b'); Put(2, 1, '2'); Put(3, 0, 'a'); Put(3, 1, '3');
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Grid.SelectCell(3, 1, True);
+  MainForm.Run(cmAutoFilter);
+  with TSheetModel(MainForm.Grid.Model).Sheet do
+  begin
+    Check(FilterAreaAt(TSheetModel(MainForm.Grid.Model).Sheet, 1, 1, FilterBlock), 'the list has its buttons');
+    SetAreaCriterion(TSheetModel(MainForm.Grid.Model).Sheet, FilterBlock, 1, 'a', True);
+    ApplyFilters(TSheetModel(MainForm.Grid.Model).Sheet, FilterBlock);
+    Check(Layout.RowHidden(3), 'the list is filtered');
+    MainForm.Grid.SelectCell(1, 0);
+    MainForm.Grid.SelectCell(3, 1, True);
+    MainForm.Run(cmCopy);
+    MainForm.Grid.SelectCell(1, 3);
+    MainForm.Run(cmPaste);
+    Check((Find(2, 5).Raw = '1') and (Find(3, 5).Raw = '3') and (Find(4, 5) = nil), 'only the shown rows are pasted');
+    MainForm.Grid.SelectCell(1, 1);
+    MainForm.Grid.SelectCell(3, 1, True);
+    MainForm.Run(cmClear);
+    Check((Find(3, 2).Raw = '2') and ((Find(2, 2) = nil) or (Find(2, 2).Raw = '')), 'clearing keeps what the filter hides');
+  end;
   while MainForm.Workbook.Count > k do MainForm.Run(cmUndo);
 
   { scenarios: named sets of values }

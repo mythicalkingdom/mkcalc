@@ -150,6 +150,7 @@ type
     FClipRange: TRange;
     FClipText: string;
     FClipCut: Boolean;
+    FClipShown: array of Integer;     { the rows of FClipRange that were copied: a filter leaves some behind }
     FClipRows, FClipCols: Boolean;    { whole rows or columns were what was copied }
     FClipDoc: TObject;           { the workbook (TDocState) it was copied in }
     FChartClip: TChartDef;       { a copied chart }
@@ -358,6 +359,9 @@ type
     procedure CloseQuery(Sender: TObject; var CanClose: Boolean);
     procedure CopySelection(cut: Boolean);
     procedure PasteClipboard;
+    function FillShown(const g: TRange): string;
+    procedure CarryShown(r, c: Integer; transposed: Boolean; carry: TCarry);
+    function ClipGaps: Boolean;
     procedure PasteInternal;
     procedure InsertCopied;
     procedure DoGoalSeek;
@@ -1528,6 +1532,7 @@ begin
   RememberSel('Colour');
   for sel in areas do
     for r := sel.Top to sel.Bottom do
+      if not FilteredOut(ActiveSheet, r + 1) then
       for c := sel.Left to sel.Right do
       begin
         st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
@@ -1567,6 +1572,7 @@ begin
   RememberSel('Borders');
   for sel in areas do
     for r := sel.Top to sel.Bottom do
+      if not FilteredOut(ActiveSheet, r + 1) then
       for c := sel.Left to sel.Right do
       begin
         st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
@@ -1611,6 +1617,7 @@ begin
   want := not ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1).Wrap;
   for sel in areas do
     for r := sel.Top to sel.Bottom do
+      if not FilteredOut(ActiveSheet, r + 1) then
       for c := sel.Left to sel.Right do
       begin
         st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
@@ -3336,6 +3343,7 @@ begin
   end;
   Remember('Paint format', sel.Top, sel.Left, sel.Bottom, sel.Right);
   for r := sel.Top to sel.Bottom do
+    if not FilteredOut(ActiveSheet, r + 1) then
     for c := sel.Left to sel.Right do
       ActiveSheet.Layout.SetStyle(r + 1, c + 1, FPaint[(r - sel.Top) mod h][(c - sel.Left) mod w]);
   FGrid.SelectCell(sel.Top, sel.Left);
@@ -3355,6 +3363,7 @@ var
   keptText, keptClip: string;
   keptSheet: TSheet;
   keptRange: TRange;
+  keptShown: array of Integer;
   keptCut: Boolean;
   keptDoc: TObject;
   r, c: Integer;
@@ -3367,6 +3376,7 @@ begin
   if full and (MessageDlg('mkcalc', 'The cells there already hold something. Replace it?', mtConfirmation, [mbOK, mbCancel], 0) <> mrOk) then Exit;
   keptClip := Clipboard.AsText;
   keptText := FClipText; keptSheet := FClipSheet; keptRange := FClipRange; keptCut := FClipCut; keptDoc := FClipDoc;
+  keptShown := FClipShown;
   try
     FGrid.SelectCell(Src.Top, Src.Left);
     FGrid.SelectCell(Src.Bottom, Src.Right, True);
@@ -3377,6 +3387,7 @@ begin
     FGrid.SelectCell(toR + Src.Bottom - Src.Top, toC + Src.Right - Src.Left, True);
   finally
     FClipText := keptText; FClipSheet := keptSheet; FClipRange := keptRange; FClipCut := keptCut; FClipDoc := keptDoc;
+    FClipShown := keptShown;
     Clipboard.AsText := keptClip;
   end;
 end;
@@ -3530,6 +3541,7 @@ begin
   RememberSel('Format');
   for sel in areas do
     for r := sel.Top to sel.Bottom do
+      if not FilteredOut(ActiveSheet, r + 1) then
       for c := sel.Left to sel.Right do
       begin
         st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
@@ -3656,6 +3668,7 @@ begin
         end;
     filled := 0;
     for r := sel.Top to sel.Bottom do
+      if not FilteredOut(ActiveSheet, r + 1) then
       for c := sel.Left to sel.Right do
         if Model.EditText(r, c) <> '' then Inc(filled);
     if ask and (filled > 1) then
@@ -3675,6 +3688,7 @@ begin
         end;
       end;
     for r := sel.Top to sel.Bottom do
+      if not FilteredOut(ActiveSheet, r + 1) then
       for c := sel.Left to sel.Right do
         if ((r > sel.Top) or (c > sel.Left)) and (Model.EditText(r, c) <> '') then ActiveSheet.Put(r + 1, c + 1, '');
     lay.AddMerge(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
@@ -4997,6 +5011,7 @@ type
     R1, C1, R2, C2: Integer;
     Count, Nums: Integer;
     Sum: Double;
+    Sheet: TSheet;
   end;
   PSumCtx = ^TSumCtx;
 
@@ -5009,6 +5024,7 @@ begin
   p := PSumCtx(data);
   if (cell.Row < p^.R1) or (cell.Row > p^.R2) or (cell.Col < p^.C1) or (cell.Col > p^.C2) then Exit;
   if (cell.Formula = nil) and (cell.Raw = '') then Exit;
+  if FilteredOut(p^.Sheet, cell.Row) then Exit;
   Inc(p^.Count);
   if cell.Formula <> nil then
   begin
@@ -5029,6 +5045,7 @@ begin
   sel := FGrid.Selection;
   ctx.R1 := sel.Top + 1; ctx.C1 := sel.Left + 1; ctx.R2 := sel.Bottom + 1; ctx.C2 := sel.Right + 1;
   ctx.Count := 0; ctx.Nums := 0; ctx.Sum := 0;
+  ctx.Sheet := ActiveSheet;
   if (sel.Right > sel.Left) or (sel.Bottom > sel.Top) or (FGrid.AreaCount > 1) then
   begin
     for i := 0 to FGrid.AreaCount - 1 do
@@ -5169,6 +5186,7 @@ end;
 procedure TMainForm.CopySelection(cut: Boolean);
 var
   sel: TRect;
+  r, n: Integer;
 begin
   if FGrid.SelectedObject >= 0 then
   begin
@@ -5188,7 +5206,24 @@ begin
     MessageDlg('Copy', 'That is too much to copy.', mtInformation, [mbOK], 0);
     Exit;
   end;
-  FClipText := RangeToCsv(ActiveSheet, sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1, #9, False);
+  SetLength(FClipShown, sel.Bottom - sel.Top + 1);
+  n := 0;
+  for r := sel.Top + 1 to sel.Bottom + 1 do
+    if cut or not FilteredOut(ActiveSheet, r) then
+    begin
+      FClipShown[n] := r;
+      Inc(n);
+    end;
+  SetLength(FClipShown, n);
+  if n = 0 then exit;
+  if n = sel.Bottom - sel.Top + 1 then
+    FClipText := RangeToCsv(ActiveSheet, sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1, #9, False)
+  else
+  begin
+    FClipText := '';
+    for r := 0 to n - 1 do
+      FClipText := FClipText + TrimRight(RangeToCsv(ActiveSheet, FClipShown[r], sel.Left + 1, FClipShown[r], sel.Right + 1, #9, False)) + LineEnding;
+  end;
   Clipboard.AsText := FClipText;
   FClipSheet := ActiveSheet;
   FClipRange := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
@@ -5239,7 +5274,7 @@ begin
   Result := -1;
   a := Default(TAcrossCopy);
   if not ClipBook(a.SrcBook, fn) then Exit;
-  h := FClipRange.R2 - FClipRange.R1 + 1;
+  h := Length(FClipShown);
   w := FClipRange.C2 - FClipRange.C1 + 1;
   if transposed then begin rh := w; rw := h; end else begin rh := h; rw := w; end;
   if (r + rh - 1 > MaxRow) or (c + rw - 1 > MaxCol) then begin FStatus.RightText := 'That does not fit on the sheet'; Exit; end;
@@ -5269,13 +5304,13 @@ begin
     begin
       if transposed then begin tr := r + j; tc := c + i; end
       else begin tr := r + i; tc := c + j; end;
-      if contents then CopyCellAcross(a, FClipRange.R1 + i, FClipRange.C1 + j, tr, tc);
+      if contents then CopyCellAcross(a, FClipShown[i], FClipRange.C1 + j, tr, tc);
       { a style is a number of its own workbook's table: hand over what it says }
-      if formats then ActiveSheet.Layout.SetStyle(tr, tc, FClipSheet.Layout.StyleOf(FClipRange.R1 + i, FClipRange.C1 + j));
+      if formats then ActiveSheet.Layout.SetStyle(tr, tc, FClipSheet.Layout.StyleOf(FClipShown[i], FClipRange.C1 + j));
     end;
   FBook.Activate;
   Result := a.KeptAsValue;
-  if carry <> [] then CarryExtras(FClipSheet, FClipRange, ActiveSheet, r, c, transposed, False, carry);
+  if carry <> [] then CarryShown(r, c, transposed, carry);
   if FClipCut then
   begin
     { a cut: the source is cleared, and that is undone over there }
@@ -5333,6 +5368,26 @@ begin
   end;
 end;
 
+{ merged areas, rules and notes of what was copied, run by run of the rows that were }
+procedure TMainForm.CarryShown(r, c: Integer; transposed: Boolean; carry: TCarry);
+var
+  i, first: Integer;
+begin
+  first := 0;
+  for i := 0 to High(FClipShown) do
+    if (i = High(FClipShown)) or (FClipShown[i + 1] <> FClipShown[i] + 1) then
+    begin
+      CarryExtras(FClipSheet, NormRange(FClipShown[first], FClipRange.C1, FClipShown[i], FClipRange.C2), ActiveSheet,
+        r + first * Ord(not transposed), c + first * Ord(transposed), transposed, False, carry);
+      first := i + 1;
+    end;
+end;
+
+function TMainForm.ClipGaps: Boolean;
+begin
+  Result := not FClipCut and (Length(FClipShown) < FClipRange.R2 - FClipRange.R1 + 1);
+end;
+
 procedure TMainForm.PasteInternal;
 var
   r, c, i, j, h, w, down, across, ty, tx, tr, tc, pass: Integer;
@@ -5341,6 +5396,12 @@ var
   whole: TRange;
   over: Boolean;
 begin
+  { rows left behind by a filter: cell by cell, closed up }
+  if ClipGaps and not ClipElsewhere then
+  begin
+    PasteSpecialWith(pwAll, False);
+    exit;
+  end;
   h := FClipRange.R2 - FClipRange.R1 + 1;
   w := FClipRange.C2 - FClipRange.C1 + 1;
   PasteTiles(h, w, r, c, down, across);
@@ -5427,6 +5488,7 @@ var
   r, c, h, w: Integer;
   rows, cols, cut, same: Boolean;
   from: TSheet;
+  i: Integer;
   mark: Pointer;
 
   procedure No(const why: string);
@@ -5490,6 +5552,8 @@ begin
   else if cols then msg := InsertCols(ActiveSheet, c, w)
   else msg := InsertCells(ActiveSheet, NormRange(r, c, r + h - 1, c + w - 1), True);
   if msg <> '' then begin No(msg); DoUndo(False); Exit; end;
+  { the room made may have moved what was copied }
+  for i := 0 to High(FClipShown) do Inc(FClipShown[i], src.R1 - FClipRange.R1);
   FClipRange := src;
   FGrid.SelectCell(r - 1, c - 1);
   FGrid.SelectCell(r + h - 2, c + w - 2, True);
@@ -5562,7 +5626,7 @@ begin
     Exit;
   end;
   if (FClipSheet = nil) or (FBook.IndexOf(FClipSheet) < 0) then Exit;
-  h := FClipRange.R2 - FClipRange.R1 + 1;
+  h := Length(FClipShown);
   w := FClipRange.C2 - FClipRange.C1 + 1;
   if tr then begin rh := w; rw := h; end else begin rh := h; rw := w; end;
   PasteTiles(rh, rw, r, c, down, across);
@@ -5590,7 +5654,7 @@ begin
         for j := 0 to w - 1 do
         begin
           if msg <> '' then Break;
-          one := NormRange(FClipRange.R1 + i, FClipRange.C1 + j, FClipRange.R1 + i, FClipRange.C1 + j);
+          one := NormRange(FClipShown[i], FClipRange.C1 + j, FClipShown[i], FClipRange.C1 + j);
           if what <> pwFormats then
           begin
             if tr then msg := CopyBetween(FClipSheet, one, ActiveSheet, r + j, c + i, what = pwValues, False)
@@ -5603,7 +5667,8 @@ begin
             else ActiveSheet.Layout.SetStyleIndex(r + i, c + j, FClipSheet.Layout.StyleIndex(one.R1, one.C1));
           end;
         end;
-      if (msg = '') and (carry <> []) then CarryExtras(FClipSheet, FClipRange, ActiveSheet, r, c, tr, False, carry);
+      if (msg = '') and (carry <> []) then
+        CarryShown(r, c, tr, carry);
     end;
   if msg <> '' then begin MessageDlg('Paste Special', msg, mtInformation, [mbOK], 0); Exit; end;
   FCalc.Recalc;
@@ -5761,7 +5826,9 @@ begin
       cell := TCell(ctx.List[i]);
       r[i] := cell.Row; c[i] := cell.Col;
     end;
-    for i := 0 to High(r) do ActiveSheet.Put(r[i], c[i], '');
+    { rows a filter has taken away keep what they hold }
+    for i := 0 to High(r) do
+      if not FilteredOut(ActiveSheet, r[i]) then ActiveSheet.Put(r[i], c[i], '');
   finally
     ctx.List.Free;
   end;
@@ -5874,6 +5941,7 @@ begin
   RememberSel('Clear Formats');
   for sel in areas do
     for r := sel.Top to sel.Bottom do
+      if not FilteredOut(ActiveSheet, r + 1) then
       for c := sel.Left to sel.Right do
       begin
         st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
@@ -8158,6 +8226,31 @@ begin
   UpdateStatus;
 end;
 
+function AnyFilteredOut(sh: TSheet; r1, r2: Integer): Boolean;
+var
+  r: Integer;
+begin
+  for r := r1 to r2 do
+    if FilteredOut(sh, r) then exit(True);
+  Result := False;
+end;
+
+{ Fill Down through a filtered list: the top row goes into the rows still shown }
+function TMainForm.FillShown(const g: TRange): string;
+var
+  r, c: Integer;
+begin
+  Result := '';
+  for r := g.R1 + 1 to g.R2 do
+    if not FilteredOut(ActiveSheet, r) then
+      for c := g.C1 to g.C2 do
+      begin
+        Result := CopyBetween(ActiveSheet, NormRange(g.R1, c, g.R1, c), ActiveSheet, r, c, False, False);
+        if Result <> '' then exit;
+        ActiveSheet.Layout.SetStyleIndex(r, c, ActiveSheet.Layout.StyleIndex(g.R1, c));
+      end;
+end;
+
 procedure TMainForm.DoFill(cmd: TCmd);
 var
   sel: TRect;
@@ -8168,7 +8261,9 @@ begin
   g := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
   RememberSel('Fill');
   case cmd of
-    cmFillDown: msg := FillDown(ActiveSheet, g);
+    cmFillDown:
+      if AnyFilteredOut(ActiveSheet, g.R1, g.R2) then msg := FillShown(g)
+      else msg := FillDown(ActiveSheet, g);
     cmFillRight: msg := FillRight(ActiveSheet, g);
   else
     msg := FillSeries(ActiveSheet, g, g.R2 = g.R1);
@@ -8212,6 +8307,7 @@ begin
   end;
   for sel in areas do
     for r := sel.Top to sel.Bottom do
+      if not FilteredOut(ActiveSheet, r + 1) then
       for c := sel.Left to sel.Right do
       begin
         st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
@@ -8246,6 +8342,7 @@ begin
   RememberSel('Number format');
   for sel in areas do
     for r := sel.Top to sel.Bottom do
+      if not FilteredOut(ActiveSheet, r + 1) then
       for c := sel.Left to sel.Right do
       begin
         st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);

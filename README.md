@@ -173,6 +173,8 @@ Data > Table Settings, with the cursor in a table, renames it (formulas follow),
 removes a totals row, or converts it to plain cells (formulas then name the cells, and the colours stay).
 
 A filter button, on a table or an AutoFilter, lists the column's values; "(Choose several...)" ticks any number of them.
+While a filter hides rows, copying, pasting, Delete, formatting, Fill Down and the sum in the status bar take the shown
+rows only; cutting moves them all.
 
 ## Functions
 
