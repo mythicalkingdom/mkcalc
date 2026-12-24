@@ -788,6 +788,40 @@ begin
 end;
 
 { a cut to another sheet or workbook: formulas follow, as with a move on one sheet }
+procedure FormatChecks;
+var
+  sh: TSheet;
+  was, now: TCellStyle;
+begin
+  MainForm.Run(cmNew);
+  sh := MainForm.Workbook[MainForm.CurrentSheet];
+  Put(0, 0, '1'); Put(1, 0, '2'); Put(2, 0, '3');
+  MainForm.Grid.SelectCols(0, 0);
+  MainForm.Run(cmBold);
+  Check(sh.Layout.StyleOf(3, 1).Bold and sh.Layout.StyleOf(500, 1).Bold and (not sh.Layout.StyleOf(3, 2).Bold), 'a whole column can be made bold');
+  MainForm.Run(cmCopy);
+  MainForm.Grid.SelectCell(0, 2);
+  MainForm.Run(cmPaste);
+  Check(MainForm.Grid.Model.CellText(2, 2) = '3', 'a whole column can be copied');
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Grid.SelectCell(2, 0, True);
+  MainForm.Run(cmStrike);
+  Check(sh.Layout.StyleOf(2, 1).Strike and sh.Layout.StyleOf(2, 1).Bold, 'strikethrough, keeping the rest');
+  MainForm.Run(cmStrike);
+  Check(not sh.Layout.StyleOf(2, 1).Strike, 'and off again');
+  was := sh.Layout.StyleOf(1, 1);
+  now := was;
+  now.NumFmt := '$#,##0.00';
+  now.FontSize := 18;
+  sh.Layout.SetStyle(2, 1, was);
+  MainForm.ApplyChanged(was, now);
+  Check((sh.Layout.StyleOf(3, 1).NumFmt = '$#,##0.00') and (sh.Layout.StyleOf(3, 1).FontSize = 18), 'what Format Cells changes goes to the whole selection');
+  Check(MainForm.Grid.Model.CellText(2, 0) = '$3.00', 'and shows');
+  MainForm.Run(cmUndo);
+  Check(sh.Layout.StyleOf(3, 1).FontSize = 0, 'and can be undone');
+  MainForm.Run(cmNew);
+end;
+
 procedure MenuChecks;
 var
   sh: TSheet;
@@ -835,6 +869,7 @@ begin
   MainForm.SetSizes(False, 0);
   Check(sh.Layout.RowHidden(2), 'a height of 0 hides the row');
   MainForm.Run(cmNew);
+  FormatChecks;
 end;
 
 procedure CutChecks;

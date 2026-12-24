@@ -24,6 +24,13 @@ the corner above the row numbers selects everything. Format > Column Width and R
 figure as Excel does: characters for a column (8.43 is a plain one), points for a row; 0 hides. Fit Column Width and Fit Row
 Height apply to everything selected.
 
+## Fonts and Format Cells
+
+The font and its size are the first two boxes of the formatting bar. Format > Cells (Ctrl+1, and on the right-click menu) has the
+number format as a code like Excel's (pick one from the list or write your own; an example shows what it gives), the position
+across and up and down, indent, wrapping, and bold, italic, underline and strikethrough (also Ctrl+5). Only what you change there
+is put onto the selection. Formats on a whole column or row go to the rows in use, and at least the first 1,000.
+
 ## Build
 
     git clone --recurse-submodules <this repo>

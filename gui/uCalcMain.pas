@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -20,7 +20,7 @@ type
           cmZoomIn, cmZoomOut, cmZoom50, cmZoom75, cmZoom100, cmZoom125, cmZoom150, cmZoom200, cmZoomCustom, cmFreeze, cmUnfreeze, cmDark, cmAbout,
           cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmBorderMenu, cmWrap, cmFunction, cmRunMacro,
           cmColWidth, cmRowHeight, cmFitCols, cmFitRows, cmContextKey,
-          cmInsertAsk, cmDeleteAsk);
+          cmInsertAsk, cmDeleteAsk, cmFormatCells, cmStrike);
 
   { a file that was read for its values only, because a formula names it and it is not open }
   TSourceBook = class
@@ -67,6 +67,7 @@ type
     FBar, FFormulaBar: TPanel;
     FName, FFx: TEdit;
     FContext: TFlatContextMenu;
+    FFontBox, FSizeBox: TFlatCombo;
     FGrid: TFlatGrid;
     FTabs: TFlatTabs;
     FStatus: TFlatStatus;
@@ -203,6 +204,7 @@ type
     procedure UpdateMode;
     procedure Remember(const what: string; r1, c1, r2, c2: Integer);
     procedure RememberSel(const what: string);
+    function Trimmed(const sel: TRect; least: Integer = 0): TRect;
     procedure RememberAll(const what: string);
     procedure DoRunMacro;
     procedure ShowMacroSheet(Sender: TObject);
@@ -273,6 +275,11 @@ type
     procedure TabContext(Sender: TObject; Index: Integer);
     procedure ContextAtCell;
     procedure AskShift(deleting: Boolean);
+    procedure FillFontList;
+    procedure FontPicked(Sender: TObject);
+    procedure SizePicked(Sender: TObject);
+    procedure AskFormat;
+    procedure ToggleStrike;
     procedure AskSize(columns: Boolean);
     procedure FitSizes(columns: Boolean);
     procedure ButtonClick(Sender: TObject);
@@ -374,6 +381,8 @@ type
     destructor Destroy; override;
     procedure Run(Cmd: TCmd);
     procedure SetSizes(columns: Boolean; size: Double);
+    { puts onto the selection what differs between the two styles; the rest of each cell's style stays }
+    procedure ApplyChanged(const was, now: TCellStyle);
     procedure GridContext(Sender: TObject; Area: TGridArea; const AtScreen: TPoint);
     procedure SelectSheet(i: Integer);
     { a hidden sheet the user is going to is shown again }
@@ -418,6 +427,11 @@ type
 implementation
 
 uses Process, StrUtils, uFill, uLimits, uCsv, uOds, uXlsx, uNumFmt;
+
+const
+  FontSizes: array[0..15] of Integer = (8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72);
+
+
 
 function CellAddress(r, c: Integer): string; forward;
 procedure FreeSources(l: TList); forward;
@@ -603,6 +617,7 @@ end;
 procedure TMainForm.BuildBars;
 var
   lbl: TLabel;
+  k: Integer;
 begin
   FBar := TPanel.Create(Self);
   FBar.Parent := Self;
@@ -610,22 +625,33 @@ begin
   FBar.Height := S_(32);
   FBar.BevelOuter := bvNone;
   FBar.Color := Theme.Panel;
-  FBtnB := AddButton(FBar, 'B', 'Bold (Ctrl+B)', cmBold, S_(8), S_(32), [fsBold]);
-  FBtnI := AddButton(FBar, 'I', 'Italic (Ctrl+I)', cmItalic, S_(44), S_(32), [fsItalic]);
-  FBtnU := AddButton(FBar, 'U', 'Underline (Ctrl+U)', cmUnderline, S_(80), S_(32), [fsUnderline]);
-  FBtnFont := AddButton(FBar, 'A', 'Text colour', cmFontColor, S_(120), S_(32));
+  FFontBox := TFlatCombo.Create(Self);
+  FFontBox.Parent := FBar;
+  FFontBox.SetBounds(S_(8), S_(2), S_(166), S_(28));
+  FFontBox.OnSelect := @FontPicked;
+  FSizeBox := TFlatCombo.Create(Self);
+  FSizeBox.Parent := FBar;
+  FSizeBox.SetBounds(S_(178), S_(2), S_(66), S_(28));
+  for k := 0 to High(FontSizes) do FSizeBox.Items.Add(IntToStr(FontSizes[k]));
+  FSizeBox.Editable := True;
+  FSizeBox.OnSelect := @SizePicked;
+  FillFontList;
+  FBtnB := AddButton(FBar, 'B', 'Bold (Ctrl+B)', cmBold, S_(252), S_(32), [fsBold]);
+  FBtnI := AddButton(FBar, 'I', 'Italic (Ctrl+I)', cmItalic, S_(288), S_(32), [fsItalic]);
+  FBtnU := AddButton(FBar, 'U', 'Underline (Ctrl+U)', cmUnderline, S_(324), S_(32), [fsUnderline]);
+  FBtnFont := AddButton(FBar, 'A', 'Text colour', cmFontColor, S_(364), S_(32));
   FBtnFont.Bar := $CC0000;
-  FBtnFill := AddButton(FBar, 'Fill', 'Background colour', cmFillColor, S_(156), S_(44));
+  FBtnFill := AddButton(FBar, 'Fill', 'Background colour', cmFillColor, S_(400), S_(44));
   FBtnFill.Bar := $FFE680;
-  AddButton(FBar, '', 'Align left', cmAlignLeft, S_(212), S_(32)).Glyph := tgLeft;
-  AddButton(FBar, '', 'Centre', cmAlignCenter, S_(248), S_(32)).Glyph := tgCenter;
-  AddButton(FBar, '', 'Align right', cmAlignRight, S_(284), S_(32)).Glyph := tgRight;
-  AddButton(FBar, '', 'Wrap text', cmWrap, S_(320), S_(32)).Glyph := tgWrap;
-  AddButton(FBar, '', 'Borders: a list of the ways to draw or remove them', cmBorderMenu, S_(358), S_(52)).Glyph := tgBorder;
-  AddButton(FBar, '%', 'Percent', cmFmtPercent, S_(418), S_(32));
-  AddButton(FBar, '0.00', 'Number with two decimals', cmFmtNumber, S_(454), S_(50));
-  AddButton(FBar, '1,0', 'Thousands separator', cmFmtThousands, S_(508), S_(40));
-  AddButton(FBar, 'General', 'General number format', cmFmtGeneral, S_(552), S_(70));
+  AddButton(FBar, '', 'Align left', cmAlignLeft, S_(456), S_(32)).Glyph := tgLeft;
+  AddButton(FBar, '', 'Centre', cmAlignCenter, S_(492), S_(32)).Glyph := tgCenter;
+  AddButton(FBar, '', 'Align right', cmAlignRight, S_(528), S_(32)).Glyph := tgRight;
+  AddButton(FBar, '', 'Wrap text', cmWrap, S_(564), S_(32)).Glyph := tgWrap;
+  AddButton(FBar, '', 'Borders: a list of the ways to draw or remove them', cmBorderMenu, S_(602), S_(52)).Glyph := tgBorder;
+  AddButton(FBar, '%', 'Percent', cmFmtPercent, S_(662), S_(32));
+  AddButton(FBar, '0.00', 'Number with two decimals', cmFmtNumber, S_(698), S_(50));
+  AddButton(FBar, '1,0', 'Thousands separator', cmFmtThousands, S_(752), S_(40));
+  AddButton(FBar, 'General', 'General number format', cmFmtGeneral, S_(796), S_(70));
   FCtx := TPanel.Create(Self);
   FCtx.Parent := Self;
   FCtx.Align := alTop;
@@ -761,6 +787,9 @@ begin
   Item('Move or Copy Sheet...', cmMoveSheet);
   Item('Hide Sheet', cmHideSheet);
   Item('Unhide Sheet...', cmUnhideSheet);
+  FMenu.AddSep;
+  Item('Cells...', cmFormatCells, VK_1, [ssCtrl]);
+  Item('Strikethrough', cmStrike, VK_5, [ssCtrl]);
   FMenu.AddSep;
   Item('Column Width...', cmColWidth);
   Item('Fit Column Width', cmFitCols);
@@ -1229,7 +1258,7 @@ var
   r, c: Integer;
   st: TCellStyle;
 begin
-  sel := FGrid.Selection;
+  sel := Trimmed(FGrid.Selection, 1000);
   if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then Exit;
   RememberSel('Colour');
   for r := sel.Top to sel.Bottom do
@@ -1266,7 +1295,7 @@ var
   end;
 
 begin
-  sel := FGrid.Selection;
+  sel := Trimmed(FGrid.Selection, 1000);
   if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then Exit;
   RememberSel('Borders');
   for r := sel.Top to sel.Bottom do
@@ -1307,7 +1336,7 @@ var
   st: TCellStyle;
   want: Boolean;
 begin
-  sel := FGrid.Selection;
+  sel := Trimmed(FGrid.Selection, 1000);
   if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then Exit;
   RememberSel('Wrap');
   want := not ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1).Wrap;
@@ -2775,6 +2804,7 @@ begin
         Item('Insert...', cmInsertAsk);
         Item('Delete...', cmDeleteAsk);
         Item('Clear Contents', cmClear, 'Del');
+        Item('Format Cells...', cmFormatCells, 'Ctrl+1');
         Item('Note...', cmNote, 'Shift+F2');
         Item('Conditional Formatting...', cmCondFormat);
         FContext.AddSep;
@@ -2959,6 +2989,114 @@ begin
   Touch;
 end;
 
+{ ---------------------------------------------------------------- fonts and Format Cells }
+
+procedure TMainForm.FillFontList;
+var
+  l: TStringList;
+  i: Integer;
+begin
+  l := TStringList.Create;
+  try
+    l.Sorted := True;
+    l.Duplicates := dupIgnore;
+    for i := 0 to Screen.Fonts.Count - 1 do
+      { vertical writing variants are no use in a cell }
+      if (Screen.Fonts[i] <> '') and (Screen.Fonts[i][1] <> '@') then l.Add(Screen.Fonts[i]);
+    FFontBox.Items.Assign(l);
+  finally
+    l.Free;
+  end;
+end;
+
+procedure TMainForm.ApplyChanged(const was, now: TCellStyle);
+var
+  sel: TRect;
+  r, c: Integer;
+  st: TCellStyle;
+begin
+  sel := Trimmed(FGrid.Selection, 1000);
+  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then
+  begin
+    MessageDlg('Format', 'That is too many cells to format in one go.', mtInformation, [mbOK], 0);
+    Exit;
+  end;
+  RememberSel('Format');
+  for r := sel.Top to sel.Bottom do
+    for c := sel.Left to sel.Right do
+    begin
+      st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
+      if now.FontName <> was.FontName then st.FontName := now.FontName;
+      if now.FontSize <> was.FontSize then st.FontSize := now.FontSize;
+      if now.Bold <> was.Bold then st.Bold := now.Bold;
+      if now.Italic <> was.Italic then st.Italic := now.Italic;
+      if now.Underline <> was.Underline then st.Underline := now.Underline;
+      if now.Strike <> was.Strike then st.Strike := now.Strike;
+      if now.HAlign <> was.HAlign then st.HAlign := now.HAlign;
+      if now.VAlign <> was.VAlign then st.VAlign := now.VAlign;
+      if now.Indent <> was.Indent then st.Indent := now.Indent;
+      if now.Wrap <> was.Wrap then st.Wrap := now.Wrap;
+      if now.NumFmt <> was.NumFmt then st.NumFmt := now.NumFmt;
+      ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
+    end;
+  { rows grow to hold bigger or wrapped letters, unless a height was set for them }
+  Model.Changed;
+  Touch;
+  UpdateBar;
+end;
+
+procedure TMainForm.FontPicked(Sender: TObject);
+var
+  was, now: TCellStyle;
+begin
+  now := ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1);
+  now.FontName := FFontBox.Text;
+  was := now;
+  was.FontName := #1;          { every cell of the selection gets it }
+  ApplyChanged(was, now);
+  if FGrid.CanFocus then FGrid.SetFocus;
+end;
+
+procedure TMainForm.SizePicked(Sender: TObject);
+var
+  was, now: TCellStyle;
+  v: Double;
+begin
+  if not TryStrToFloat(Trim(FSizeBox.Text), v) or (v < 1) or (v > 409) then
+  begin
+    FStatus.RightText := 'A font size is from 1 to 409';
+    UpdateBar;
+    Exit;
+  end;
+  now := ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1);
+  now.FontSize := v;
+  was := now;
+  was.FontSize := -1;
+  ApplyChanged(was, now);
+  if FGrid.CanFocus then FGrid.SetFocus;
+end;
+
+procedure TMainForm.ToggleStrike;
+var
+  was, now: TCellStyle;
+begin
+  was := ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1);
+  now := was;
+  now.Strike := not was.Strike;
+  ApplyChanged(was, now);
+end;
+
+procedure TMainForm.AskFormat;
+var
+  was, now: TCellStyle;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  was := ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1);
+  now := was;
+  if FormatDialog(Self, now) then ApplyChanged(was, now);
+  if FGrid.CanFocus then FGrid.SetFocus;
+end;
+
 procedure TMainForm.SizeBegin(Sender: TObject);
 begin
   if FUndo <> nil then FUndo.RememberSizes('Column width or row height', ActiveSheet);
@@ -3091,6 +3229,9 @@ begin
   FBtnB.Down := st.Bold;
   FBtnI.Down := st.Italic;
   FBtnU.Down := st.Underline;
+  if st.FontName = '' then FFontBox.Text := Theme.SansName else FFontBox.Text := st.FontName;
+  FFontBox.ItemIndex := FFontBox.Items.IndexOf(FFontBox.Text);
+  if st.FontSize > 0 then FSizeBox.Text := FormatFloat('0.#', st.FontSize) else FSizeBox.Text := '11';
 end;
 
 type
@@ -3267,7 +3408,7 @@ begin
     Exit;
   end;
   FHasChartClip := False;
-  sel := FGrid.Selection;
+  sel := Trimmed(FGrid.Selection);
   if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 1000000 then
   begin
     MessageDlg('Copy', 'That is too much to copy.', mtInformation, [mbOK], 0);
@@ -3656,11 +3797,23 @@ begin
   if FUndo <> nil then FUndo.Remember(what, ActiveSheet, NormRange(r1 + 1, c1 + 1, r2 + 1, c2 + 1));
 end;
 
+{ whole columns or rows selected, cut down to what is in use (and to at least this many rows or columns, for formats that
+  what is typed later should have).  Excel formats the whole column; here the cells get it one by one }
+function TMainForm.Trimmed(const sel: TRect; least: Integer): TRect;
+var
+  lr, lc: Integer;
+begin
+  Result := sel;
+  Model.UsedExtent(lr, lc);
+  if (sel.Top = 0) and (sel.Bottom >= Model.RowCount - 1) then Result.Bottom := Min(sel.Bottom, Max(lr, least - 1));
+  if (sel.Left = 0) and (sel.Right >= Model.ColCount - 1) then Result.Right := Min(sel.Right, Max(lc, Min(least, 26) - 1));
+end;
+
 procedure TMainForm.RememberSel(const what: string);
 var
   sel: TRect;
 begin
-  sel := FGrid.Selection;
+  sel := Trimmed(FGrid.Selection, 1000);
   Remember(what, sel.Top, sel.Left, sel.Bottom, sel.Right);
 end;
 
@@ -4026,7 +4179,7 @@ begin
   txt := FGrid.Editor.Text;
   r := FGrid.Row;
   c := FGrid.Col;
-  sel := FGrid.Selection;
+  sel := Trimmed(FGrid.Selection);
   FGrid.CancelEdit;
   RememberSel('Fill with entry');
   FNoRemember := True;
@@ -4157,7 +4310,7 @@ var
   before: TSheetSnap;
   what: string;
 begin
-  sel := FGrid.Selection;
+  sel := Trimmed(FGrid.Selection);
   lay := ActiveSheet.Layout;
   case cmd of
     cmHideRows: what := 'Hide rows';
@@ -4606,7 +4759,7 @@ begin
   end
   else
   begin
-    sel := FGrid.Selection;
+    sel := Trimmed(FGrid.Selection);
     if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then g := CurrentRegion(ActiveSheet, FGrid.Row + 1, FGrid.Col + 1)
     else g := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
     if g.R2 <= g.R1 then begin FStatus.RightText := 'There is nothing to filter here'; before.Free; Exit; end;
@@ -5162,7 +5315,7 @@ var
   lay: TSheetLayout;
   before: TSheetSnap;
 begin
-  sel := FGrid.Selection;
+  sel := Trimmed(FGrid.Selection);
   lay := ActiveSheet.Layout;
   idx := lay.ValAt(sel.Top + 1, sel.Left + 1);
   if idx >= 0 then rule := lay.Val(idx)
@@ -5389,7 +5542,7 @@ var
   i, lastR, lastC: Integer;
 begin
   if FGrid.Editing then FGrid.CommitEdit;
-  sel := FGrid.Selection;
+  sel := Trimmed(FGrid.Selection);
   if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then g := CurrentRegion(ActiveSheet, FGrid.Row + 1, FGrid.Col + 1)
   else g := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
   if (sel.Left <> sel.Right) or (sel.Top <> sel.Bottom) then
@@ -5591,7 +5744,7 @@ var
   names: TStringList;
   msg: string;
 begin
-  sel := FGrid.Selection;
+  sel := Trimmed(FGrid.Selection);
   if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then g := CurrentRegion(ActiveSheet, FGrid.Row + 1, FGrid.Col + 1)
   else g := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
   if g.R2 <= g.R1 then begin FStatus.RightText := 'There is nothing to sort here'; Exit; end;
@@ -5631,7 +5784,7 @@ var
   g: TRange;
   msg: string;
 begin
-  sel := FGrid.Selection;
+  sel := Trimmed(FGrid.Selection);
   g := NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1);
   RememberSel('Fill');
   case cmd of
@@ -5661,7 +5814,7 @@ var
   want: Boolean;
   first: TCellStyle;
 begin
-  sel := FGrid.Selection;
+  sel := Trimmed(FGrid.Selection, 1000);
   if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then
   begin
     MessageDlg('Format', 'That is too many cells to format in one go.', mtInformation, [mbOK], 0);
@@ -5701,7 +5854,7 @@ var
   r, c: Integer;
   st: TCellStyle;
 begin
-  sel := FGrid.Selection;
+  sel := Trimmed(FGrid.Selection, 1000);
   if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then
   begin
     MessageDlg('Format', 'That is too many cells to format in one go.', mtInformation, [mbOK], 0);
@@ -6129,6 +6282,8 @@ begin
     cmFitRows: FitSizes(False);
     cmContextKey: ContextAtCell;
     cmInsertAsk: AskShift(False);
+    cmFormatCells: AskFormat;
+    cmStrike: ToggleStrike;
     cmDeleteAsk: AskShift(True);
     cmFillDown, cmFillRight, cmFillSeries: DoFill(TCmd(Cmd));
     cmInsertDate: InsertNow(True);
