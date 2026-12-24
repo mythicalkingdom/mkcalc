@@ -886,6 +886,8 @@ begin
     f.CShow.Items.Add('% of grand total');
     f.CShow.Items.Add('% of row total');
     f.CShow.Items.Add('% of column total');
+    f.CShow.Items.Add('Running total down the rows');
+    f.CShow.Items.Add('Difference from the row above');
     f.CShow.ItemIndex := 0;
     f.CShow.OnSelect := @f.ShowPicked;
     FlatLabel(f, 'Order', S_(20), S_(446));

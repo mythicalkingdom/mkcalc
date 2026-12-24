@@ -17,6 +17,7 @@ try {
       say "OPENED $($f.Name)"
       foreach ($ws in $wb.Worksheets) {
         foreach ($pt in $ws.PivotTables()) {
+          try { [void]$pt.RefreshTable() } catch { say "    refresh: $($_.Exception.Message)" }
           try {
             $r = $pt.TableRange2
             say "  $($ws.Name) pivot '$($pt.Name)' at $($r.Address())"
