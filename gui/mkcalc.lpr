@@ -4,7 +4,7 @@ program mkcalc;
   mkcalc --selftest [--shot file.png]  drives the window and checks what it does (headless: xvfb-run). }
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  Interfaces, uOfficeCrypt, uControls, uTable, uTableDlg, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
+  Interfaces, uOfficeCrypt, uControls, uSlicer, uTable, uTableDlg, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
   uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFlat, uNumFmt, uComplete, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, uSpellDlg, uConsolidate, BGRABitmap, BGRABitmapTypes;
 
 procedure SnapForm(f: TForm; const name: string);
@@ -875,6 +875,59 @@ begin
   MainForm.PasswordAnswer := '';
   MainForm.Run(cmNew);
   DeleteFile(Dir + 'locked.xlsx');
+end;
+
+{ slicers: made for a table, chosen in, undone, saved, taken away }
+procedure SlicerChecks;
+var
+  sh: TSheet;
+  t: TTableDef;
+  picked, chosen, items: TStringList;
+  list: TSlicerArray;
+
+  function Said: string;
+  var
+    k: Integer;
+  begin
+    Said := '';
+    SlicerItems(MainForm.Workbook, sh.Layout.SlicerList[0], items);
+    for k := 0 to items.Count - 1 do
+      if items.Objects[k] <> nil then Said := Said + items[k] + ' ';
+  end;
+
+begin
+  MainForm.Run(cmNew);
+  sh := MainForm.Workbook[MainForm.CurrentSheet];
+  Put(0, 0, 'Region'); Put(0, 1, 'Qty'); Put(1, 0, 'North'); Put(1, 1, '5'); Put(2, 0, 'South'); Put(2, 1, '2');
+  Put(3, 0, 'East'); Put(3, 1, '4');
+  t := Default(TTableDef);
+  t.Name := 'T'; t.R1 := 1; t.C1 := 1; t.R2 := 4; t.C2 := 2; t.Header := True; t.Filter := True;
+  SetLength(t.Columns, 2); t.Columns[0].Name := 'Region'; t.Columns[1].Name := 'Qty';
+  SetLength(sh.Layout.Tables, 1); sh.Layout.Tables[0] := t;
+  picked := TStringList.Create; chosen := TStringList.Create; items := TStringList.Create;
+  picked.Add('Region');
+  MainForm.Grid.SelectCell(1, 0);
+  MainForm.AddSlicers(picked);
+  Check(Length(sh.Layout.SlicerList) = 1, 'a slicer made for a table');
+  Check(Said = 'East North South ', 'everything chosen: ' + Said);
+  chosen.Add('North');
+  MainForm.ChooseInSlicer(0, chosen);
+  Check((Said = 'North ') and FilteredOut(sh, 3) and not FilteredOut(sh, 2), 'one item chosen hides the other rows');
+  MainForm.Run(cmUndo);
+  Check((Said = 'East North South ') and not FilteredOut(sh, 3), 'undone');
+  MainForm.ChooseInSlicer(0, chosen);
+  MainForm.Repaint;
+  MainForm.WriteFile(Dir + 'slicer.xlsx');
+  MainForm.OpenUser(Dir + 'slicer.xlsx');
+  sh := MainForm.Workbook[MainForm.CurrentSheet];
+  Check((Length(sh.Layout.SlicerList) = 1) and (Said = 'North '), 'saved and opened again with its choice');
+  MainForm.Grid.SelectedObject := MainForm.Grid.Model.ObjectCount - 1;
+  MainForm.DeleteObject(MainForm.Grid.Model.ObjectCount - 1);
+  list := sh.Layout.SlicerList;
+  Check((Length(list) = 0) and not FilteredOut(sh, 3), 'deleting it shows the rows again');
+  picked.Free; chosen.Free; items.Free;
+  MainForm.Run(cmNew);
+  DeleteFile(Dir + 'slicer.xlsx');
 end;
 
 { form controls: put on a sheet, clicked, their cells written, all undone and saved }
@@ -3340,6 +3393,7 @@ begin
     PageSetupChecks;
     TableChecks;
     ControlChecks;
+    SlicerChecks;
     CarryChecks;
     ChooseChecks;
     CutChecks;

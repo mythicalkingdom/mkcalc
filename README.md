@@ -338,6 +338,15 @@ mkcalc saved. Pivot tables from Excel files can be refreshed and edited. One tha
 (calculated items, outside data, hand-made groups) stays as plain cells, and the message
 on opening says why; it cannot be refreshed here, but saving as `.xlsx` writes it back for Excel.
 
+## Slicers
+
+With the cursor in a table or a pivot table, **Insert > Slicer...** makes a panel of the items of the columns you tick.
+Click an item to show only that one; hold Ctrl, or press the ticked-lines button at the top, to add and remove items
+one at a time; the funnel button shows everything again. Take hold of a slicer by its caption to move it (or right-click
+it to select it), and press Delete to remove it, which also shows again what it had left out. Excel files keep slicers,
+including ones made in Excel. A slicer shared by several pivot tables is not read, timelines are not shown yet, and `.ods`
+files do not keep slicers.
+
 ## Named ranges
 
 A name (typed in the cell address box, or Insert > Names..., Ctrl+F3) stands for its cells in formulas anywhere in the

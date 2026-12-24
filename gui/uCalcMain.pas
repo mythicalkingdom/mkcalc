@@ -7,7 +7,7 @@ interface
 uses
   uSpell, uSpellDlg, uConsolidate,
   Classes, SysUtils, Graphics, Controls, Forms, Menus, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uProtect, uComplete, uDataTools, uLinkDlg, LCLIntf, uWhatIf, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, uControls, uControlDlg, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uProtect, uComplete, uDataTools, uLinkDlg, LCLIntf, uWhatIf, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, uControls, uControlDlg, uSlicer, uSlicerDlg, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -15,7 +15,7 @@ const
 type
   TAreaList = array of TRect;
 
-  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmPassword, cmQuit, cmControls, cmCtlButton, cmCtlCheck, cmCtlOption, cmCtlDrop, cmCtlList, cmCtlSpin, cmCtlScroll, cmCtlGroup, cmCtlLabel,
+  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmPassword, cmQuit, cmSlicer, cmControls, cmCtlButton, cmCtlCheck, cmCtlOption, cmCtlDrop, cmCtlList, cmCtlSpin, cmCtlScroll, cmCtlGroup, cmCtlLabel,
           cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmTableSettings, cmValidation, cmNote, cmChart, cmTable, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
@@ -119,6 +119,7 @@ type
     FRecoveryNos: Integer;
     FQueryNoAsk: Boolean;          { the self test: no questions before a query runs or replaces cells }
     FControlMenu: TPopupMenu;     { the entries of a drop-down control }
+    FSlicerChoice: TStringList;   { what a click on a slicer asks for, until it is done }
     FControlAt: Integer;
     FPasswordAnswer: string;       { the self test: what is typed when a password is asked for }
     FLeftOut: string;              { what the Excel file just opened holds that was not read }
@@ -266,6 +267,8 @@ type
     procedure RememberAll(const what: string);
     procedure DoRunMacro;
     procedure ButtonPressed(Sender: TObject; index: Integer);
+    procedure SlicerPressed(Sender: TObject; index: Integer);
+    procedure RunSlicer(index: PtrInt);
     procedure ControlEntry(Sender: TObject);
     procedure ChooseControl;
     procedure ControlKindPicked(Sender: TObject);
@@ -459,6 +462,11 @@ type
     procedure DoPassword;
     { form controls: gives one a value (writing its cell), or puts a new one at the selection }
     procedure UseControl(index, value: Integer);
+    { slicers: shows the items chosen; makes new ones for the table or pivot table at the cursor }
+    procedure ChooseInSlicer(index: Integer; chosen: TStrings);
+    procedure DoInsertSlicer;
+    procedure AddSlicers(picked: TStrings);
+    procedure DeleteObject(index: Integer);
     procedure DoInsertControl(kind: Integer);
     property LeftOutNote: string read FLeftOut;
     property LastQueryError: string read FQueryError;
@@ -928,6 +936,7 @@ begin
   Item('Cells, Shifting Right', cmInsertRight);
   Item('Sheet', cmInsertSheet);
   Item('Chart...', cmChart);
+  Item('Slicer...', cmSlicer);
   Item('Form Control...', cmControls);
   Item('Picture...', cmPicture);
   Item('Sparklines...', cmSparklines);
@@ -2499,6 +2508,7 @@ begin
     m.Book := FBook;
     m.OnBeforeObject := @BeforeChartMove;
     m.OnButton := @ButtonPressed;
+    m.OnSlicer := @SlicerPressed;
     FModels.Add(m);
   end;
   FillTabs;
@@ -5257,6 +5267,7 @@ begin
   if FGrid.SelectedObject >= 0 then
   begin
     if Model.ButtonOf(FGrid.SelectedObject) >= 0 then begin FStatus.RightText := 'A form control cannot be copied'; exit; end;
+    if Model.SlicerOf(FGrid.SelectedObject) >= 0 then begin FStatus.RightText := 'A slicer cannot be copied'; exit; end;
     CopyOneChart(FGrid.SelectedObject, cut);
     Exit;
   end;
@@ -6232,6 +6243,193 @@ end;
 procedure TMainForm.ControlKindPicked(Sender: TObject);
 begin
   DoInsertControl(TMenuItem(Sender).Tag);
+end;
+
+procedure TMainForm.SlicerPressed(Sender: TObject; index: Integer);
+begin
+  if FSlicerChoice = nil then FSlicerChoice := TStringList.Create;
+  { (after the click: the sheet may be rebuilt) }
+  if Model.SlicerClicked(index, ssCtrl in GetKeyShiftState, FSlicerChoice) then
+    Application.QueueAsyncCall(@RunSlicer, index)
+  else FGrid.Invalidate;
+end;
+
+procedure TMainForm.RunSlicer(index: PtrInt);
+begin
+  ChooseInSlicer(index, FSlicerChoice);
+end;
+
+procedure TMainForm.ChooseInSlicer(index: Integer; chosen: TStrings);
+var
+  list: TSlicerArray;
+  target, altered: TSheet;
+  err: string;
+  mark: Pointer;
+  joined: Boolean;
+begin
+  list := ActiveSheet.Layout.SlicerList;
+  if (index < 0) or (index > High(list)) then exit;
+  if FGrid.Editing then FGrid.CommitEdit;
+  target := nil;
+  if list[index].Table <> '' then
+  begin
+    if SlicerTable(FBook, list[index], target) < 0 then target := nil;
+  end
+  else if SlicerPivot(FBook, list[index], target) < 0 then target := nil;
+  if target = nil then exit;
+  if target.Layout.IsProtected then
+  begin
+    FStatus.RightText := 'The sheet it filters is protected';
+    exit;
+  end;
+  { one step to undo: the sheet whose rows or cells change }
+  mark := nil;
+  joined := False;
+  if FUndo <> nil then
+  begin
+    mark := FUndo.Mark;
+    FUndo.RememberAll('Slicer', target);
+    joined := True;
+  end;
+  err := SlicerChoose(FBook, list[index], chosen, altered);
+  if joined then FUndo.JoinAfter(mark);
+  if err <> '' then
+  begin
+    FStatus.RightText := err;
+    exit;
+  end;
+  FCalc.RecalcChanged;
+  Model.Changed;
+  Touch;
+end;
+
+procedure TMainForm.DoInsertSlicer;
+var
+  names, picked: TStringList;
+  r, c, t, p, i: Integer;
+  s: string;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  r := FGrid.Row + 1;
+  c := FGrid.Col + 1;
+  t := -1;
+  for i := 0 to High(ActiveSheet.Layout.Tables) do
+    with ActiveSheet.Layout.Tables[i] do
+      if (r >= R1) and (r <= R2) and (c >= C1) and (c <= C2) then t := i;
+  p := ActiveSheet.Layout.PivotAt(r, c);
+  if (t < 0) and (p < 0) then
+  begin
+    FStatus.RightText := 'Put the cursor in a table or a pivot table first';
+    exit;
+  end;
+  names := TStringList.Create;
+  picked := TStringList.Create;
+  try
+    if t >= 0 then
+      for i := 0 to High(ActiveSheet.Layout.Tables[t].Columns) do names.Add(ActiveSheet.Layout.Tables[t].Columns[i].Name)
+    else
+      with ActiveSheet.Layout.Pivots[p] do
+        for s in PivotFieldNames(FBook.ById(SourceSheet), SR1, SC1, SR2, SC2) do names.Add(s);
+    if t >= 0 then s := 'columns of the table' else s := 'fields of the pivot table';
+    if SlicerDialog(Self, s, names, picked) then AddSlicers(picked);
+  finally
+    names.Free;
+    picked.Free;
+  end;
+end;
+
+procedure TMainForm.AddSlicers(picked: TStrings);
+var
+  list: TSlicerArray;
+  s: TSlicer;
+  r, c, t, p, i, k, n, atLeft, atTop, high_: Integer;
+  items: TStringList;
+  before: TNotifyEvent;
+
+  { whether any slicer of the workbook goes by this name (or its choice by this cache) }
+  function Taken(const name: string; asCache: Boolean): Boolean;
+  var
+    q, m: Integer;
+    other: TSlicerArray;
+  begin
+    Result := False;
+    for q := 0 to FBook.Count - 1 do
+    begin
+      other := FBook[q].Layout.SlicerList;
+      for m := 0 to High(other) do
+        if (asCache and SameText(other[m].Cache, name)) or ((not asCache) and SameText(other[m].Name, name)) then exit(True);
+    end;
+  end;
+
+  function Fresh(const base: string; asCache: Boolean): string;
+  var
+    m: Integer;
+  begin
+    Result := base;
+    m := 1;
+    while Taken(Result, asCache) do
+    begin
+      Inc(m);
+      if asCache then Result := base + IntToStr(m) else Result := base + ' ' + IntToStr(m);
+    end;
+  end;
+
+  function Plain(const name: string): string;
+  var
+    ch: Char;
+  begin
+    Result := 'Slicer_';
+    for ch in name do
+      if ch in ['A'..'Z', 'a'..'z', '0'..'9'] then Result := Result + ch else Result := Result + '_';
+  end;
+
+begin
+  r := FGrid.Row + 1;
+  c := FGrid.Col + 1;
+  t := -1;
+  for i := 0 to High(ActiveSheet.Layout.Tables) do
+    with ActiveSheet.Layout.Tables[i] do
+      if (r >= R1) and (r <= R2) and (c >= C1) and (c <= C2) then t := i;
+  p := ActiveSheet.Layout.PivotAt(r, c);
+  if ((t < 0) and (p < 0)) or (picked.Count = 0) then exit;
+  RememberAll('Insert slicer');
+  { to the right of what they filter, side by side }
+  if t >= 0 then
+    with ActiveSheet.Layout.Tables[t] do begin atLeft := C2 + 1; atTop := R1; end
+  else
+    with ActiveSheet.Layout.Pivots[p] do begin atLeft := C + Max(1, Cols); atTop := R; end;
+  items := TStringList.Create;
+  try
+    for k := 0 to picked.Count - 1 do
+    begin
+      s := Default(TSlicer);
+      s.Field := picked[k];
+      s.Caption := picked[k];
+      s.Name := Fresh(picked[k], False);
+      s.Cache := Fresh(Plain(picked[k]), True);
+      if t >= 0 then s.Table := ActiveSheet.Layout.Tables[t].Name
+      else
+      begin
+        s.Pivot := ActiveSheet.Layout.Pivots[p].Name;
+        s.PivotSheet := ActiveSheet.SheetId;
+      end;
+      if not SlicerItems(FBook, s, items) then continue;
+      list := ActiveSheet.Layout.SlicerList;
+      SetLength(list, Length(list) + 1);
+      list[High(list)] := s;
+      ActiveSheet.Layout.SetSlicerList(list);
+      n := Model.ObjectCount - 1;
+      high_ := Min(9, Max(2, items.Count));
+      before := Model.OnBeforeObject;
+      Model.OnBeforeObject := nil;
+      Model.SetObjectPlace(n, atTop - 1, atLeft - 1, S_(12) + k * S_(160), S_(2), S_(150), S_(34) + high_ * S_(25));
+      Model.OnBeforeObject := before;
+    end;
+  finally
+    items.Free;
+  end;
+  Model.Changed;
+  Touch;
 end;
 
 procedure TMainForm.ControlEntry(Sender: TObject);
@@ -8407,7 +8605,7 @@ begin
     FGrid.SelectedObject := Index;
     exit;
   end;
-  if Index >= ActiveSheet.Layout.ChartCount then exit;       { a picture has nothing to set }
+  if Index >= ActiveSheet.Layout.ChartCount then exit;       { a picture or a slicer has nothing to set }
   d := ActiveSheet.Layout.Chart(Index);
   if ChartDialog(Self, FBook, ActiveSheet, d, False) then
   begin
@@ -8420,11 +8618,37 @@ begin
   FGrid.SelectedObject := Index;
 end;
 
+procedure TMainForm.DeleteObject(index: Integer);
+begin
+  DeleteChart(nil, index);
+end;
+
 procedure TMainForm.DeleteChart(Sender: TObject; Index: Integer);
 var
+  slicers: TSlicerArray;
+  all: TStringList;
   i: Integer;
   list: TFormButtonArray;
 begin
+  if Model.SlicerOf(Index) >= 0 then
+  begin
+    RememberAll('Delete slicer');
+    slicers := ActiveSheet.Layout.SlicerList;
+    { what it left out shows again, as there would be nothing to bring it back with }
+    all := TStringList.Create;
+    if SlicerItems(FBook, slicers[Model.SlicerOf(Index)], all) then
+    begin
+      FGrid.SelectedObject := -1;
+      if SlicerFiltering(FBook, slicers[Model.SlicerOf(Index)]) then ChooseInSlicer(Model.SlicerOf(Index), all);
+    end;
+    all.Free;
+    Delete(slicers, Model.SlicerOf(Index), 1);
+    FGrid.SelectedObject := -1;
+    ActiveSheet.Layout.SetSlicerList(slicers);
+    Model.Changed;
+    Touch;
+    exit;
+  end;
   if Model.ButtonOf(Index) >= 0 then
   begin
     RememberAll('Delete control');
@@ -9064,7 +9288,8 @@ var
 begin
   Result := Length(book.KeptNames) > 0;
   for i := 0 to book.Count - 1 do
-    Result := Result or (Length(book[i].Layout.Kept) > 0) or (Length(book[i].Layout.ButtonList) > 0);
+    Result := Result or (Length(book[i].Layout.Kept) > 0) or (Length(book[i].Layout.ButtonList) > 0) or
+      (Length(book[i].Layout.SlicerList) > 0);
   for i := 0 to book.Count - 1 do
     for k := 0 to High(book[i].Layout.Pivots) do Result := Result or PivotUsesCalcs(book[i].Layout.Pivots[k]);
 end;
@@ -9101,7 +9326,7 @@ begin
      (MessageDlg('Save', 'Only .ods and .xlsx files keep pivot tables. In this kind of file their cells are saved, but they can no ' +
        'longer be refreshed.' + LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
   if (ext <> '.xlsx') and (ext <> '.xlsm') and HoldsForExcel(FBook) and (not FQueryNoAsk) and
-     (MessageDlg('Save', 'The Excel file this came from holds things mkcalc can only write back to .xlsx (links, pictures, form controls, calculated pivot fields or names that are not cells); ' +
+     (MessageDlg('Save', 'The Excel file this came from holds things mkcalc can only write back to .xlsx (links, pictures, form controls, slicers, calculated pivot fields or names that are not cells); ' +
        'saved as this kind of file they are lost.' + LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
   if (ext <> '.xlsx') and (ext <> '.xlsm') and HasTables(FBook) and (not FQueryNoAsk) and
      (MessageDlg('Save', 'This workbook has Excel tables, which only .xlsx keeps. Saved as this kind of file, formulas are written ' +
@@ -9429,6 +9654,7 @@ begin
     cmHelperInput: DoHelperInput;
     cmNote: DoNote;
     cmChart: DoInsertChart;
+    cmSlicer: DoInsertSlicer;
     cmControls: ChooseControl;
     cmCtlButton..cmCtlLabel: DoInsertControl(ctButton + Ord(cmd) - Ord(cmCtlButton));
     cmTable: DoMakeTable;

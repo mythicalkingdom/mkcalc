@@ -27,6 +27,9 @@ type
     FOnArrayPart: TNotifyEvent;
     FOnBeforeObject: TNotifyEvent;
     FOnButton: TButtonClick;
+    FOnSlicer: TButtonClick;
+    FScroll: TStringList;             { how far each slicer's list is scrolled, by its name }
+    FMulti: TStringList;              { the slicers where a click adds and removes, by name }
     FOnRefused: TNotifyEvent;
     FOnFolded: TNotifyEvent;
   public
@@ -48,6 +51,13 @@ type
     property OnRefused: TNotifyEvent read FOnRefused write FOnRefused;      { a locked cell of a protected sheet }
     property OnBeforeObject: TNotifyEvent read FOnBeforeObject write FOnBeforeObject;   { before a chart is moved or sized }
     property OnButton: TButtonClick read FOnButton write FOnButton;
+    property OnSlicer: TButtonClick read FOnSlicer write FOnSlicer;
+    { the slicer that object i is, or -1 }
+    function SlicerOf(i: Integer): Integer;
+    procedure DrawSlicer(k: Integer; B: TBGRABitmap; const rc: TRect; scale: Double);
+    { what a click at ClickX, ClickY does to slicer k.  True when the choice is to change: chosen holds it.  extra:
+      the key that adds and removes is held }
+    function SlicerClicked(k: Integer; extra: Boolean; chosen: TStrings): Boolean;
     { the last row and column (from 0) that a chart covers; False when there is no chart }
     function ChartExtent(out lastRow, lastCol: Integer): Boolean;
     function ObjectCount: Integer; override;
@@ -96,7 +106,7 @@ function EditTextOf(sh: TSheet; r, c: Integer): string;
 
 implementation
 
-uses uControls, uArray, uTable, uFilter, uEditOps, Math, uLimits, uFormula, uCsv, uValidate, uTheme, uPictures, uChartPaint, uNumFmt, uProtect;
+uses uSlicer, uControls, uArray, uTable, uFilter, uEditOps, Math, uLimits, uFormula, uCsv, uValidate, uTheme, uPictures, uChartPaint, uNumFmt, uProtect;
 
 function EditTextOf(sh: TSheet; r, c: Integer): string;
 var
@@ -115,12 +125,16 @@ end;
 destructor TSheetModel.Destroy;
 begin
   FCondCache.Free;
+  FScroll.Free;
+  FMulti.Free;
   inherited;
 end;
 
 constructor TSheetModel.Create(ASheet: TSheet; ACalc: TCalc);
 begin
   inherited Create;
+  FScroll := TStringList.Create;
+  FMulti := TStringList.Create;
   ActiveR := -1;
   ActiveC := -1;
   FSheet := ASheet;
@@ -154,8 +168,9 @@ end;
 { charts: the sheet keeps points, the grid pixels at 96 dpi }
 function TSheetModel.ObjectCount: Integer;
 begin
-  { the charts, then the pictures, then the buttons }
-  Result := FSheet.Layout.ChartCount + PictureCount(FSheet.Layout) + Length(FSheet.Layout.ButtonList);
+  { the charts, then the pictures, then the buttons, then the slicers }
+  Result := FSheet.Layout.ChartCount + PictureCount(FSheet.Layout) + Length(FSheet.Layout.ButtonList) +
+    Length(FSheet.Layout.SlicerList);
 end;
 
 function TSheetModel.ButtonOf(i: Integer): Integer;
@@ -164,8 +179,185 @@ begin
   if (Result < 0) or (Result >= Length(FSheet.Layout.ButtonList)) then Result := -1;
 end;
 
+function TSheetModel.SlicerOf(i: Integer): Integer;
+begin
+  Result := i - FSheet.Layout.ChartCount - PictureCount(FSheet.Layout) - Length(FSheet.Layout.ButtonList);
+  if (Result < 0) or (Result >= Length(FSheet.Layout.SlicerList)) then Result := -1;
+end;
+
+const
+  { of a slicer, at 96 dpi }
+  SlicerHead = 28;
+  SlicerRow = 25;
+
+procedure TSheetModel.DrawSlicer(k: Integer; B: TBGRABitmap; const rc: TRect; scale: Double);
+var
+  s: TSlicer;
+  items: TStringList;
+  i, top, shown, y, cols, wide, col: Integer;
+  ts: TTextStyle;
+  box: TRect;
+  edge, ink, head: TBGRAPixel;
+  multi, filtering: Boolean;
+
+  function P(v: Integer): Integer;
+  begin
+    Result := Round(v * scale);
+  end;
+
+  procedure Text_(const t: string; const r: TRect; colour: TBGRAPixel);
+  begin
+    B.ClipRect := r;
+    B.TextRect(r, r.Left, r.Top, t, ts, colour);
+    B.NoClip;
+  end;
+
+begin
+  s := FSheet.Layout.SlicerList[k];
+  edge := BGRA(185, 185, 185);
+  ink := BGRA(34, 34, 34);
+  head := BGRA(61, 90, 138);
+  B.FontName := Screen.SystemFont.Name;
+  if (B.FontName = '') or (B.FontName = 'default') then B.FontName := 'Sans';
+  B.FontHeight := Round(13 * scale);
+  B.FontStyle := [];
+  ts := Default(TTextStyle);
+  ts.Layout := tlCenter;
+  ts.Clipping := True;
+  B.FillRect(rc.Left, rc.Top, rc.Right, rc.Bottom, BGRAWhite, dmSet);
+  B.Rectangle(rc.Left, rc.Top, rc.Right, rc.Bottom, edge, dmSet);
+  items := TStringList.Create;
+  try
+    if not SlicerItems(Book, s, items) then
+    begin
+      Text_('(what it filtered is gone)', Rect(rc.Left + P(6), rc.Top, rc.Right, rc.Bottom), ink);
+      exit;
+    end;
+    multi := FMulti.IndexOf(s.Name) >= 0;
+    filtering := False;
+    for i := 0 to items.Count - 1 do filtering := filtering or (items.Objects[i] = nil);
+    Text_(s.Caption, Rect(rc.Left + P(8), rc.Top + 1, rc.Right - P(52), rc.Top + P(SlicerHead)), head);
+    { "several at once": two ticked lines }
+    box := Rect(rc.Right - P(48), rc.Top + P(4), rc.Right - P(28), rc.Top + P(24));
+    if multi then B.FillRect(box.Left, box.Top, box.Right, box.Bottom, BGRA(207, 227, 247), dmSet);
+    for i := 0 to 1 do
+    begin
+      y := box.Top + P(6) + i * P(8);
+      B.DrawPolyLineAntialias([PointF(box.Left + P(3), y), PointF(box.Left + P(5), y + P(2)), PointF(box.Left + P(8), y - P(2))], ink, 1.4 * scale);
+      B.DrawLineAntialias(box.Left + P(10), y, box.Left + P(17), y, ink, 1.4 * scale);
+    end;
+    { "show all": a funnel with a cross, plain while nothing is left out }
+    box := Rect(rc.Right - P(24), rc.Top + P(4), rc.Right - P(4), rc.Top + P(24));
+    if filtering then edge := ink;
+    B.DrawPolygonAntialias([PointF(box.Left + P(2), box.Top + P(4)), PointF(box.Left + P(13), box.Top + P(4)),
+      PointF(box.Left + P(9), box.Top + P(9)), PointF(box.Left + P(9), box.Top + P(16)), PointF(box.Left + P(6), box.Top + P(13)),
+      PointF(box.Left + P(6), box.Top + P(9))], edge, 1.3 * scale);
+    if filtering then
+    begin
+      B.DrawLineAntialias(box.Left + P(12), box.Top + P(11), box.Left + P(18), box.Top + P(17), BGRA(155, 61, 61), 1.6 * scale);
+      B.DrawLineAntialias(box.Left + P(18), box.Top + P(11), box.Left + P(12), box.Top + P(17), BGRA(155, 61, 61), 1.6 * scale);
+    end;
+    edge := BGRA(185, 185, 185);
+    cols := Max(1, s.Columns);
+    wide := (rc.Right - rc.Left - P(8)) div cols;
+    shown := Max(1, (rc.Bottom - rc.Top - P(SlicerHead) - P(4)) div P(SlicerRow));
+    { too many for the frame: the last line holds the arrows }
+    if items.Count > shown * cols then shown := Max(1, shown - 1);
+    top := EnsureRange(StrToIntDef(FScroll.Values[s.Name], 0), 0, Max(0, (items.Count + cols - 1) div cols - shown));
+    for i := top * cols to Min(items.Count, (top + shown) * cols) - 1 do
+    begin
+      col := i mod cols;
+      y := rc.Top + P(SlicerHead) + (i div cols - top) * P(SlicerRow);
+      box := Rect(rc.Left + P(5) + col * wide, y, rc.Left + P(5) + (col + 1) * wide - P(3), y + P(SlicerRow) - P(3));
+      if items.Objects[i] <> nil then B.FillRect(box.Left, box.Top, box.Right, box.Bottom, BGRA(207, 227, 247), dmSet);
+      B.Rectangle(box.Left, box.Top, box.Right, box.Bottom, edge, dmSet);
+      Inc(box.Left, P(6));
+      if items[i] = '' then Text_('(blank)', box, ink) else Text_(items[i], box, ink);
+    end;
+    if items.Count > shown * cols then
+    begin
+      y := rc.Top + P(SlicerHead) + shown * P(SlicerRow) + P(8);
+      i := (rc.Left + rc.Right) div 2;
+      B.FillPolyAntialias([PointF(i - P(30), y + P(4)), PointF(i - P(20), y + P(4)), PointF(i - P(25), y - P(2))], ink);
+      B.FillPolyAntialias([PointF(i + P(20), y - P(2)), PointF(i + P(30), y - P(2)), PointF(i + P(25), y + P(4))], ink);
+    end;
+  finally
+    items.Free;
+  end;
+end;
+
+function TSheetModel.SlicerClicked(k: Integer; extra: Boolean; chosen: TStrings): Boolean;
+var
+  s: TSlicer;
+  items: TStringList;
+  i, at_, shown, top, cols, wide, row, col, count: Integer;
+begin
+  Result := False;
+  chosen.Clear;
+  s := FSheet.Layout.SlicerList[k];
+  items := TStringList.Create;
+  try
+    if not SlicerItems(Book, s, items) then exit;
+    if ClickY < S_(SlicerHead) then
+    begin
+      if ClickX >= ClickW - S_(26) then
+      begin
+        { show all }
+        for i := 0 to items.Count - 1 do
+        begin
+          chosen.Add(items[i]);
+          Result := Result or (items.Objects[i] = nil);
+        end;
+      end
+      else if ClickX >= ClickW - S_(50) then
+      begin
+        i := FMulti.IndexOf(s.Name);
+        if i >= 0 then FMulti.Delete(i) else FMulti.Add(s.Name);
+        Changed;
+      end;
+      exit;
+    end;
+    cols := Max(1, s.Columns);
+    wide := Max(1, (ClickW - S_(8)) div cols);
+    shown := Max(1, (ClickH - S_(SlicerHead) - S_(4)) div S_(SlicerRow));
+    count := items.Count;
+    if count > shown * cols then shown := Max(1, shown - 1);
+    top := EnsureRange(StrToIntDef(FScroll.Values[s.Name], 0), 0, Max(0, (count + cols - 1) div cols - shown));
+    row := (ClickY - S_(SlicerHead)) div S_(SlicerRow);
+    if row >= shown then
+    begin
+      if count <= shown * cols then exit;
+      if ClickX < ClickW div 2 then top := Max(0, top - shown)
+      else top := Min((count + cols - 1) div cols - shown, top + shown);
+      FScroll.Values[s.Name] := IntToStr(top);
+      Changed;
+      exit;
+    end;
+    col := Min(cols - 1, Max(0, ClickX - S_(5)) div wide);
+    at_ := (top + row) * cols + col;
+    if at_ >= count then exit;
+    if extra or (FMulti.IndexOf(s.Name) >= 0) then
+    begin
+      { in or out }
+      for i := 0 to count - 1 do
+        if (items.Objects[i] <> nil) <> (i = at_) then chosen.Add(items[i]);
+    end
+    else chosen.Add(items[at_]);
+    Result := chosen.Count > 0;
+  finally
+    items.Free;
+  end;
+end;
+
 function TSheetModel.ObjectClick(i: Integer): Boolean;
 begin
+  if SlicerOf(i) >= 0 then
+  begin
+    { its caption is the place to take hold of it }
+    Result := Assigned(FOnSlicer) and not ((ClickY < S_(SlicerHead)) and (ClickX < ClickW - S_(50)));
+    if Result then FOnSlicer(Self, SlicerOf(i));
+    exit;
+  end;
   Result := (ButtonOf(i) >= 0) and Assigned(FOnButton);
   { a group box and a label do nothing by themselves: a click selects them }
   if Result then
@@ -180,8 +372,22 @@ var
   row, col: Integer;
   px, py, pw, ph: Double;
   b: TFormButton;
+  sl: TSlicer;
   k: Integer;
 begin
+  if SlicerOf(i) >= 0 then
+  begin
+    sl := FSheet.Layout.SlicerList[SlicerOf(i)];
+    r := sl.R1 - 1;
+    c := sl.C1 - 1;
+    dx := sl.DX1;
+    dy := sl.DY1;
+    w := sl.DX2 - sl.DX1;
+    for k := sl.C1 to sl.C2 - 1 do Inc(w, ColWidth(k - 1));
+    h := sl.DY2 - sl.DY1;
+    for k := sl.R1 to sl.R2 - 1 do Inc(h, RowHeight(k - 1));
+    exit;
+  end;
   if ButtonOf(i) >= 0 then
   begin
     b := FSheet.Layout.ButtonList[ButtonOf(i)];
@@ -219,8 +425,31 @@ var
   list: TFormButtonArray;
   b: TFormButton;
   k, left: Integer;
+  sl: TSlicer;
+  slicers: TSlicerArray;
 begin
   if Assigned(FOnBeforeObject) then FOnBeforeObject(Self);
+  k := SlicerOf(i);
+  if k >= 0 then
+  begin
+    slicers := FSheet.Layout.SlicerList;
+    sl := slicers[k];
+    { (not "with": the slicer has a RowHeight of its own) }
+    sl.R1 := r + 1; sl.C1 := c + 1; sl.DX1 := dx; sl.DY1 := dy;
+    sl.C2 := sl.C1;
+    left := dx + w;
+    while (sl.C2 < MaxCol) and (left >= ColWidth(sl.C2 - 1)) do begin Dec(left, ColWidth(sl.C2 - 1)); Inc(sl.C2); end;
+    sl.DX2 := left;
+    sl.R2 := sl.R1;
+    left := dy + h;
+    while (sl.R2 < MaxRow) and (left >= RowHeight(sl.R2 - 1)) do begin Dec(left, RowHeight(sl.R2 - 1)); Inc(sl.R2); end;
+    sl.DY2 := left;
+    slicers[k] := sl;
+    FSheet.Layout.SetSlicerList(slicers);
+    Changed;
+    if Assigned(FOnEdited) then FOnEdited(Self);
+    exit;
+  end;
   k := ButtonOf(i);
   if k >= 0 then
   begin
@@ -323,6 +552,7 @@ begin
   B.FontName := Screen.SystemFont.Name;
   if (B.FontName = '') or (B.FontName = 'default') then B.FontName := 'Sans';
   B.FontHeight := Round(13 * scale);
+  B.FontStyle := [];
   ts := Default(TTextStyle);
   ts.Layout := tlCenter;
   ts.Clipping := True;
@@ -497,6 +727,11 @@ procedure TSheetModel.DrawObject(i: Integer; B: TBGRABitmap; const rc: TRect; sc
 var
   ts: TTextStyle;
 begin
+  if SlicerOf(i) >= 0 then
+  begin
+    DrawSlicer(SlicerOf(i), B, rc, scale);
+    exit;
+  end;
   if (ButtonOf(i) >= 0) and (FSheet.Layout.ButtonList[ButtonOf(i)].Kind <> ctButton) then
   begin
     DrawControl(ButtonOf(i), B, rc, scale);
