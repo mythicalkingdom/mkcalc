@@ -35,6 +35,10 @@ function DataTableDialog(Owner: TComponent; var rowCell, colCell: string): Boole
 { how wide each group of a pivot field is to be; days: spans of days, else ranges of numbers, with where they start }
 function GroupSizeDialog(Owner: TComponent; days: Boolean; var start, size: string): Boolean;
 
+{ the scenarios of a sheet; pick is the one chosen in the list, name what a new one is to be called.  Returns 0 to close,
+  1 to show the chosen one, 2 to delete it, 3 to add one }
+function ScenarioDialog(Owner: TComponent; names: TStrings; const cells: string; var pick: Integer; var name: string): Integer;
+
 const
   SubtotalNames: array[0..4] of record Name: string; Code: Integer end = (
     (Name: 'Sum'; Code: 9), (Name: 'Count'; Code: 3), (Name: 'Average'; Code: 1), (Name: 'Largest'; Code: 4),
@@ -385,6 +389,43 @@ begin
     if eStart <> nil then start := Trim(eStart.Text);
     size := Trim(eSize.Text);
     Result := True;
+  finally
+    f.Free;
+  end;
+end;
+
+function ScenarioDialog(Owner: TComponent; names: TStrings; const cells: string; var pick: Integer; var name: string): Integer;
+var
+  f: TAskWindow;
+  list: TListBox;
+  eName: TEdit;
+begin
+  Result := 0;
+  f := NewAsk(Owner, 'Scenarios', S_(440), S_(380));
+  try
+    FlatLabel(f, 'Scenarios of this sheet', S_(20), S_(14));
+    list := TListBox.Create(f);
+    list.Parent := f;
+    list.Font.Height := -S_(14);
+    list.SetBounds(S_(20), S_(40), S_(300), S_(180));
+    list.Items.Assign(names);
+    if (pick >= 0) and (pick < names.Count) then list.ItemIndex := pick
+    else if names.Count > 0 then list.ItemIndex := 0;
+    FlatButton(f, 'Show', S_(330), S_(40), S_(90), True, mrYes).Enabled := names.Count > 0;
+    FlatButton(f, 'Delete', S_(330), S_(82), S_(90), False, mrNo).Enabled := names.Count > 0;
+    FlatLabel(f, 'New, with the values ' + cells + ' has now', S_(20), S_(240));
+    eName := FlatField(f, S_(20), S_(266), S_(300));
+    eName.Text := name;
+    FlatButton(f, 'Add', S_(330), S_(266), S_(90), False, mrRetry);
+    FlatButton(f, 'Close', S_(330), S_(326), S_(90), False, mrCancel);
+    f.ActiveControl := eName;
+    case f.ShowModal of
+      mrYes: Result := 1;
+      mrNo: Result := 2;
+      mrRetry: Result := 3;
+    end;
+    pick := list.ItemIndex;
+    name := Trim(eName.Text);
   finally
     f.Free;
   end;

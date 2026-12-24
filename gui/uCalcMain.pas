@@ -28,7 +28,7 @@ type
           cmTabColor, cmProtect, cmUnprotect, cmGroup, cmUngroup, cmHideDetail, cmShowDetail,
           cmClearFormats, cmPasteValues,
           cmGridlines, cmPageBreak, cmNoPageBreak, cmInsertCopied, cmGoalSeek, cmSubtotals,
-          cmLink, cmOpenLink, cmRemoveLink, cmTracePrec, cmTraceDeps, cmTraceClear, cmPicture, cmFlashFill, cmSpelling, cmConsolidate, cmDataTable, cmSparklines, cmRemoveSparklines);
+          cmLink, cmOpenLink, cmRemoveLink, cmTracePrec, cmTraceDeps, cmTraceClear, cmPicture, cmFlashFill, cmSpelling, cmConsolidate, cmDataTable, cmScenarios, cmSparklines, cmRemoveSparklines);
 
   TAskSpelling = function(const word: string; suggestions: TStrings; out change: string): TSpellAnswer of object;
 
@@ -362,6 +362,7 @@ type
     procedure InsertCopied;
     procedure DoGoalSeek;
     procedure DoDataTable;
+    procedure DoScenarios;
     procedure DoTrace(precedents: Boolean);
     procedure ClearTrace;
     procedure DoInsertPicture;
@@ -471,6 +472,10 @@ type
     function CheckSpelling: string;
     { the selection made a data table; '' when made, else why not }
     function MakeDataTable(const rowCell, colCell: string): string;
+    { scenarios: the selected cells as they are now, under a name ('' when added, else why not); put one's values in }
+    function AddScenario(const title: string): string;
+    function ShowScenario(i: Integer): string;
+    procedure DeleteScenario(i: Integer);
     function AddSparklines(const data, at: string; kind: Integer; ends, negative: Boolean): string;
     function Consolidated(const refs: string; func: TConsFunc; byTop, byLeft: Boolean): string;
     function InsertPictureFile(const fn: string): string;
@@ -970,6 +975,7 @@ begin
   Item('Spelling...', cmSpelling, VK_F7);
   Item('Consolidate...', cmConsolidate);
   Item('Data Table...', cmDataTable);
+  Item('Scenarios...', cmScenarios);
   Item('Subtotals...', cmSubtotals);
   Item('Goal Seek...', cmGoalSeek);
   FMenu.AddSep;
@@ -4119,6 +4125,128 @@ begin
   Model.Changed;
   Touch;
   Result := '';
+end;
+
+function TMainForm.AddScenario(const title: string): string;
+var
+  sel: TRect;
+  list: TScenarioArray;
+  s: TScenario;
+  one: TScenarioCell;
+  cell: TCell;
+  r, c, i: Integer;
+  fs: TFormatSettings;
+  d: Double;
+begin
+  if title = '' then exit('Give the scenario a name.');
+  sel := Trimmed(FGrid.Selection);
+  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 32 then
+    exit('Select the cells that change, 32 at most (Excel''s limit).');
+  fs := DefaultFormatSettings;
+  fs.DecimalSeparator := '.';
+  s := Default(TScenario);
+  s.Name := title;
+  for r := sel.Top + 1 to sel.Bottom + 1 do
+    for c := sel.Left + 1 to sel.Right + 1 do
+    begin
+      cell := ActiveSheet.Find(r, c);
+      if (cell <> nil) and (cell.Formula <> nil) then
+        exit('A scenario holds values, not formulas: ' + GridColumnLetters(c - 1) + IntToStr(r) + ' has a formula.');
+      one.R := r;
+      one.C := c;
+      one.Value := '';
+      if (cell <> nil) and (cell.Raw <> '') then
+        if TryStrToFloat(cell.Raw, d, fs) then one.Value := cell.Raw
+        else if cell.Raw[1] in LabelPrefixes then one.Value := Copy(cell.Raw, 2, MaxInt)
+        else one.Value := cell.Raw;
+      Insert(one, s.Cells, Length(s.Cells));
+    end;
+  RememberAll('Add Scenario');
+  list := ActiveSheet.Layout.ScenarioList;
+  { one of the same name is replaced }
+  i := 0;
+  while (i <= High(list)) and not AnsiSameText(list[i].Name, name) do Inc(i);
+  if i > High(list) then SetLength(list, i + 1);
+  list[i] := s;
+  ActiveSheet.Layout.SetScenarioList(list);
+  Touch;
+  Result := '';
+end;
+
+function TMainForm.ShowScenario(i: Integer): string;
+var
+  list: TScenarioArray;
+  one: TScenarioCell;
+  d: Double;
+  fs: TFormatSettings;
+begin
+  list := ActiveSheet.Layout.ScenarioList;
+  if (i < 0) or (i > High(list)) then exit('There is no such scenario.');
+  if ActiveSheet.Layout.Protection <> '' then exit('The sheet is protected.');
+  fs := DefaultFormatSettings;
+  fs.DecimalSeparator := '.';
+  RememberAll('Show Scenario');
+  for one in list[i].Cells do
+    if one.Value = '' then ActiveSheet.Put(one.R, one.C, '')
+    else if TryStrToFloat(one.Value, d, fs) then ActiveSheet.Put(one.R, one.C, one.Value)
+    else ActiveSheet.Put(one.R, one.C, '''' + one.Value);
+  FCalc.RecalcChanged;
+  Model.Changed;
+  Touch;
+  UpdateBar;
+  Result := '';
+end;
+
+procedure TMainForm.DeleteScenario(i: Integer);
+var
+  list: TScenarioArray;
+begin
+  list := ActiveSheet.Layout.ScenarioList;
+  if (i < 0) or (i > High(list)) then exit;
+  RememberAll('Delete Scenario');
+  Delete(list, i, 1);
+  ActiveSheet.Layout.SetScenarioList(list);
+  Touch;
+end;
+
+procedure TMainForm.DoScenarios;
+var
+  names: TStringList;
+  s: TScenario;
+  pick: Integer;
+  title, msg, cells: string;
+  sel: TRect;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  names := TStringList.Create;
+  pick := 0;
+  title := '';
+  try
+    repeat
+      names.Clear;
+      for s in ActiveSheet.Layout.ScenarioList do names.Add(s.Name);
+      sel := Trimmed(FGrid.Selection);
+      cells := GridColumnLetters(sel.Left) + IntToStr(sel.Top + 1);
+      if (sel.Right > sel.Left) or (sel.Bottom > sel.Top) then
+        cells := cells + ':' + GridColumnLetters(sel.Right) + IntToStr(sel.Bottom + 1);
+      msg := '';
+      case ScenarioDialog(Self, names, cells, pick, title) of
+        1: msg := ShowScenario(pick);
+        2: DeleteScenario(pick);
+        3:
+          begin
+            msg := AddScenario(title);
+            if msg = '' then begin pick := names.IndexOf(title); title := ''; end;
+          end;
+      else
+        break;
+      end;
+      if msg <> '' then MessageForm(Self, 'Scenarios', msg, ['OK']);
+    until False;
+  finally
+    names.Free;
+  end;
+  FGrid.SetFocus;
 end;
 
 procedure TMainForm.DoDataTable;
@@ -8667,6 +8795,7 @@ begin
     cmSpelling: DoSpelling;
     cmConsolidate: DoConsolidate;
     cmDataTable: DoDataTable;
+    cmScenarios: DoScenarios;
     cmSparklines: DoSparklines;
     cmRemoveSparklines: DoRemoveSparklines;
     cmLink: EditLink;

@@ -268,6 +268,12 @@ Table...**: give the cell each set of values goes into. The answers follow when 
 select all its answers and press Delete. Tables made in Excel work, and are saved in `.xlsx` files as Excel's own; `.ods`
 keeps only the answers.
 
+## Scenarios
+
+A scenario is a named set of values for up to 32 cells, such as a best and a worst case. Select the cells, use
+**Data > Scenarios...**, type a name and press *Add*; *Show* puts a scenario's values back into its cells. They are Excel's
+own scenarios in `.xlsx` files; `.ods` does not keep them.
+
 ## Consolidate
 
 **Data > Consolidate...** brings several blocks, from any sheets, together at the cursor: their sum, count, average,

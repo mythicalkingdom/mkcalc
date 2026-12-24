@@ -488,6 +488,22 @@ begin
   Check(Shown(5) = '40', 'and Undo brings it back');
   while MainForm.Workbook.Count > k do MainForm.Run(cmUndo);
 
+  { scenarios: named sets of values }
+  k := MainForm.Workbook.Count;
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, '5'); Put(0, 1, 'low');
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Grid.SelectCell(0, 1, True);
+  Check(MainForm.AddScenario('Now') = '', 'a scenario is added');
+  Put(0, 0, '9'); Put(0, 1, 'high');
+  Check(MainForm.ShowScenario(0) = '', 'and shown');
+  Check(TSheetModel(MainForm.Grid.Model).Sheet.Find(1, 1).Raw = '5', 'its values are back');
+  MainForm.Run(cmUndo);
+  Check(TSheetModel(MainForm.Grid.Model).Sheet.Find(1, 1).Raw = '9', 'and Undo takes that back');
+  MainForm.DeleteScenario(0);
+  Check(TSheetModel(MainForm.Grid.Model).Sheet.Layout.ScenarioList = nil, 'deleted');
+  while MainForm.Workbook.Count > k do MainForm.Run(cmUndo);
+
   { a button of the sheet runs its macro when clicked }
   MainForm.Run(cmInsertSheet);
   book := MainForm.Workbook;
