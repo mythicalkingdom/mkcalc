@@ -5,3 +5,4 @@ backup/
 lib/
 *.res
 private-samples/
+sample-corpus/
