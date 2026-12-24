@@ -22,7 +22,8 @@ type
           cmColWidth, cmRowHeight, cmFitCols, cmFitRows, cmContextKey,
           cmInsertAsk, cmDeleteAsk, cmFormatCells, cmStrike, cmMerge, cmUnmerge,
           cmDecMore, cmDecLess, cmRemoveDups, cmTextColumns, cmGoTo, cmShowFormulas, cmPainter,
-          cmTabColor, cmProtect, cmUnprotect, cmGroup, cmUngroup, cmHideDetail, cmShowDetail);
+          cmTabColor, cmProtect, cmUnprotect, cmGroup, cmUngroup, cmHideDetail, cmShowDetail,
+          cmClearFormats, cmPasteValues);
 
   { a file that was read for its values only, because a formula names it and it is not open }
   TSourceBook = class
@@ -211,6 +212,7 @@ type
     procedure ToggleWrap;
     procedure UpdateMode;
     procedure Refuse(Sender: TObject);
+    procedure ClearFormats;
     procedure Folded(Sender: TObject);
     procedure NotProtected;
   public
@@ -790,6 +792,7 @@ begin
   Item('Paste', cmPaste, VK_V, [ssCtrl]);
   Item('Paste Special...', cmPasteSpecial, VK_V, [ssCtrl, ssShift]);
   Item('Clear', cmClear, VK_DELETE);
+  Item('Clear Formats', cmClearFormats);
   FMenu.AddSep;
   Item('Select All', cmSelectAll, VK_A, [ssCtrl]);
   FMenu.AddSep;
@@ -2971,6 +2974,7 @@ begin
   Item('Cut', cmCut, 'Ctrl+X');
   Item('Copy', cmCopy, 'Ctrl+C');
   Item('Paste', cmPaste, 'Ctrl+V');
+  Item('Paste Values', cmPasteValues);
   Item('Paste Special...', cmPasteSpecial, 'Ctrl+Shift+V');
   FContext.AddSep;
   case Area of
@@ -4511,6 +4515,30 @@ begin
   FUndo.MovedSheet('Move sheet', sh, From);
   RebuildSheets(To_);
   Touch;
+end;
+
+{ the selection goes back to the plain look; what the cells hold, and whether they are locked, stays }
+procedure TMainForm.ClearFormats;
+var
+  sel: TRect;
+  r, c: Integer;
+  st, plain: TCellStyle;
+begin
+  sel := Trimmed(FGrid.Selection, 1000);
+  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then Exit;
+  RememberSel('Clear Formats');
+  for r := sel.Top to sel.Bottom do
+    for c := sel.Left to sel.Right do
+    begin
+      st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
+      plain := DefaultCellStyle;
+      plain.Unlocked := st.Unlocked;
+      plain.HideFormula := st.HideFormula;
+      ActiveSheet.Layout.SetStyle(r + 1, c + 1, plain);
+    end;
+  Model.Changed;
+  Touch;
+  UpdateBar;
 end;
 
 procedure TMainForm.Folded(Sender: TObject);
@@ -6996,7 +7024,7 @@ begin
   { formats and the shape of a protected sheet stay as they are }
   if (Cmd in [cmBold, cmItalic, cmUnderline, cmStrike, cmFormatCells, cmMerge, cmUnmerge, cmPainter, cmInsertRow, cmInsertCol,
     cmDeleteRow, cmDeleteCol, cmSort, cmSortAsc, cmSortDesc, cmHideRows, cmHideCols, cmUnhide, cmColWidth, cmRowHeight,
-    cmFitCols, cmFitRows, cmCondFormat, cmValidation, cmNote, cmTable, cmChart, cmPivot, cmGroup, cmUngroup, cmTextColumns,
+    cmFitCols, cmFitRows, cmCondFormat, cmClearFormats, cmValidation, cmNote, cmTable, cmChart, cmPivot, cmGroup, cmUngroup, cmTextColumns,
     cmRemoveDups]) and (Model <> nil) and ActiveSheet.Layout.IsProtected then
   begin
     Refuse(nil);
@@ -7120,6 +7148,8 @@ begin
     cmCopy: CopySelection(False);
     cmPaste: PasteClipboard;
     cmPasteSpecial: PasteSpecial;
+    cmPasteValues: PasteSpecialWith(pwValues, False);
+    cmClearFormats: ClearFormats;
     cmClear: ClearSelection;
     cmSelectAll: FGrid.SelectAll;
     cmInsertRow, cmInsertCol, cmDeleteRow, cmDeleteCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft: InsertDelete(Cmd);
@@ -7195,7 +7225,7 @@ begin
         MessageDlg(AppName_, 'The colours change the next time the program starts.', mtInformation, [mbOK], 0);
       end;
   end;
-  if (Cmd in [cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight, cmFreeze, cmUnfreeze, cmWrap, cmBorderBox, cmBorderNone, cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtMoney, cmFmtDate, cmFmtTime, cmCopy, cmPaste, cmPasteSpecial, cmCut, cmClear]) and not FGrid.Editing then FGrid.SetFocus;
+  if (Cmd in [cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight, cmFreeze, cmUnfreeze, cmWrap, cmBorderBox, cmBorderNone, cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtMoney, cmFmtDate, cmFmtTime, cmCopy, cmPaste, cmPasteSpecial, cmPasteValues, cmClearFormats, cmCut, cmClear]) and not FGrid.Editing then FGrid.SetFocus;
   except
     on EAbort do ;      { refused: the message is on the status bar }
   end;

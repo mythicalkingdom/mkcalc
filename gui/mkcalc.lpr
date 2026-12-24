@@ -930,6 +930,15 @@ begin
   MainForm.GroupLines(False);
   Check(lay.GroupLevel(True, 1) = 0, 'and Ungroup ends it');
 
+  MainForm.Grid.SelectCell(3, 0);
+  MainForm.Run(cmBold);
+  MainForm.Run(cmClearFormats);
+  Check(not MainForm.Workbook[MainForm.CurrentSheet].Layout.StyleOf(4, 1).Bold and (At(3, 0) <> ''), 'Clear Formats keeps what is in the cell');
+  MainForm.Run(cmCopy);
+  MainForm.Grid.SelectCell(3, 2);
+  MainForm.Run(cmPasteValues);
+  Check((At(3, 2) = At(3, 0)) and (MainForm.Grid.Model.EditText(3, 2)[1] <> '='), 'Paste Values pastes the number, not the formula');
+
   MainForm.Run(cmInsertSheet);
   Put(0, 0, 'second');
   MainForm.SheetMoved(nil, MainForm.CurrentSheet, 0);
