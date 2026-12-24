@@ -64,6 +64,8 @@ type
     function ObjectClick(i: Integer): Boolean; override;
     { the button that object i is, or -1 }
     function ButtonOf(i: Integer): Integer;
+    procedure DrawControl(k: Integer; B: TBGRABitmap; const rc: TRect; scale: Double);
+    function ClickedValue(k: Integer; out value: Integer): Boolean;
     { the parts of a text that was formatted in parts }
     procedure RichInto(r, c: Integer; var st: TGridCellStyle);
     procedure SparkInto(const d: TSparkline; var st: TGridCellStyle);
@@ -94,7 +96,7 @@ function EditTextOf(sh: TSheet; r, c: Integer): string;
 
 implementation
 
-uses uArray, uTable, uFilter, uEditOps, Math, uLimits, uFormula, uCsv, uValidate, uTheme, uPictures, uChartPaint, uNumFmt, uProtect;
+uses uControls, uArray, uTable, uFilter, uEditOps, Math, uLimits, uFormula, uCsv, uValidate, uTheme, uPictures, uChartPaint, uNumFmt, uProtect;
 
 function EditTextOf(sh: TSheet; r, c: Integer): string;
 var
@@ -165,6 +167,10 @@ end;
 function TSheetModel.ObjectClick(i: Integer): Boolean;
 begin
   Result := (ButtonOf(i) >= 0) and Assigned(FOnButton);
+  { a group box and a label do nothing by themselves: a click selects them }
+  if Result then
+    with FSheet.Layout.ButtonList[ButtonOf(i)] do
+      Result := not (Kind in [ctGroup, ctLabel]) or (Macro <> '');
   if Result then FOnButton(Self, ButtonOf(i));
 end;
 
@@ -255,10 +261,247 @@ begin
   if Assigned(FOnEdited) then FOnEdited(Self);
 end;
 
+{ the first entry a list box shows: the chosen one is in view }
+function ListTop(value, count, shown: Integer): Integer;
+begin
+  Result := Max(0, Min(value - shown, count - shown));
+end;
+
+{ a form control as it is drawn }
+procedure TSheetModel.DrawControl(k: Integer; B: TBGRABitmap; const rc: TRect; scale: Double);
+var
+  list: TFormButtonArray;
+  c: TFormButton;
+  value, i, h, top, shown, side, y, len, at_: Integer;
+  items: TStringList;
+  ts: TTextStyle;
+  box: TRect;
+  edge, ink, face: TBGRAPixel;
+
+  function P(v: Integer): Integer;
+  begin
+    Result := Round(v * scale);
+  end;
+
+  procedure Text_(const s: string; const r: TRect; align: TAlignment; colour: TBGRAPixel);
+  begin
+    ts.Alignment := align;
+    B.ClipRect := r;
+    B.TextRect(r, r.Left, r.Top, s, ts, colour);
+    B.NoClip;
+  end;
+
+  { a small triangle pointing 0 up, 1 down, 2 left, 3 right in the middle of r }
+  procedure Arrow(const r: TRect; way: Integer);
+  var
+    cx, cy, d: Single;
+  begin
+    cx := (r.Left + r.Right) / 2;
+    cy := (r.Top + r.Bottom) / 2;
+    d := 4 * scale;
+    case way of
+      0: B.FillPolyAntialias([PointF(cx - d, cy + d / 2), PointF(cx + d, cy + d / 2), PointF(cx, cy - d / 2)], ink);
+      1: B.FillPolyAntialias([PointF(cx - d, cy - d / 2), PointF(cx + d, cy - d / 2), PointF(cx, cy + d / 2)], ink);
+      2: B.FillPolyAntialias([PointF(cx + d / 2, cy - d), PointF(cx + d / 2, cy + d), PointF(cx - d / 2, cy)], ink);
+      3: B.FillPolyAntialias([PointF(cx - d / 2, cy - d), PointF(cx - d / 2, cy + d), PointF(cx + d / 2, cy)], ink);
+    end;
+  end;
+
+  procedure Key(const r: TRect; way: Integer);
+  begin
+    B.FillRect(r.Left, r.Top, r.Right, r.Bottom, face, dmSet);
+    B.Rectangle(r.Left, r.Top, r.Right, r.Bottom, edge, dmSet);
+    Arrow(r, way);
+  end;
+
+begin
+  list := FSheet.Layout.ButtonList;
+  c := list[k];
+  edge := BGRA(150, 150, 150);
+  ink := BGRA(34, 34, 34);
+  face := BGRA(228, 228, 228);
+  B.FontName := Screen.SystemFont.Name;
+  if (B.FontName = '') or (B.FontName = 'default') then B.FontName := 'Sans';
+  B.FontHeight := Round(13 * scale);
+  ts := Default(TTextStyle);
+  ts.Layout := tlCenter;
+  ts.Clipping := True;
+  value := ControlValue(FSheet, FCalc, list, k);
+  h := rc.Bottom - rc.Top;
+  case c.Kind of
+    ctCheck, ctOption:
+      begin
+        y := (rc.Top + rc.Bottom) div 2;
+        box := Rect(rc.Left + P(2), y - P(7), rc.Left + P(16), y + P(7));
+        if c.Kind = ctCheck then
+        begin
+          B.FillRect(box.Left, box.Top, box.Right, box.Bottom, BGRAWhite, dmSet);
+          B.Rectangle(box.Left, box.Top, box.Right, box.Bottom, edge, dmSet);
+          if value = 1 then
+            B.DrawPolyLineAntialias([PointF(box.Left + P(3), y), PointF(box.Left + P(6), y + P(3)), PointF(box.Right - P(3), y - P(4))], ink, 2 * scale)
+          else if value = 2 then B.FillRect(box.Left + P(3), box.Top + P(3), box.Right - P(3), box.Bottom - P(3), edge, dmSet);
+        end
+        else
+        begin
+          B.FillEllipseAntialias(box.Left + P(7), y, P(7), P(7), BGRAWhite);
+          B.EllipseAntialias(box.Left + P(7), y, P(7), P(7), edge, scale);
+          if value = 1 then B.FillEllipseAntialias(box.Left + P(7), y, P(4), P(4), ink);
+        end;
+        Text_(c.Caption, Rect(box.Right + P(5), rc.Top, rc.Right, rc.Bottom), taLeftJustify, ink);
+      end;
+    ctGroup:
+      begin
+        y := rc.Top + P(8);
+        B.Rectangle(rc.Left, y, rc.Right, rc.Bottom, edge, dmSet);
+        len := B.TextSize(c.Caption).cx;
+        if c.Caption <> '' then
+        begin
+          B.FillRect(rc.Left + P(8), rc.Top, rc.Left + P(16) + len, rc.Top + P(17), BGRAWhite, dmSet);
+          Text_(c.Caption, Rect(rc.Left + P(12), rc.Top, rc.Right, rc.Top + P(17)), taLeftJustify, ink);
+        end;
+      end;
+    ctLabel: Text_(c.Caption, rc, taLeftJustify, ink);
+    ctDrop, ctList:
+      begin
+        items := TStringList.Create;
+        try
+          ControlItems(FSheet, FCalc, c, items);
+          B.FillRect(rc.Left, rc.Top, rc.Right, rc.Bottom, BGRAWhite, dmSet);
+          B.Rectangle(rc.Left, rc.Top, rc.Right, rc.Bottom, edge, dmSet);
+          side := P(18);
+          if c.Kind = ctDrop then
+          begin
+            if (value >= 1) and (value <= items.Count) then
+              Text_(items[value - 1], Rect(rc.Left + P(5), rc.Top, rc.Right - side, rc.Bottom), taLeftJustify, ink);
+            Key(Rect(rc.Right - side, rc.Top, rc.Right, rc.Bottom), 1);
+          end
+          else
+          begin
+            shown := Max(1, h div P(18));
+            top := ListTop(value, items.Count, shown);
+            if items.Count <= shown then side := 0;
+            for i := top to Min(items.Count, top + shown) - 1 do
+            begin
+              box := Rect(rc.Left + 1, rc.Top + 1 + (i - top) * P(18), rc.Right - side - 1, rc.Top + 1 + (i - top + 1) * P(18));
+              box.Bottom := Min(box.Bottom, rc.Bottom - 1);
+              if i = value - 1 then B.FillRect(box.Left, box.Top, box.Right, box.Bottom, BGRA(0, 120, 212), dmSet);
+              Inc(box.Left, P(4));
+              if i = value - 1 then Text_(items[i], box, taLeftJustify, BGRAWhite) else Text_(items[i], box, taLeftJustify, ink);
+            end;
+            if side > 0 then
+            begin
+              Key(Rect(rc.Right - side, rc.Top, rc.Right, rc.Top + h div 2), 0);
+              Key(Rect(rc.Right - side, rc.Top + h div 2, rc.Right, rc.Bottom), 1);
+            end;
+          end;
+        finally
+          items.Free;
+        end;
+      end;
+    ctSpin:
+      if rc.Right - rc.Left <= h then
+      begin
+        Key(Rect(rc.Left, rc.Top, rc.Right, rc.Top + h div 2), 0);
+        Key(Rect(rc.Left, rc.Top + h div 2, rc.Right, rc.Bottom), 1);
+      end
+      else
+      begin
+        Key(Rect(rc.Left, rc.Top, (rc.Left + rc.Right) div 2, rc.Bottom), 2);
+        Key(Rect((rc.Left + rc.Right) div 2, rc.Top, rc.Right, rc.Bottom), 3);
+      end;
+    ctScroll:
+      begin
+        B.FillRect(rc.Left, rc.Top, rc.Right, rc.Bottom, BGRA(244, 244, 244), dmSet);
+        B.Rectangle(rc.Left, rc.Top, rc.Right, rc.Bottom, edge, dmSet);
+        if rc.Right - rc.Left > h then
+        begin
+          side := h;
+          Key(Rect(rc.Left, rc.Top, rc.Left + side, rc.Bottom), 2);
+          Key(Rect(rc.Right - side, rc.Top, rc.Right, rc.Bottom), 3);
+          len := rc.Right - rc.Left - 3 * side;
+          at_ := rc.Left + side + Round(len * (Max(c.Min, Min(c.Max, value)) - c.Min) / Max(1, c.Max - c.Min));
+          if len >= 0 then B.FillRect(at_ + 1, rc.Top + 2, at_ + side - 1, rc.Bottom - 2, BGRA(176, 176, 176), dmSet);
+        end
+        else
+        begin
+          side := rc.Right - rc.Left;
+          Key(Rect(rc.Left, rc.Top, rc.Right, rc.Top + side), 0);
+          Key(Rect(rc.Left, rc.Bottom - side, rc.Right, rc.Bottom), 1);
+          len := h - 3 * side;
+          at_ := rc.Top + side + Round(len * (Max(c.Min, Min(c.Max, value)) - c.Min) / Max(1, c.Max - c.Min));
+          if len >= 0 then B.FillRect(rc.Left + 2, at_ + 1, rc.Right - 2, at_ + side - 1, BGRA(176, 176, 176), dmSet);
+        end;
+      end;
+  end;
+end;
+
+{ what a click at ClickX, ClickY makes control k's value; False when it changes nothing by itself (a drop-down
+  list, whose entry is chosen from a menu) }
+function TSheetModel.ClickedValue(k: Integer; out value: Integer): Boolean;
+var
+  list: TFormButtonArray;
+  c: TFormButton;
+  cur, shown, along, len, side, thumb, count: Integer;
+  across: Boolean;
+  items: TStringList;
+begin
+  list := FSheet.Layout.ButtonList;
+  c := list[k];
+  cur := ControlValue(FSheet, FCalc, list, k);
+  value := cur;
+  Result := True;
+  across := ClickW > ClickH;
+  if across then begin along := ClickX; len := ClickW; side := ClickH; end
+  else begin along := ClickY; len := ClickH; side := ClickW; end;
+  case c.Kind of
+    ctCheck: value := Ord(cur <> 1);
+    ctOption: value := 1;
+    ctSpin:
+      { up and right are more }
+      if (along * 2 < len) = across then value := cur - c.Step else value := cur + c.Step;
+    ctScroll:
+      begin
+        thumb := side + Round((len - 3 * side) * (Max(c.Min, Min(c.Max, cur)) - c.Min) / Max(1, c.Max - c.Min));
+        if along < side then value := cur - c.Step
+        else if along >= len - side then value := cur + c.Step
+        else if along < thumb then value := cur - c.Page
+        else if along >= thumb + side then value := cur + c.Page;
+      end;
+    ctList:
+      begin
+        items := TStringList.Create;
+        try
+          ControlItems(FSheet, FCalc, c, items);
+          count := items.Count;
+        finally
+          items.Free;
+        end;
+        { (at the screen's scale, as it was drawn) }
+        shown := Max(1, ClickH div S_(18));
+        if (count > shown) and (ClickX >= ClickW - S_(18)) then
+        begin
+          if ClickY * 2 < ClickH then value := Max(1, cur - 1) else value := Min(count, cur + 1);
+        end
+        else
+        begin
+          along := ListTop(cur, count, shown) + (ClickY - 1) div S_(18);
+          if along < count then value := along + 1;
+        end;
+      end;
+  else
+    Result := False;
+  end;
+end;
+
 procedure TSheetModel.DrawObject(i: Integer; B: TBGRABitmap; const rc: TRect; scale: Double);
 var
   ts: TTextStyle;
 begin
+  if (ButtonOf(i) >= 0) and (FSheet.Layout.ButtonList[ButtonOf(i)].Kind <> ctButton) then
+  begin
+    DrawControl(ButtonOf(i), B, rc, scale);
+    exit;
+  end;
   if ButtonOf(i) >= 0 then
   begin
     B.FillRect(rc.Left, rc.Top, rc.Right, rc.Bottom, BGRA(228, 228, 228), dmSet);

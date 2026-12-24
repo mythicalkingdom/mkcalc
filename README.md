@@ -255,6 +255,16 @@ only; check what it filled, and Undo takes it back.
 A cell of an Excel file with one word in bold, or in another colour, is shown that way (on one line: a wrapped cell is
 shown plain), and saved back to `.xlsx` with its parts as long as the text is not changed. It cannot be made in mkcalc.
 
+## Form controls
+
+The Insert menu puts check boxes, option buttons, drop-down and list boxes, spin buttons, scroll bars, group boxes, labels
+and buttons on a sheet. A control writes its **linked cell** and shows what that cell holds, so formulas can use it: a check
+box writes TRUE or FALSE, a group of option buttons the number of the one chosen, a list the number of its entry. Option
+buttons inside a group box form a group of their own. A control can also run a macro. Click a control to use it;
+right-click selects it, to drag or resize it, press Enter to change its settings, or Delete to remove it. A scroll bar is
+moved with its arrows and by clicking the bar, not by dragging the slider. Controls are kept in Excel files (not `.ods`)
+and are not printed.
+
 ## Passwords
 
 A password-protected `.xlsx` or `.xlsm` file asks for its password when it is opened, and is saved protected again.
@@ -357,7 +367,7 @@ file's title and author are not shown but are saved back. Comments (as cell note
 one comparison) are kept. Links, pictures, shapes, and names that are not cells are neither shown nor usable here, but are held while the file
 is open and written back when you save as XLSX (they move with rows and columns); saving as another format asks first.
 Macros are
-never run on their own; they are kept and written back when you save as `.xlsm` (buttons are kept, other form controls are not),
+never run on their own; they are kept and written back when you save as `.xlsm` (form controls are kept in any Excel file; ActiveX controls and user forms are not),
 and can be run with Helpers > Run Macro (see *Macros* below). See *Pivot tables* above for those.
 
 In formulas `DATE` takes the full year and `YEAR` gives it, as in Excel and LibreOffice.

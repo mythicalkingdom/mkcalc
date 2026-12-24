@@ -4,7 +4,7 @@ program mkcalc;
   mkcalc --selftest [--shot file.png]  drives the window and checks what it does (headless: xvfb-run). }
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  Interfaces, uOfficeCrypt, uTable, uTableDlg, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
+  Interfaces, uOfficeCrypt, uControls, uTable, uTableDlg, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
   uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFlat, uNumFmt, uComplete, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, uSpellDlg, uConsolidate, BGRABitmap, BGRABitmapTypes;
 
 procedure SnapForm(f: TForm; const name: string);
@@ -875,6 +875,88 @@ begin
   MainForm.PasswordAnswer := '';
   MainForm.Run(cmNew);
   DeleteFile(Dir + 'locked.xlsx');
+end;
+
+{ form controls: put on a sheet, clicked, their cells written, all undone and saved }
+procedure ControlChecks;
+var
+  sh: TSheet;
+  list: TFormButtonArray;
+  i: Integer;
+
+  procedure Make(kind: Integer; row: Integer; const link, source: string);
+  var
+    n: Integer;
+  begin
+    MainForm.Grid.SelectCell(row, 2);
+    MainForm.DoInsertControl(kind);
+    n := High(sh.Layout.ButtonList);
+    list := sh.Layout.ButtonList;
+    list[n].Link := link;
+    list[n].Source := source;
+    sh.Layout.SetButtonList(list);
+  end;
+
+  { a click at a share of the control's size }
+  procedure Click(k: Integer; fx, fy: Double);
+  var
+    model: TSheetModel;
+    value: Integer;
+    r, c, dx, dy, w, h: Integer;
+  begin
+    model := MainForm.Grid.Model as TSheetModel;
+    model.ObjectPlace(model.ObjectCount - Length(sh.Layout.ButtonList) + k, r, c, dx, dy, w, h);
+    model.ClickW := w; model.ClickH := h;
+    model.ClickX := Round(w * fx); model.ClickY := Round(h * fy);
+    if model.ClickedValue(k, value) then MainForm.UseControl(k, value);
+  end;
+
+  function Said(r, c: Integer): string;
+  begin
+    Said := MainForm.Grid.Model.CellText(r, c);
+  end;
+
+begin
+  MainForm.QueryNoAsk := True;
+  MainForm.Run(cmNew);
+  sh := MainForm.Workbook[MainForm.CurrentSheet];
+  Put(0, 6, 'Apple'); Put(1, 6, 'Pear'); Put(2, 6, 'Plum'); Put(3, 6, 'Fig'); Put(4, 6, 'Kiwi'); Put(5, 6, 'Lime');
+  Make(ctCheck, 0, '$A$1', '');
+  Make(ctOption, 2, '$A$2', '');
+  Make(ctOption, 4, '', '');
+  Make(ctSpin, 6, '$A$3', '');
+  Make(ctScroll, 10, '$A$4', '');
+  Make(ctList, 12, '$A$5', '$G$1:$G$6');
+  Make(ctDrop, 18, '$A$6', '$G$1:$G$6');
+  Check(Length(sh.Layout.ButtonList) = 7, 'seven controls');
+  Click(0, 0.1, 0.5);
+  Check(Said(0, 0) = 'TRUE', 'a check box ticked: ' + Said(0, 0));
+  Click(0, 0.1, 0.5);
+  Check(Said(0, 0) = 'FALSE', 'and cleared');
+  Click(2, 0.1, 0.5);
+  Check(Said(1, 0) = '2', 'the second option of the sheet: ' + Said(1, 0));
+  Click(3, 0.5, 0.2); Click(3, 0.5, 0.2); Click(3, 0.5, 0.8);
+  Check(Said(2, 0) = '1', 'a spinner up twice and down once: ' + Said(2, 0));
+  Click(4, 0.97, 0.5); Click(4, 0.8, 0.5);
+  Check(Said(3, 0) = '11', 'a scroll bar''s arrow and bar: ' + Said(3, 0));
+  Click(5, 0.3, 0.3);
+  Check(Said(4, 0) = '2', 'a list''s second entry: ' + Said(4, 0));
+  MainForm.UseControl(6, 3);
+  Check(Said(5, 0) = '3', 'a drop-down''s entry: ' + Said(5, 0));
+  MainForm.Run(cmUndo);
+  Check((Said(5, 0) = '') and (sh.Layout.ButtonList[6].Value = 0), 'undone, cell and control');
+  Put(5, 0, '6');
+  i := MainForm.Grid.Model.ObjectCount - 1;
+  Check(ControlValue(sh, nil, sh.Layout.ButtonList, 6) = 6, 'a typed cell moves the control');
+  MainForm.Repaint;
+  MainForm.WriteFile(Dir + 'controls.xlsx');
+  MainForm.OpenUser(Dir + 'controls.xlsx');
+  sh := MainForm.Workbook[MainForm.CurrentSheet];
+  Check((Length(sh.Layout.ButtonList) = 7) and (sh.Layout.ButtonList[5].Source <> ''), 'saved and opened again');
+  Check(Said(3, 0) = '11', 'with their cells');
+  MainForm.QueryNoAsk := False;
+  MainForm.Run(cmNew);
+  DeleteFile(Dir + 'controls.xlsx');
 end;
 
 { merged areas, rules and notes go with copied and cut cells }
@@ -3257,6 +3339,7 @@ begin
     RecoveryChecks;
     PageSetupChecks;
     TableChecks;
+    ControlChecks;
     CarryChecks;
     ChooseChecks;
     CutChecks;

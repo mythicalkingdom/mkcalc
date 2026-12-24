@@ -6,8 +6,8 @@ interface
 
 uses
   uSpell, uSpellDlg, uConsolidate,
-  Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uProtect, uComplete, uDataTools, uLinkDlg, LCLIntf, uWhatIf, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
+  Classes, SysUtils, Graphics, Controls, Forms, Menus, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uProtect, uComplete, uDataTools, uLinkDlg, LCLIntf, uWhatIf, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, uControls, uControlDlg, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -15,7 +15,7 @@ const
 type
   TAreaList = array of TRect;
 
-  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmPassword, cmQuit,
+  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmPassword, cmQuit, cmCtlButton, cmCtlCheck, cmCtlOption, cmCtlDrop, cmCtlList, cmCtlSpin, cmCtlScroll, cmCtlGroup, cmCtlLabel,
           cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmTableSettings, cmValidation, cmNote, cmChart, cmTable, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
@@ -118,6 +118,8 @@ type
     FEdits, FKept: Integer;                    { changes made, and how many the recovery copies hold }
     FRecoveryNos: Integer;
     FQueryNoAsk: Boolean;          { the self test: no questions before a query runs or replaces cells }
+    FControlMenu: TPopupMenu;     { the entries of a drop-down control }
+    FControlAt: Integer;
     FPasswordAnswer: string;       { the self test: what is typed when a password is asked for }
     FLeftOut: string;              { what the Excel file just opened holds that was not read }
     FQueryCancel: Boolean;
@@ -264,6 +266,8 @@ type
     procedure RememberAll(const what: string);
     procedure DoRunMacro;
     procedure ButtonPressed(Sender: TObject; index: Integer);
+    procedure ControlEntry(Sender: TObject);
+    procedure EditControl(index: Integer);
     procedure RunButton(index: PtrInt);
     procedure ShowMacroSheet(Sender: TObject);
   public
@@ -451,6 +455,9 @@ type
     property PasswordAnswer: string read FPasswordAnswer write FPasswordAnswer;
     { File > Password: what protects the workbook when it is saved as an Excel file; '' takes it off }
     procedure DoPassword;
+    { form controls: gives one a value (writing its cell), or puts a new one at the selection }
+    procedure UseControl(index, value: Integer);
+    procedure DoInsertControl(kind: Integer);
     property LeftOutNote: string read FLeftOut;
     property LastQueryError: string read FQueryError;
     procedure StartWindow(const fn: string);
@@ -919,6 +926,15 @@ begin
   Item('Cells, Shifting Right', cmInsertRight);
   Item('Sheet', cmInsertSheet);
   Item('Chart...', cmChart);
+  Item('Check Box...', cmCtlCheck);
+  Item('Option Button...', cmCtlOption);
+  Item('Drop-Down List...', cmCtlDrop);
+  Item('List Box...', cmCtlList);
+  Item('Spin Button...', cmCtlSpin);
+  Item('Scroll Bar...', cmCtlScroll);
+  Item('Group Box...', cmCtlGroup);
+  Item('Label...', cmCtlLabel);
+  Item('Button...', cmCtlButton);
   Item('Picture...', cmPicture);
   Item('Sparklines...', cmSparklines);
   Item('Remove Sparklines', cmRemoveSparklines);
@@ -5246,7 +5262,7 @@ var
 begin
   if FGrid.SelectedObject >= 0 then
   begin
-    if Model.ButtonOf(FGrid.SelectedObject) >= 0 then begin FStatus.RightText := 'A button cannot be copied here'; exit; end;
+    if Model.ButtonOf(FGrid.SelectedObject) >= 0 then begin FStatus.RightText := 'A form control cannot be copied'; exit; end;
     CopyOneChart(FGrid.SelectedObject, cut);
     Exit;
   end;
@@ -6155,8 +6171,113 @@ end;
 
 { a button of the sheet was clicked: its macro runs.  The run waits until the mouse is done with. }
 procedure TMainForm.ButtonPressed(Sender: TObject; index: Integer);
+var
+  list: TFormButtonArray;
+  value, i: Integer;
+  items: TStringList;
+  item: TMenuItem;
+  at_: TPoint;
 begin
-  Application.QueueAsyncCall(@RunButton, index);
+  list := ActiveSheet.Layout.ButtonList;
+  if (index < 0) or (index > High(list)) then exit;
+  if list[index].Kind in [ctButton, ctGroup, ctLabel] then
+  begin
+    Application.QueueAsyncCall(@RunButton, index);
+    exit;
+  end;
+  if list[index].Kind = ctDrop then
+  begin
+    FreeAndNil(FControlMenu);
+    FControlMenu := TPopupMenu.Create(Self);
+    FControlAt := index;
+    items := TStringList.Create;
+    try
+      ControlItems(ActiveSheet, FCalc, list[index], items);
+      for i := 0 to Min(items.Count, 60) - 1 do
+      begin
+        item := TMenuItem.Create(FControlMenu);
+        if items[i] = '' then item.Caption := ' ' else item.Caption := StringReplace(items[i], '&', '&&', [rfReplaceAll]);
+        item.Tag := i + 1;
+        item.Checked := i + 1 = ControlValue(ActiveSheet, FCalc, list, index);
+        item.OnClick := @ControlEntry;
+        FControlMenu.Items.Add(item);
+      end;
+    finally
+      items.Free;
+    end;
+    at_ := Mouse.CursorPos;
+    if FControlMenu.Items.Count > 0 then FControlMenu.PopUp(at_.X, at_.Y);
+    exit;
+  end;
+  if Model.ClickedValue(index, value) then UseControl(index, value);
+end;
+
+procedure TMainForm.ControlEntry(Sender: TObject);
+begin
+  UseControl(FControlAt, TMenuItem(Sender).Tag);
+end;
+
+procedure TMainForm.UseControl(index, value: Integer);
+var
+  list: TFormButtonArray;
+  write: TControlWrite;
+begin
+  list := ActiveSheet.Layout.ButtonList;
+  if (index < 0) or (index > High(list)) then exit;
+  if FGrid.Editing then FGrid.CommitEdit;
+  SetControlValue(ActiveSheet, FCalc, list, index, value, write);
+  if (write.Sheet <> nil) and write.Sheet.Layout.IsProtected and CellLocked(write.Sheet, write.R, write.C) then
+  begin
+    FStatus.RightText := 'The linked cell is locked';
+    exit;
+  end;
+  { one step to undo: the control and its cell }
+  if FUndo <> nil then
+  begin
+    FUndo.RememberAll('Use control', ActiveSheet);
+    if (write.Sheet <> nil) and (write.Sheet <> ActiveSheet) then
+      FUndo.RememberAlso('Use control', write.Sheet, NormRange(write.R, write.C, write.R, write.C));
+  end;
+  ActiveSheet.Layout.SetButtonList(list);
+  if write.Sheet <> nil then
+  begin
+    write.Sheet.Put(write.R, write.C, write.Text);
+    FCalc.RecalcChanged;
+  end;
+  Model.Changed;
+  Touch;
+  if list[index].Macro <> '' then Application.QueueAsyncCall(@RunButton, index);
+end;
+
+{ a new control at the selection, after its window }
+procedure TMainForm.DoInsertControl(kind: Integer);
+const
+  Sizes: array[ctButton..ctLabel, 0..1] of Integer = ((90, 26), (130, 20), (130, 20), (130, 22), (130, 74), (20, 40),
+    (150, 18), (160, 100), (110, 20));
+var
+  b: TFormButton;
+  g: TRect;
+  n: Integer;
+  before: TNotifyEvent;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  g := FGrid.Selection;
+  b := Default(TFormButton);
+  b.Kind := kind;
+  b.Max := 100; b.Step := 1; b.Page := 10;
+  if kind in [ctButton, ctCheck, ctOption, ctGroup, ctLabel] then b.Caption := ControlTitles[kind];
+  if (not FQueryNoAsk) and not ControlDialog(Self, b, True) then exit;
+  RememberAll('Insert control');
+  ActiveSheet.Layout.AddButton(b);
+  n := Model.ObjectCount - 1;
+  { (placed without a step of its own to undo) }
+  before := Model.OnBeforeObject;
+  Model.OnBeforeObject := nil;
+  Model.SetObjectPlace(n, g.Top, g.Left, 2, 1, S_(Sizes[kind, 0]), S_(Sizes[kind, 1]));
+  Model.OnBeforeObject := before;
+  Model.Changed;
+  Touch;
+  FGrid.SelectedObject := n;
 end;
 
 procedure TMainForm.RunButton(index: PtrInt);
@@ -8238,11 +8359,33 @@ begin
   Touch;
 end;
 
+procedure TMainForm.EditControl(index: Integer);
+var
+  list: TFormButtonArray;
+  b: TFormButton;
+begin
+  list := ActiveSheet.Layout.ButtonList;
+  b := list[index];
+  if not ControlDialog(Self, b, False) then exit;
+  RememberAll('Change control');
+  list[index] := b;
+  ActiveSheet.Layout.SetButtonList(list);
+  Model.Changed;
+  Touch;
+  FGrid.SetFocus;
+end;
+
 procedure TMainForm.EditChart(Sender: TObject; Index: Integer);
 var
   d: TChartDef;
 begin
-  if Index >= ActiveSheet.Layout.ChartCount then exit;       { a picture or a button has nothing to set }
+  if Model.ButtonOf(Index) >= 0 then
+  begin
+    EditControl(Model.ButtonOf(Index));
+    FGrid.SelectedObject := Index;
+    exit;
+  end;
+  if Index >= ActiveSheet.Layout.ChartCount then exit;       { a picture has nothing to set }
   d := ActiveSheet.Layout.Chart(Index);
   if ChartDialog(Self, FBook, ActiveSheet, d, False) then
   begin
@@ -8262,7 +8405,7 @@ var
 begin
   if Model.ButtonOf(Index) >= 0 then
   begin
-    RememberAll('Delete button');
+    RememberAll('Delete control');
     list := ActiveSheet.Layout.ButtonList;
     Delete(list, Model.ButtonOf(Index), 1);
     FGrid.SelectedObject := -1;
@@ -8898,7 +9041,8 @@ var
   i: Integer;
 begin
   Result := Length(book.KeptNames) > 0;
-  for i := 0 to book.Count - 1 do Result := Result or (Length(book[i].Layout.Kept) > 0);
+  for i := 0 to book.Count - 1 do
+    Result := Result or (Length(book[i].Layout.Kept) > 0) or (Length(book[i].Layout.ButtonList) > 0);
 end;
 
 function HasTables(book: TWorkbook): Boolean;
@@ -8933,7 +9077,7 @@ begin
      (MessageDlg('Save', 'Only .ods and .xlsx files keep pivot tables. In this kind of file their cells are saved, but they can no ' +
        'longer be refreshed.' + LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
   if (ext <> '.xlsx') and (ext <> '.xlsm') and HoldsForExcel(FBook) and (not FQueryNoAsk) and
-     (MessageDlg('Save', 'The Excel file this came from holds things mkcalc can only write back to .xlsx (links, pictures or names that are not cells); ' +
+     (MessageDlg('Save', 'The Excel file this came from holds things mkcalc can only write back to .xlsx (links, pictures, form controls or names that are not cells); ' +
        'saved as this kind of file they are lost.' + LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
   if (ext <> '.xlsx') and (ext <> '.xlsm') and HasTables(FBook) and (not FQueryNoAsk) and
      (MessageDlg('Save', 'This workbook has Excel tables, which only .xlsx keeps. Saved as this kind of file, formulas are written ' +
@@ -9261,6 +9405,7 @@ begin
     cmHelperInput: DoHelperInput;
     cmNote: DoNote;
     cmChart: DoInsertChart;
+    cmCtlButton..cmCtlLabel: DoInsertControl(ctButton + Ord(cmd) - Ord(cmCtlButton));
     cmTable: DoMakeTable;
     cmTableSettings: DoTableSettings;
     cmPivot: DoPivot;
