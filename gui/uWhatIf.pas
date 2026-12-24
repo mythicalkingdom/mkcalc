@@ -32,6 +32,9 @@ function ConsolidateDialog(Owner: TComponent; var refs: string; var func: TConsF
 
 function DataTableDialog(Owner: TComponent; var rowCell, colCell: string): Boolean;
 
+{ how wide each group of a pivot field is to be; days: spans of days, else ranges of numbers, with where they start }
+function GroupSizeDialog(Owner: TComponent; days: Boolean; var start, size: string): Boolean;
+
 const
   SubtotalNames: array[0..4] of record Name: string; Code: Integer end = (
     (Name: 'Sum'; Code: 9), (Name: 'Count'; Code: 3), (Name: 'Average'; Code: 1), (Name: 'Largest'; Code: 4),
@@ -347,6 +350,40 @@ begin
     if f.ShowModal <> mrOk then Exit;
     rowCell := Trim(eRow.Text);
     colCell := Trim(eCol.Text);
+    Result := True;
+  finally
+    f.Free;
+  end;
+end;
+
+function GroupSizeDialog(Owner: TComponent; days: Boolean; var start, size: string): Boolean;
+var
+  f: TAskWindow;
+  eStart, eSize: TEdit;
+  y: Integer;
+begin
+  Result := False;
+  f := NewAsk(Owner, 'Group', S_(360), S_(170));
+  try
+    y := 16;
+    eStart := nil;
+    if not days then
+    begin
+      FlatLabel(f, 'Start at', S_(20), S_(y + 6));
+      eStart := FlatField(f, S_(180), S_(y), S_(160));
+      eStart.Text := start;
+      Inc(y, 44);
+    end;
+    if days then FlatLabel(f, 'Days in each group', S_(20), S_(y + 6))
+    else FlatLabel(f, 'Width of each group', S_(20), S_(y + 6));
+    eSize := FlatField(f, S_(180), S_(y), S_(160));
+    eSize.Text := size;
+    FlatButton(f, 'OK', S_(144), S_(120), S_(90), True, mrOk);
+    FlatButton(f, 'Cancel', S_(250), S_(120), S_(90), False, mrCancel);
+    f.ActiveControl := eSize;
+    if f.ShowModal <> mrOk then Exit;
+    if eStart <> nil then start := Trim(eStart.Text);
+    size := Trim(eSize.Text);
     Result := True;
   finally
     f.Free;

@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Math, Forms, Controls, StdCtrls, ExtCtrls, Grids, CheckLst, Dialogs, uTheme, uFlat,
-  uSheet, uWorkbook, uStyles, uPivot, uNumFmt;
+  uSheet, uWorkbook, uStyles, uPivot, uNumFmt, uWhatIf;
 
 { def is the table to start with (home: the sheet it is on, or the one the window was opened from).  True with def
   changed when OK was pressed; newSheet: it goes on a sheet of its own (not offered when editing). }
@@ -19,6 +19,11 @@ function PivotParseRange(book: TWorkbook; home: Integer; const s: string; out sh
 implementation
 
 uses uLimits, uFormula, uFilter;
+
+const
+  { the choices after the date ways }
+  SpanDays = 7;
+  SpanNumbers = 8;
 
 const
   Rows_ = 0;
@@ -83,6 +88,7 @@ type
     procedure RowPicked(Sender: TObject);
     procedure ColPicked(Sender: TObject);
     procedure DatesPicked(Sender: TObject);
+    function AskSpan(const base: string; days: Boolean; out spanned: string): Boolean;
     procedure ShowDates;
     procedure Done(Sender: TObject);
   end;
@@ -352,6 +358,8 @@ begin
         ppQuarter: q := True;
         ppMonth: m := True;
       end;
+  if PivotPart(list[i]) = ppDays then begin CDates.ItemIndex := SpanDays; exit; end;
+  if PivotPart(list[i]) = ppRange then begin CDates.ItemIndex := SpanNumbers; exit; end;
   for k := 0 to High(DateWays) do
     if (DateWays[k].Y = y) and (DateWays[k].Q = q) and (DateWays[k].M = m) then CDates.ItemIndex := k;
 end;
@@ -370,11 +378,40 @@ begin
   ShowDates;
 end;
 
+{ asks how wide the groups are to be; the field as grouped in name }
+function TPivotForm.AskSpan(const base: string; days: Boolean; out spanned: string): Boolean;
+var
+  low, high, from, wide: Double;
+  start, size: string;
+begin
+  Result := False;
+  spanned := '';
+  if not PivotBounds(Book.ById(Def.SourceSheet), Def, base, low, high) then exit;
+  { a round width that makes about ten groups }
+  wide := 1;
+  if high > low then wide := Power(10, Floor(Log10(high - low) - 0.5));
+  if wide <= 0 then wide := 1;
+  if days then size := '7' else size := FloatToStr(wide);
+  if days then start := '' else start := FloatToStr(Floor(low / wide) * wide);
+  if not GroupSizeDialog(Self, days, start, size) then exit;
+  if not TryStrToFloat(size, wide) or (wide <= 0) or (days and (wide <> Floor(wide))) then
+  begin
+    if days then Msg.Caption := 'The number of days has to be a whole number above zero.'
+    else Msg.Caption := 'The width has to be a number above zero.';
+    exit;
+  end;
+  if days then from := Floor(low)
+  else if not TryStrToFloat(start, from) then begin Msg.Caption := 'Start at needs a number.'; exit; end;
+  if (high - from) / wide > 1000 then begin Msg.Caption := 'That would be more than a thousand groups.'; exit; end;
+  if days then spanned := PivotRanged(base, ppDays, from, wide) else spanned := PivotRanged(base, ppRange, from, wide);
+  Result := True;
+end;
+
 procedure TPivotForm.DatesPicked(Sender: TObject);
 var
   i, k, at, n: Integer;
   list, out_: array of string;
-  base: string;
+  base, spanned: string;
 
   procedure Put(const s: string);
   begin
@@ -393,11 +430,22 @@ begin
     exit;
   end;
   base := PivotBase(list[i]);
-  if (k > 0) and not PivotHasDates(Book.ById(Def.SourceSheet), Def, base) then
+  if (k > 0) and (k <> SpanNumbers) and not PivotHasDates(Book.ById(Def.SourceSheet), Def, base) then
   begin
     Msg.Caption := '"' + base + '" does not hold dates.';
     CDates.ItemIndex := 0;
     exit;
+  end;
+  spanned := '';
+  if (k = SpanDays) or (k = SpanNumbers) then
+  begin
+    if (k = SpanNumbers) and not PivotHasNumbers(Book.ById(Def.SourceSheet), Def, base) then
+    begin
+      Msg.Caption := '"' + base + '" does not hold numbers.';
+      CDates.ItemIndex := 0;
+      exit;
+    end;
+    if not AskSpan(base, k = SpanDays, spanned) then begin ShowDates; exit; end;
   end;
   { the field's entries give way to those of the parts chosen, where the first of them stood }
   out_ := nil;
@@ -407,10 +455,14 @@ begin
     begin
       if at >= 0 then continue;
       at := Length(out_);
-      if DateWays[k].Y then Put(PivotGrouped(base, ppYear));
-      if DateWays[k].Q then Put(PivotGrouped(base, ppQuarter));
-      if DateWays[k].M then Put(PivotGrouped(base, ppMonth));
+      if k <= High(DateWays) then
+      begin
+        if DateWays[k].Y then Put(PivotGrouped(base, ppYear));
+        if DateWays[k].Q then Put(PivotGrouped(base, ppQuarter));
+        if DateWays[k].M then Put(PivotGrouped(base, ppMonth));
+      end;
       if k = 0 then Put(base);
+      if spanned <> '' then Put(spanned);
     end
     else Put(list[n]);
   if Axis = Rows_ then
@@ -871,11 +923,13 @@ begin
     f.CFunc.ItemIndex := 0;
     f.CFunc.OnSelect := @f.FuncPicked;
 
-    FlatLabel(f, 'Dates', S_(540), S_(400));
+    FlatLabel(f, 'Group', S_(540), S_(400));
     f.CDates := TFlatCombo.Create(f);
     f.CDates.Parent := f;
     f.CDates.SetBounds(S_(596), S_(394), S_(164), S_(32));
     for k := 0 to High(DateWays) do f.CDates.Items.Add(DateWays[k].Cap);
+    f.CDates.Items.Add('Spans of days...');
+    f.CDates.Items.Add('Number ranges...');
     f.CDates.ItemIndex := 0;
     f.CDates.OnSelect := @f.DatesPicked;
     FlatLabel(f, 'Show value', S_(20), S_(486));

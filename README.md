@@ -285,8 +285,10 @@ left out (both go by the first value).
 contains, between and so on), or by what they total (greater than, between, the largest or smallest so many). A value
 filter on an inner field judges its items within each outer item, and the grand total is that of what is shown.
 
-A field of dates in *Rows* or *Columns* can be grouped with the **Dates** box: by years, quarters, months, or years with
-quarters or months under them. Months alone put the January of every year together. The grouping is kept in .ods and
+A field of dates in *Rows* or *Columns* can be grouped with the **Group** box: by years, quarters, months, or years with
+quarters or months under them. Months alone put the January of every year together. The same box
+groups dates into spans of so many days (7 for weeks, counted from the first date), and numbers into ranges of a width you
+give (a number on the line between two ranges goes into the higher). The grouping is kept in .ods and
 .xlsx and Excel shows it; LibreOffice shows the figures but drops the grouping, so refreshing there lists every date. It is made of ordinary cells, so formulas and charts can use them.
 
 *Show value* turns a value into its share of the grand total, of its row's total or of its column's total.
