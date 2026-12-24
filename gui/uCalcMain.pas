@@ -2845,7 +2845,9 @@ var
   a: TSheetTransfer;
   sh, made, blank: TSheet;
   source, target: TDocState;
-  i, from, shown, lost: Integer;
+  i, j, k, n, x, from, shown, lost: Integer;
+  held: TFollowStep;
+  oldName: string;
   across: Boolean;
   back, here: TNewTexts;
   e: TExternalSheet;
@@ -2864,6 +2866,7 @@ begin
   if FGrid.Editing then FGrid.CommitEdit;
   from := FCurrent;
   sh := FBook[from];
+  oldName := FBook.Names[from];
   across := (dest <> FDoc);
   if across and not copying then
   begin
@@ -2955,6 +2958,51 @@ begin
     FUndo.DeleteSheet('Move sheet', sh);
     RebuildSheets(Min(from, FBook.Count - 1));
     GiveTexts(back);
+    { other open workbooks that read the sheet in the file it left now read it where it went.  What is changed in
+      them is held back, to be taken back by the Undo of this workbook. }
+    held := FPending;
+    FPending := nil;
+    if (target.FileName <> '') and (a.SrcFile <> '') then
+    begin
+      for k := 0 to FDocs.Count - 1 do
+      begin
+        if (TDocState(FDocs[k]) = source) or (TDocState(FDocs[k]) = target) then Continue;
+        SelectDocument(k);
+        n := 0;
+        for j := 0 to FBook.ExternalCount - 1 do
+        begin
+          e := FBook.Externals[j];
+          if SameText(e.Book, ExtractFileName(a.SrcFile)) and SameText(e.Sheet, oldName)
+            and ((e.Path = '') or SameText(e.Path, ExpandFileName(a.SrcFile))) then
+          begin
+            here := Retargeted(FBook, e.Id, '[' + ExtractFileName(target.FileName) + ']' + dstName, nil);
+            if Length(here) = 0 then Continue;
+            GiveTexts(here);
+            Inc(n, Length(here));
+            if FPending = nil then Continue;
+            if held = nil then held := FPending
+            else
+            begin
+              for x := 0 to High(FPending.Items) do
+              begin
+                SetLength(held.Items, Length(held.Items) + 1);
+                held.Items[High(held.Items)] := FPending.Items[x];
+              end;
+              FPending.Free;
+            end;
+            FPending := nil;
+          end;
+        end;
+        if n > 0 then
+        begin
+          FCalc.Recalc;
+          Touch;
+          Say(IntToStr(n) + ' formulas in ' + ExtractFileName(FFile) + ' now read the sheet where it went.');
+        end;
+      end;
+      SelectDocument(FDocs.IndexOf(Pointer(source)));
+    end;
+    FPending := held;
     KeepFollowed;
     FCalc.Recalc;
     Touch;

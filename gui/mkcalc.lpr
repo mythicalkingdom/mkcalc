@@ -1708,6 +1708,35 @@ begin
   MainForm.Workbook.Activate;
   s := MainForm.MoveSheetTo(1, 0, False);
   Check(Pos('never saved', s) = 0, 'a move into a saved workbook loses nothing: ' + s);
+
+  { a third open workbook that reads the sheet follows it too }
+  while MainForm.DocCount > 1 do MainForm.CloseDocument(MainForm.DocCount - 1);
+  MainForm.SingleDocument := True;
+  MainForm.Run(cmNew);
+  Put(0, 0, '3');
+  MainForm.Run(cmInsertSheet);
+  MainForm.RenameSheetTo('Rates');
+  Put(0, 0, '7');
+  Check(MainForm.WriteFile(Dir + 'from.ods'), 'the source saved');
+  MainForm.Run(cmNew);
+  Put(0, 0, '1');
+  Check(MainForm.WriteFile(Dir + 'to.ods'), 'the destination saved');
+  MainForm.Run(cmNew);
+  Put(0, 0, '=''[from.ods]Rates''.A1*10');
+  Check(MainForm.WriteFile(Dir + 'reader.ods'), 'the reader saved');
+  MainForm.SingleDocument := False;
+  MainForm.OpenUser(Dir + 'from.ods');
+  MainForm.OpenUser(Dir + 'to.ods');
+  Check(MainForm.DocCount = 3, 'three workbooks: ' + IntToStr(MainForm.DocCount));
+  MainForm.SelectDocument(1);
+  MainForm.SelectSheet(1);
+  s := MainForm.MoveSheetTo(2, 1, False);
+  MainForm.SelectDocument(0);
+  Check((Raw(0, 1, 1) = '=''[to.ods]Rates''.A1*10') and (Value(0, 0) = '70'), 'the third follows: ' + Raw(0, 1, 1) + ' ' + Value(0, 0));
+  MainForm.SelectDocument(1);
+  MainForm.Run(cmUndo);
+  MainForm.SelectDocument(0);
+  Check(Raw(0, 1, 1) = '=''[from.ods]Rates''.A1*10', 'and back with Undo: ' + Raw(0, 1, 1));
 end;
 
 procedure BookChecks;
