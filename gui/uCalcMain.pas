@@ -27,7 +27,7 @@ type
           cmTabColor, cmProtect, cmUnprotect, cmGroup, cmUngroup, cmHideDetail, cmShowDetail,
           cmClearFormats, cmPasteValues,
           cmGridlines, cmPageBreak, cmNoPageBreak, cmInsertCopied, cmGoalSeek, cmSubtotals,
-          cmLink, cmOpenLink, cmRemoveLink);
+          cmLink, cmOpenLink, cmRemoveLink, cmTracePrec, cmTraceDeps, cmTraceClear);
 
   { a file that was read for its values only, because a formula names it and it is not open }
   TSourceBook = class
@@ -128,6 +128,10 @@ type
     FSortRange: TRange;
     FFindForm: TFindForm;
     FBook: TWorkbook;
+    { the cell whose arrows are showing, and how many steps out they go }
+    FTraceSheet: TSheet;
+    FTraceR, FTraceC, FTraceDepth: Integer;
+    FTraceBack: Boolean;
     FCalc: TCalc;
     FModels: TList;
     FCurrent: Integer;
@@ -347,6 +351,8 @@ type
     procedure PasteInternal;
     procedure InsertCopied;
     procedure DoGoalSeek;
+    procedure DoTrace(precedents: Boolean);
+    procedure ClearTrace;
     function LinkHere: Integer;
     procedure EditLink;
     function GoToPlace(const place: string): Boolean;
@@ -491,7 +497,7 @@ type
 
 implementation
 
-uses Process, StrUtils, uFill, uLimits, uCsv, uOds, uXlsx, uNumFmt;
+uses Process, uTrace, StrUtils, uFill, uLimits, uCsv, uOds, uXlsx, uNumFmt;
 
 const
   FontSizes: array[0..15] of Integer = (8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72);
@@ -924,6 +930,11 @@ begin
   Item('Text to Columns...', cmTextColumns);
   Item('Subtotals...', cmSubtotals);
   Item('Goal Seek...', cmGoalSeek);
+  FMenu.AddSep;
+  Item('Trace Precedents', cmTracePrec, VK_OEM_4, [ssCtrl]);
+  Item('Trace Dependents', cmTraceDeps, VK_OEM_6, [ssCtrl]);
+  Item('Remove Arrows', cmTraceClear);
+  FMenu.AddSep;
   Item('Show All Rows', cmShowAllRows);
   FMenu.AddSep;
   Item('Hide Rows', cmHideRows);
@@ -2505,6 +2516,7 @@ end;
 procedure TMainForm.SelectSheet(i: Integer);
 begin
   if (i < 0) or (i >= FModels.Count) then Exit;
+  if i <> FCurrent then ClearTrace;
   FCurrent := i;
   FGrid.Model := TGridModel(FModels[i]);
   if FTabs.Index <> i then FTabs.Index := i;
@@ -3833,6 +3845,132 @@ begin
   UpdateBar;
 end;
 
+procedure TMainForm.ClearTrace;
+begin
+  FTraceDepth := 0;
+  FTraceSheet := nil;
+  if FGrid <> nil then FGrid.SetArrows([]);
+end;
+
+{ arrows from the cells a formula reads (precedents) or to the formulas that read a cell.  Asked again for the
+  same cell they go one step further, as in Excel.  What is on another sheet cannot be drawn: the status bar names it. }
+procedure TMainForm.DoTrace(precedents: Boolean);
+const
+  Most = 300;
+var
+  sheet: TSheet;
+  r, c, level, i, k, n: Integer;
+  arrows: array of TGridArrow;
+  front, next_: array of TPoint;
+  seen: TStringList;
+  got: TTracedAreas;
+  away: string;
+
+  procedure Arrow(r1, c1, r2, c2, atR, atC: Integer);
+  begin
+    if n >= Most then exit;
+    SetLength(arrows, n + 1);
+    arrows[n].R1 := r1 - 1; arrows[n].C1 := c1 - 1; arrows[n].R2 := r2 - 1; arrows[n].C2 := c2 - 1;
+    arrows[n].Row := atR - 1; arrows[n].Col := atC - 1;
+    Inc(n);
+  end;
+
+  procedure Away_(const a: TTracedArea);
+  var
+    s: string;
+  begin
+    s := FBook.Names[FBook.IndexOf(a.Sheet)] + '!' + CellAddress(a.R1 - 1, a.C1 - 1);
+    if (a.R2 <> a.R1) or (a.C2 <> a.C1) then s := s + ':' + CellAddress(a.R2 - 1, a.C2 - 1);
+    if (Pos(s, away) = 0) and (Length(away) < 160) then
+    begin
+      if away <> '' then away := away + ', ';
+      away := away + s;
+    end;
+  end;
+
+  { a cell whose own arrows come next }
+  procedure Later(atR, atC: Integer);
+  begin
+    if (seen.IndexOf(Format('%d,%d', [atR, atC])) >= 0) or (Length(next_) >= Most) then exit;
+    seen.Add(Format('%d,%d', [atR, atC]));
+    SetLength(next_, Length(next_) + 1);
+    next_[High(next_)] := Point(atC, atR);
+  end;
+
+  { the formulas inside a block, to be followed from there }
+  procedure Inside(const a: TTracedArea);
+  var
+    y, x: Integer;
+    cell: TCell;
+  begin
+    if Int64(a.R2 - a.R1 + 1) * (a.C2 - a.C1 + 1) > 2000 then exit;
+    for y := a.R1 to a.R2 do
+      for x := a.C1 to a.C2 do
+      begin
+        cell := sheet.Find(y, x);
+        if (cell <> nil) and (cell.Formula <> nil) then Later(y, x);
+      end;
+  end;
+
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  sheet := ActiveSheet;
+  r := FGrid.Row + 1;
+  c := FGrid.Col + 1;
+  if (FTraceSheet = sheet) and (FTraceR = r) and (FTraceC = c) and (FTraceBack = precedents) then Inc(FTraceDepth)
+  else FTraceDepth := 1;
+  FTraceSheet := sheet;
+  FTraceR := r;
+  FTraceC := c;
+  FTraceBack := precedents;
+  arrows := nil;
+  n := 0;
+  away := '';
+  seen := TStringList.Create;
+  try
+    SetLength(front, 1);
+    front[0] := Point(c, r);
+    seen.Add(Format('%d,%d', [r, c]));
+    for level := 1 to FTraceDepth do
+    begin
+      next_ := nil;
+      for i := 0 to High(front) do
+      begin
+        if precedents then got := TracePrecedents(FBook, sheet, front[i].Y, front[i].X)
+        else got := TraceDependents(FBook, sheet, front[i].Y, front[i].X, Most);
+        for k := 0 to High(got) do
+          if got[k].Sheet <> sheet then Away_(got[k])
+          else if precedents then
+          begin
+            Arrow(got[k].R1, got[k].C1, got[k].R2, got[k].C2, front[i].Y, front[i].X);
+            Inside(got[k]);
+          end
+          else
+          begin
+            Arrow(front[i].Y, front[i].X, front[i].Y, front[i].X, got[k].R1, got[k].C1);
+            Later(got[k].R1, got[k].C1);
+          end;
+      end;
+      front := next_;
+      if Length(front) = 0 then break;
+    end;
+  finally
+    seen.Free;
+  end;
+  FGrid.SetArrows(arrows);
+  if (n = 0) and (away = '') then
+  begin
+    if precedents then FStatus.RightText := 'This cell reads no other cells'
+    else FStatus.RightText := 'No formula reads this cell';
+  end
+  else if away <> '' then
+  begin
+    if precedents then FStatus.RightText := 'Also reads ' + away
+    else FStatus.RightText := 'Also read by ' + away;
+  end
+  else FStatus.RightText := '';
+end;
+
 procedure TMainForm.DoGoalSeek;
 var
   setCell, target, changeCell, msg: string;
@@ -4140,6 +4278,7 @@ end;
 
 procedure TMainForm.SheetEdited(Sender: TObject);
 begin
+  ClearTrace;
   WrapIfBroken;
   ReadTyped;
   Touch;
@@ -7762,6 +7901,9 @@ begin
     cmClearFormats: ClearFormats;
     cmInsertCopied: InsertCopied;
     cmGoalSeek: DoGoalSeek;
+    cmTracePrec: DoTrace(True);
+    cmTraceDeps: DoTrace(False);
+    cmTraceClear: ClearTrace;
     cmLink: EditLink;
     cmOpenLink: FollowLink;
     cmRemoveLink: RemoveLink;

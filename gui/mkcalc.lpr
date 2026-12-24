@@ -1024,6 +1024,22 @@ begin
   MainForm.Grid.SelectCell(2, 0);
   Check(MainForm.LinkAddress = 'http://example.com', 'and back with Undo');
 
+  { tracing what feeds what }
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, '1'); Put(1, 0, '2'); Put(2, 0, '=A1+A2'); Put(0, 2, '=A3*2'); Put(1, 2, '=SUM(A1:A2)+A3');
+  MainForm.Grid.SelectCell(2, 0);
+  MainForm.Run(cmTracePrec);
+  Check(MainForm.Grid.ArrowCount = 2, 'precedents of A3: ' + IntToStr(MainForm.Grid.ArrowCount));
+  MainForm.Run(cmTraceDeps);
+  Check(MainForm.Grid.ArrowCount = 2, 'dependents of A3: ' + IntToStr(MainForm.Grid.ArrowCount));
+  MainForm.Grid.SelectCell(0, 2);
+  MainForm.Run(cmTracePrec);
+  Check(MainForm.Grid.ArrowCount = 1, 'one step: ' + IntToStr(MainForm.Grid.ArrowCount));
+  MainForm.Run(cmTracePrec);
+  Check(MainForm.Grid.ArrowCount = 3, 'asked again, a step further: ' + IntToStr(MainForm.Grid.ArrowCount));
+  MainForm.Run(cmTraceClear);
+  Check(MainForm.Grid.ArrowCount = 0, 'arrows removed');
+
   { goal seek and subtotals }
   MainForm.Run(cmInsertSheet);
   Put(0, 0, '10'); Put(1, 0, '=A1*A1+A1'); Put(2, 0, 'x');
