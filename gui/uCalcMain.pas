@@ -21,7 +21,7 @@ type
           cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmBorderMenu, cmWrap, cmFunction, cmRunMacro,
           cmColWidth, cmRowHeight, cmFitCols, cmFitRows, cmContextKey,
           cmInsertAsk, cmDeleteAsk, cmFormatCells, cmStrike, cmMerge, cmUnmerge,
-          cmDecMore, cmDecLess, cmRemoveDups, cmTextColumns, cmGoTo, cmShowFormulas);
+          cmDecMore, cmDecLess, cmRemoveDups, cmTextColumns, cmGoTo, cmShowFormulas, cmPainter);
 
   { a file that was read for its values only, because a formula names it and it is not open }
   TSourceBook = class
@@ -69,6 +69,8 @@ type
     FName, FFx: TEdit;
     FContext: TFlatContextMenu;
     FShowFormulas: Boolean;
+    FPainting: Boolean;              { the format painter is waiting for where to paint }
+    FPaint: array of array of TCellStyle;
     FTyped: string;                  { what was in the cell editor at the last look, for completing from the column }
     FComplete: TCompleter;
     FCompleteFor: TCustomEdit;
@@ -281,6 +283,9 @@ type
     procedure TabRename(Sender: TObject; Index: Integer);
     procedure TabAdd(Sender: TObject);
     procedure ContextAtCell;
+    procedure PasteWidths;
+    procedure GridPicked(Sender: TObject);
+    procedure StartPainting;
     procedure CompleteFromColumn;
     procedure AskShift(deleting: Boolean);
     procedure FillFontList;
@@ -396,6 +401,8 @@ type
     procedure SetSizes(columns: Boolean; size: Double);
     { puts onto the selection what differs between the two styles; the rest of each cell's style stays }
     procedure ApplyChanged(const was, now: TCellStyle);
+    procedure GridMove(Sender: TObject; const Src: TRect; toR, toC: Integer; copying: Boolean);
+    procedure PaintSelection;
     { merge: merges the selection and centres it (unmerges instead when it has merged cells already); asks before contents
       would be lost, when ask }
     procedure MergeCells(merge, ask: Boolean);
@@ -521,6 +528,8 @@ begin
   FGrid.OnEditState := @EditState;
   FGrid.OnSizeBegin := @SizeBegin;
   FGrid.OnContext := @GridContext;
+  FGrid.OnMove := @GridMove;
+  FGrid.OnPicked := @GridPicked;
   FContext := TFlatContextMenu.Create(Self);
   FContext.OnCommand := @MenuCommand;
   FGrid.FillHandle := True;
@@ -650,6 +659,7 @@ begin
   FBar.Height := S_(32);
   FBar.BevelOuter := bvNone;
   FBar.Color := Theme.Panel;
+  AddButton(FBar, 'Paint', 'Format painter: select what looks right, click here, then select what should look like it', cmPainter, S_(1030), S_(52));
   AddButton(FBar, 'Merge', 'Merge and centre the selected cells, or unmerge', cmMerge, S_(874), S_(60));
   AddButton(FBar, '.0+', 'One decimal place more', cmDecMore, S_(940), S_(40));
   AddButton(FBar, '.0-', 'One decimal place fewer', cmDecLess, S_(984), S_(40));
@@ -819,6 +829,7 @@ begin
   FMenu.AddSep;
   Item('Cells...', cmFormatCells, VK_1, [ssCtrl]);
   Item('Strikethrough', cmStrike, VK_5, [ssCtrl]);
+  Item('Copy Format (Painter)', cmPainter);
   Item('Merge and Centre', cmMerge);
   Item('Unmerge Cells', cmUnmerge);
   Item('More Decimal Places', cmDecMore);
@@ -890,6 +901,13 @@ var
   cmd: Integer;
 begin
   if (Key = VK_ESCAPE) and FlatPopupOpen then begin CloseFlatPopups; Key := 0; Exit; end;
+  if (Key = VK_ESCAPE) and FPainting then
+  begin
+    FPainting := False;
+    FStatus.RightText := '';
+    Key := 0;
+    Exit;
+  end;
   if FContext.Visible and FContext.HandleKey(Key) then begin Key := 0; Exit; end;
   if (ActiveControl = FGrid) and not FGrid.Editing and SheetKeys(Key, Shift) then begin Key := 0; Exit; end;
   { the menu key, or Shift+F10: the right-click menu of the cell }
@@ -3017,6 +3035,117 @@ begin
   ed.SelLength := Length(UTF8Decode(s)) - ed.SelStart;
 end;
 
+{ ---------------------------------------------------------------- the format painter }
+
+procedure TMainForm.StartPainting;
+var
+  sel: TRect;
+  r, c, h, w: Integer;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  sel := Trimmed(FGrid.Selection);
+  h := Min(sel.Bottom - sel.Top + 1, 1000);
+  w := Min(sel.Right - sel.Left + 1, 100);
+  SetLength(FPaint, h, w);
+  for r := 0 to h - 1 do
+    for c := 0 to w - 1 do FPaint[r][c] := ActiveSheet.Layout.StyleOf(sel.Top + r + 1, sel.Left + c + 1);
+  FPainting := True;
+  FStatus.RightText := 'Now select where the format is to go (Escape: not after all)';
+  if FGrid.CanFocus then FGrid.SetFocus;
+end;
+
+procedure TMainForm.GridPicked(Sender: TObject);
+begin
+  if FPainting then PaintSelection;
+end;
+
+{ the remembered looks over the selection; one cell selected takes the whole shape remembered, and a bigger selection
+  repeats it }
+procedure TMainForm.PaintSelection;
+var
+  sel: TRect;
+  r, c, h, w: Integer;
+begin
+  if not FPainting then Exit;
+  FPainting := False;
+  h := Length(FPaint);
+  w := Length(FPaint[0]);
+  sel := Trimmed(FGrid.Selection, 1000);
+  if (sel.Top = sel.Bottom) and (sel.Left = sel.Right) then
+  begin
+    sel.Bottom := Min(sel.Top + h - 1, MaxRow - 1);
+    sel.Right := Min(sel.Left + w - 1, MaxCol - 1);
+  end;
+  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then
+  begin
+    FStatus.RightText := 'That is too many cells to paint in one go';
+    Exit;
+  end;
+  Remember('Paint format', sel.Top, sel.Left, sel.Bottom, sel.Right);
+  for r := sel.Top to sel.Bottom do
+    for c := sel.Left to sel.Right do
+      ActiveSheet.Layout.SetStyle(r + 1, c + 1, FPaint[(r - sel.Top) mod h][(c - sel.Left) mod w]);
+  FGrid.SelectCell(sel.Top, sel.Left);
+  FGrid.SelectCell(sel.Bottom, sel.Right, True);
+  FStatus.RightText := '';
+  Model.Changed;
+  Touch;
+  UpdateBar;
+end;
+
+{ ---------------------------------------------------------------- dragging cells }
+
+{ a block dragged by its edge moves as Cut and Paste would (formulas follow), or with Ctrl is copied; the clipboard stays
+  as it was }
+procedure TMainForm.GridMove(Sender: TObject; const Src: TRect; toR, toC: Integer; copying: Boolean);
+var
+  keptText, keptClip: string;
+  keptSheet: TSheet;
+  keptRange: TRange;
+  keptCut: Boolean;
+  keptDoc: TObject;
+  r, c: Integer;
+  full: Boolean;
+begin
+  full := False;
+  for r := toR to toR + Src.Bottom - Src.Top do
+    for c := toC to toC + Src.Right - Src.Left do
+      if ((r < Src.Top) or (r > Src.Bottom) or (c < Src.Left) or (c > Src.Right) or copying) and (Model.EditText(r, c) <> '') then full := True;
+  if full and (MessageDlg('mkcalc', 'The cells there already hold something. Replace it?', mtConfirmation, [mbOK, mbCancel], 0) <> mrOk) then Exit;
+  keptClip := Clipboard.AsText;
+  keptText := FClipText; keptSheet := FClipSheet; keptRange := FClipRange; keptCut := FClipCut; keptDoc := FClipDoc;
+  try
+    FGrid.SelectCell(Src.Top, Src.Left);
+    FGrid.SelectCell(Src.Bottom, Src.Right, True);
+    CopySelection(not copying);
+    FGrid.SelectCell(toR, toC);
+    PasteClipboard;
+    FGrid.SelectCell(toR, toC);
+    FGrid.SelectCell(toR + Src.Bottom - Src.Top, toC + Src.Right - Src.Left, True);
+  finally
+    FClipText := keptText; FClipSheet := keptSheet; FClipRange := keptRange; FClipCut := keptCut; FClipDoc := keptDoc;
+    Clipboard.AsText := keptClip;
+  end;
+end;
+
+{ Paste Special > Column widths: the columns from here on get the widths of those copied }
+procedure TMainForm.PasteWidths;
+var
+  book: TWorkbook;
+  fn: string;
+  i, c: Integer;
+begin
+  if not ClipBook(book, fn) then begin FStatus.RightText := 'Copy some cells first'; Exit; end;
+  if FUndo <> nil then FUndo.RememberSizes('Paste column widths', ActiveSheet);
+  c := FGrid.Col + 1;
+  for i := 0 to FClipRange.C2 - FClipRange.C1 do
+    if c + i <= MaxCol then
+      if FClipSheet.Layout.ColWidthIsSet(FClipRange.C1 + i) then ActiveSheet.Layout.SetColWidth(c + i, FClipSheet.Layout.ColWidth(FClipRange.C1 + i))
+      else ActiveSheet.Layout.SetColWidth(c + i, 0);
+  Model.Changed;
+  Touch;
+end;
+
 { the menu key: the menu of the selection, under the active cell }
 procedure TMainForm.ContextAtCell;
 var
@@ -3955,6 +4084,11 @@ var
   carry: TCarry;
 begin
   r := FGrid.Row + 1;
+  if what = pwWidths then
+  begin
+    PasteWidths;
+    Exit;
+  end;
   if ClipElsewhere then
   begin
     { a cut counts as a copy here too }
@@ -6646,6 +6780,7 @@ begin
     cmInsertAsk: AskShift(False);
     cmFormatCells: AskFormat;
     cmStrike: ToggleStrike;
+    cmPainter: StartPainting;
     cmRemoveDups: DoRemoveDuplicates;
     cmGoTo:
       begin

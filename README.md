@@ -55,6 +55,11 @@ A double click on a sheet tab renames it and the + after the last tab adds a she
 entries above and below when only one begins that way. Ctrl+G goes to the name box (an address, a range or a name), Ctrl+` shows
 formulas instead of results, Ctrl+Shift+L switches the AutoFilter, and Ctrl+Shift+1, 4 and 5 give thousands, currency and percent.
 
+## Moving and repeating looks
+
+Drag the selection by its edge to move it (formulas that use the cells follow), or with Ctrl to copy it. The Paint button is the
+format painter: select what looks right, click it, then select where that look should go. Paste Special can paste column widths.
+
 ## Build
 
     git clone --recurse-submodules <this repo>

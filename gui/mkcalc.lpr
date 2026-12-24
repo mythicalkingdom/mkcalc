@@ -988,6 +988,44 @@ begin
   MainForm.Run(cmNew);
 end;
 
+procedure DragChecks;
+var
+  sh: TSheet;
+
+  function T(r, c: Integer): string;
+  begin
+    Result := MainForm.Grid.Model.EditText(r, c);
+  end;
+
+begin
+  MainForm.Run(cmNew);
+  sh := MainForm.Workbook[MainForm.CurrentSheet];
+  Put(0, 0, '1'); Put(1, 0, '2'); Put(0, 2, '=A1+A2');
+  Clipboard.AsText := 'kept';
+  MainForm.GridMove(nil, Rect(0, 0, 0, 1), 4, 1, False);
+  Check((T(0, 0) = '') and (T(4, 1) = '1') and (T(5, 1) = '2') and (T(0, 2) = '=B5+B6'), 'dragging cells moves them and formulas follow');
+  Check(Clipboard.AsText = 'kept', 'without touching the clipboard');
+  MainForm.GridMove(nil, Rect(1, 4, 1, 5), 4, 3, True);
+  Check((T(4, 1) = '1') and (T(4, 3) = '1') and (T(5, 3) = '2'), 'with Ctrl they are copied');
+  MainForm.Run(cmUndo);
+  Check(T(4, 3) = '', 'and can be undone');
+  MainForm.Grid.SelectCell(0, 0);
+  Put(0, 0, 'x');
+  MainForm.Run(cmBold);
+  MainForm.Run(cmPainter);
+  MainForm.Grid.SelectCell(2, 2);
+  MainForm.Grid.SelectCell(3, 3, True);
+  MainForm.PaintSelection;
+  Check(sh.Layout.StyleOf(3, 3).Bold and sh.Layout.StyleOf(4, 4).Bold and (not sh.Layout.StyleOf(5, 5).Bold), 'the format painter paints');
+  MainForm.SetSizes(True, 20);
+  MainForm.Grid.SelectCell(0, 2);
+  MainForm.Run(cmCopy);
+  MainForm.Grid.SelectCell(0, 7);
+  MainForm.PasteSpecialWith(pwWidths, False);
+  Check(Abs(sh.Layout.ColWidth(8) - sh.Layout.ColWidth(3)) < 0.01, 'column widths can be pasted');
+  MainForm.Run(cmNew);
+end;
+
 procedure MenuChecks;
 var
   sh: TSheet;
@@ -2623,6 +2661,7 @@ begin
     ChooseChecks;
     CutChecks;
     MenuChecks;
+    DragChecks;
     SmallChecks;
     DataToolChecks;
     KeyChecks;

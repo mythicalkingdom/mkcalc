@@ -8,7 +8,7 @@ uses
   Classes, SysUtils, Forms, Controls, StdCtrls, LCLType, uTheme, uFlat;
 
 type
-  TPasteWhat = (pwAll, pwValues, pwFormulas, pwFormats);
+  TPasteWhat = (pwAll, pwValues, pwFormulas, pwFormats, pwWidths);
 
 function PasteSpecialDialog(Owner: TComponent; out What: TPasteWhat; out Transpose: Boolean): Boolean;
 
@@ -40,6 +40,7 @@ begin
     cw.Items.Add('Values only (formulas become their results)');
     cw.Items.Add('Formulas and values, without the looks');
     cw.Items.Add('Looks only (formats, no contents)');
+    cw.Items.Add('Column widths only');
     cw.ItemIndex := 0;
     ct := TCheckBox.Create(f);
     ct.Parent := f;
