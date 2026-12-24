@@ -390,7 +390,8 @@ removes it, and Copy, Cut, Paste and Undo work on it. Pictures of Excel files ar
 Insert > Chart... makes a chart from a block of cells: column, bar, line, area, pie, scatter, column and line, doughnut,
 radar, bubble or stock. It floats on the sheet, follows its
 cells, prints, and is saved in ODS and XLSX. Each series can have its own colour, a trend line or a right-hand axis, and
-charts can be copied and pasted. See docs/CHARTS.md.
+charts can be copied and pasted; pasted into another workbook a chart takes a copy of its figures along, on a sheet
+named Chart Data. See docs/CHARTS.md.
 
 ## Not there yet
 

@@ -156,6 +156,8 @@ type
     FClipDoc: TObject;           { the workbook (TDocState) it was copied in }
     FChartClip: TChartDef;       { a copied chart }
     FHasChartClip: Boolean;
+    FChartBook: TWorkbook;        { the workbook the chart was copied in (only compared, never read) }
+    FChartData: TChartCopy;       { and its figures, for pasting into another }
     procedure ParkDocument;
     procedure FetchDocument(i: Integer);
     procedure ShowDocument;
@@ -2252,6 +2254,7 @@ begin
   FreeSources(d.Sources);
   d.Undo.Free;
   d.Calc.Free;
+  if FChartBook = d.Book then FChartBook := nil;
   d.Book.Free;
   d_name := d.FileName;
   DropRecovery(d);
@@ -2420,7 +2423,6 @@ procedure TMainForm.NewDocument;
 var
   book: TWorkbook;
 begin
-  FHasChartClip := False;
   book := TWorkbook.Create;
   book.Add('Sheet1');
   SetDocument(book, '');
@@ -2551,7 +2553,7 @@ procedure TMainForm.SetDocument(book: TWorkbook; const fileName: string);
 var
   i: Integer;
 begin
-  FHasChartClip := False;      { its cells are those of the book that goes }
+  if FChartBook = FBook then FChartBook := nil;
   if (FRecovery <> nil) and (FDoc < FDocs.Count) then
   begin
     DropRecovery(TDocState(FDocs[FDoc]));
@@ -7962,6 +7964,8 @@ begin
   FPicClip := Default(TKeptItem);
   d := ActiveSheet.Layout.Chart(Index);
   FChartClip := CopyChart(d);
+  FChartData := TakeChartData(FBook, ActiveSheet, d);
+  FChartBook := FBook;
   FHasChartClip := True;
   FClipSheet := nil;
   w := Round(ChartPx(d.W));
@@ -7988,6 +7992,8 @@ var
   d: TChartDef;
   i: Integer;
   other: TChartDef;
+  sh: TSheet;
+  dataName: string;
 begin
   if FPicClip.Xml <> '' then
   begin
@@ -8006,6 +8012,24 @@ begin
   begin
     d.Row := FGrid.Row + 1; d.Col := FGrid.Col + 1;
     d.DX := 0; d.DY := 0;
+  end;
+  { in another workbook the chart gets a copy of its figures, on a sheet of their own }
+  if FBook <> FChartBook then
+  begin
+    dataName := 'Chart Data';
+    i := 1;
+    while FBook.Find(dataName) <> nil do
+    begin
+      Inc(i);
+      dataName := 'Chart Data ' + IntToStr(i);
+    end;
+    sh := FBook.Add(dataName);
+    if sh = nil then Exit;
+    PutChartData(sh, d, FChartData);
+    FUndo.AddedSheet('Paste chart data', sh);
+    RebuildSheets(FCurrent);
+    FCalc.Recalc;
+    FStatus.RightText := 'The chart''s figures are on the sheet ' + dataName;
   end;
   FUndo.RememberCharts('Paste chart', ActiveSheet);
   ActiveSheet.Layout.AddChart(d);
