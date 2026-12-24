@@ -23,7 +23,8 @@ type
           cmInsertAsk, cmDeleteAsk, cmFormatCells, cmStrike, cmMerge, cmUnmerge,
           cmDecMore, cmDecLess, cmRemoveDups, cmTextColumns, cmGoTo, cmShowFormulas, cmPainter,
           cmTabColor, cmProtect, cmUnprotect, cmGroup, cmUngroup, cmHideDetail, cmShowDetail,
-          cmClearFormats, cmPasteValues);
+          cmClearFormats, cmPasteValues,
+          cmGridlines, cmPageBreak, cmNoPageBreak);
 
   { a file that was read for its values only, because a formula names it and it is not open }
   TSourceBook = class
@@ -808,6 +809,8 @@ begin
   Item('Chart...', cmChart);
   Item('Pivot Table...', cmPivot);
   Item('Table', cmTable, VK_T, [ssCtrl]);
+  Item('Page Break', cmPageBreak);
+  Item('Remove Page Break', cmNoPageBreak);
   FMenu.AddSep;
   Item('AutoSum', cmAutoSum, VK_OEM_PLUS, [ssAlt]);
   Item('Date', cmInsertDate, VK_OEM_1, [ssCtrl]);
@@ -873,6 +876,7 @@ begin
   Item('Unfreeze', cmUnfreeze);
   FMenu.AddSep;
   Item('Show Formulas', cmShowFormulas, VK_OEM_3, [ssCtrl]);
+  Item('Gridlines', cmGridlines);
   Item('Dark Mode', cmDark);
   FMenu.AddMenu('Data', 'a');
   Item('Protect Sheet...', cmProtect);
@@ -2320,6 +2324,7 @@ end;
 
 procedure TMainForm.FillSheets;
 var
+  cur: Integer;
   i: Integer;
   m: TSheetModel;
 begin
@@ -2328,8 +2333,9 @@ begin
   FModels.Clear;
   for i := 0 to FBook.Count - 1 do
   begin
-    FBook[i].Layout.DefaultRowHeight := 15;
-    FBook[i].Layout.DefaultColWidth := 56;
+    { this program's cells are a little bigger than the engine's, unless the file says what size they are }
+    if Abs(FBook[i].Layout.DefaultRowHeight - 12.8) < 0.01 then FBook[i].Layout.DefaultRowHeight := 15;
+    if Abs(FBook[i].Layout.DefaultColWidth - 48) < 0.01 then FBook[i].Layout.DefaultColWidth := 56;
     m := TSheetModel.Create(FBook[i], FCalc);
     m.ShowFormulas := FShowFormulas;
     m.OnEdited := @SheetEdited;
@@ -2345,7 +2351,11 @@ begin
   end;
   FillTabs;
   FCurrent := -1;
-  SelectSheet(ShownNear(0));
+  { the sheet the file was saved on }
+  cur := 0;
+  for i := 0 to FBook.Count - 1 do
+    if FBook[i].Layout.ActiveTab then cur := i;
+  SelectSheet(ShownNear(cur));
 end;
 
 procedure TMainForm.FillTabs;
@@ -5246,6 +5256,10 @@ begin
         Insert(a, Result.Areas, Length(Result.Areas));
       end;
   Result.RepeatTop := lay.TitleRow1 - 1;
+  SetLength(Result.RowBreaks, Length(lay.RowBreaks));
+  for i := 0 to High(lay.RowBreaks) do Result.RowBreaks[i] := lay.RowBreaks[i] - 1;
+  SetLength(Result.ColBreaks, Length(lay.ColBreaks));
+  for i := 0 to High(lay.ColBreaks) do Result.ColBreaks[i] := lay.ColBreaks[i] - 1;
   Result.RepeatBottom := lay.TitleRow2 - 1;
   Result.RepeatLeft := lay.TitleCol1 - 1;
   Result.RepeatRight := lay.TitleCol2 - 1;
@@ -6802,6 +6816,7 @@ end;
 
 function TMainForm.WriteFile(const fn0: string): Boolean;
 var
+  k: Integer;
   fn, ext, path, temp: string;
   txt: TStringList;
 begin
@@ -6822,6 +6837,7 @@ begin
        'with the cells they mean and the tables are gone.' + LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
   try
     FCalc.Recalc;
+    for k := 0 to FBook.Count - 1 do FBook[k].Layout.ActiveTab := k = FCurrent;
     if (ext = '.xlsx') or (ext = '.xlsm') then SaveXlsx(FBook, fn)
     else if (ext = '.csv') or (ext = '.tsv') then
     begin
@@ -7150,6 +7166,23 @@ begin
     cmPasteSpecial: PasteSpecial;
     cmPasteValues: PasteSpecialWith(pwValues, False);
     cmClearFormats: ClearFormats;
+    cmGridlines:
+      begin
+        FUndo.RememberAll('Gridlines', ActiveSheet);
+        ActiveSheet.Layout.HideGrid := not ActiveSheet.Layout.HideGrid;
+        Model.Changed;
+        Touch;
+      end;
+    cmPageBreak, cmNoPageBreak:
+      begin
+        { a new page above and left of the cell; a whole row or column selected breaks that way only }
+        FUndo.RememberAll('Page Break', ActiveSheet);
+        if WholeSelection <> 2 then ActiveSheet.Layout.SetBreak(True, FGrid.Row + 1, Cmd = cmPageBreak);
+        if WholeSelection <> 1 then ActiveSheet.Layout.SetBreak(False, FGrid.Col + 1, Cmd = cmPageBreak);
+        Touch;
+        if Cmd = cmPageBreak then FStatus.RightText := 'Printed pages now break above and left of this cell'
+        else FStatus.RightText := 'The page break is removed';
+      end;
     cmClear: ClearSelection;
     cmSelectAll: FGrid.SelectAll;
     cmInsertRow, cmInsertCol, cmDeleteRow, cmDeleteCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft: InsertDelete(Cmd);

@@ -19,6 +19,7 @@ type
     ScalePct: Integer;         { 10..400; 0 = as large as fits FitWide by FitTall pages }
     FitWide, FitTall: Integer; { 0: as many as it takes }
     Gridlines, CentreH, CentreV: Boolean;
+    RowBreaks, ColBreaks: array of Integer;   { a page starts with these (from 0) }
     Header, Footer: string;    { Excel's codes: &L &C &R parts, &P page, &N pages, &D date, &T time, &F file, &A sheet }
     SheetName: string;
     { of the sheet rather than of the paper: blocks printed in place of the whole (each starts a page), and the rows and
@@ -399,6 +400,19 @@ var
     if isRow then Result := RowPt(i) else Result := ColPt(i);
   end;
 
+  function BreakAt(isRow: Boolean; at: Integer): Boolean;
+  var
+    k: Integer;
+  begin
+    if isRow then
+    begin
+      for k := 0 to High(FPs.RowBreaks) do if FPs.RowBreaks[k] = at then Exit(True);
+    end
+    else
+      for k := 0 to High(FPs.ColBreaks) do if FPs.ColBreaks[k] = at then Exit(True);
+    Result := False;
+  end;
+
   { where the pages of one direction begin: a page after the first has the repeated lines before it }
   procedure Cut(isRow: Boolean; first, last, rep1, rep2: Integer; room: Double; var starts: array of Integer; out n: Integer);
   var
@@ -414,7 +428,7 @@ var
     used := head;
     for i := first to last do
     begin
-      if (used + LineSize(isRow, i) > room + 0.01) and (i > starts[n - 1]) then
+      if ((used + LineSize(isRow, i) > room + 0.01) or BreakAt(isRow, i)) and (i > starts[n - 1]) then
       begin
         starts[n] := i;
         Inc(n);

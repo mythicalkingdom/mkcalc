@@ -66,6 +66,7 @@ type
     function FrozenRows: Integer; override;
     function FrozenCols: Integer; override;
     procedure UsedExtent(out lastRow, lastCol: Integer); override;
+    function ShowLines: Boolean; override;
     function Grouped(isRow: Boolean): Boolean; override;
     function GroupMark(isRow: Boolean; i: Integer; out mark: Integer): Integer; override;
     procedure ToggleGroup(isRow: Boolean; i: Integer); override;
@@ -187,15 +188,19 @@ begin
   Result := MaxCol;
 end;
 
+function FigureOf(sh: TSheet; r, c: Integer; out d: Double): Boolean; forward;
+
 function TSheetModel.CellText(r, c: Integer): string;
 var
   cell: TCell;
+  d: Double;
 begin
   if ShowFormulas then
   begin
     cell := FSheet.Find(r + 1, c + 1);
     if (cell <> nil) and (cell.Formula <> nil) then Exit(EditText(r, c));
   end;
+  if FSheet.Layout.HideZeros and FigureOf(FSheet, r + 1, c + 1, d) and (d = 0) then Exit('');
   Result := uCsv.CellText(FSheet, r + 1, c + 1, True);
 end;
 
@@ -452,6 +457,11 @@ begin
   FSheet.UsedExtent(r, c);
   lastRow := Max(0, r - 1);
   lastCol := Max(0, c - 1);
+end;
+
+function TSheetModel.ShowLines: Boolean;
+begin
+  Result := not FSheet.Layout.HideGrid;
 end;
 
 function TSheetModel.Grouped(isRow: Boolean): Boolean;

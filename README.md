@@ -64,6 +64,10 @@ Data > Group puts the selected rows or columns in a group, which gets a button i
 (Alt+Shift+Right and Alt+Shift+Left group and ungroup). A tab's right-click menu has Tab Colour, and tabs can be dragged
 into another order. Groups, protection and tab colours are kept in .xlsx files, not yet in .ods.
 
+View > Gridlines turns the lines between cells off and on, and Insert > Page Break starts a new printed page at a cell.
+These, the zoom and usual row and column sizes of each sheet, hidden zeros and the sheet the file was saved on are
+kept in .xlsx files.
+
 ## Keys for entering data
 
 Enter after tabbing along a row goes back under the cell where you began. Backspace starts a cell afresh, F2 edits it.

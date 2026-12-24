@@ -939,6 +939,19 @@ begin
   MainForm.Run(cmPasteValues);
   Check((At(3, 2) = At(3, 0)) and (MainForm.Grid.Model.EditText(3, 2)[1] <> '='), 'Paste Values pastes the number, not the formula');
 
+  Put(5, 0, '0');
+  MainForm.Grid.SelectCell(5, 0);
+  MainForm.Run(cmGridlines);
+  MainForm.Run(cmPageBreak);
+  with MainForm.Workbook[MainForm.CurrentSheet].Layout do
+    Check(HideGrid and not MainForm.Grid.Model.ShowLines and HasBreak(True, 6), 'gridlines off and a page break');
+  MainForm.Workbook[MainForm.CurrentSheet].Layout.HideZeros := True;
+  Check(At(5, 0) = '', 'hidden zeros show nothing');
+  MainForm.Run(cmNoPageBreak);
+  MainForm.Run(cmGridlines);
+  Check(MainForm.Grid.Model.ShowLines and not MainForm.Workbook[MainForm.CurrentSheet].Layout.HasBreak(True, 6), 'and back');
+  MainForm.Workbook[MainForm.CurrentSheet].Layout.HideZeros := False;
+
   MainForm.Run(cmInsertSheet);
   Put(0, 0, 'second');
   MainForm.SheetMoved(nil, MainForm.CurrentSheet, 0);
