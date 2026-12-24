@@ -299,7 +299,7 @@ first empty row or a line of totals, and you are told how many. Added columns ar
 
 Pivot tables are saved in `.ods` and `.xlsx` files. Excel builds the table again, in its own layout, when it opens a file
 mkcalc saved. Pivot tables from Excel files can be refreshed and edited. One that uses something mkcalc does not have
-(grouped dates, calculated fields, percentages, outside data, value or label filters) stays as plain cells, and the message
+(calculated fields, outside data, hand-made groups) stays as plain cells, and the message
 on opening says why; saving such a workbook as `.xlsx` drops that pivot table but keeps its cells.
 
 ## Named ranges
