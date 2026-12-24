@@ -8097,7 +8097,7 @@ var
 begin
   sel := FGrid.Selection;
   before := FUndo.LayoutSnap(ActiveSheet);
-  if NamesDialog(Self, ActiveSheet, NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1), namesChanged, jump) and (jump.R1 > 0) then
+  if NamesDialog(Self, FBook, ActiveSheet, NormRange(sel.Top + 1, sel.Left + 1, sel.Bottom + 1, sel.Right + 1), namesChanged, jump) and (jump.R1 > 0) then
   begin
     FGrid.SelectCell(jump.R1 - 1, jump.C1 - 1);
     FGrid.SelectCell(jump.R2 - 1, jump.C2 - 1, True);

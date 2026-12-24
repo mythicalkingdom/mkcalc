@@ -314,8 +314,9 @@ A name (typed in the cell address box, or Insert > Names..., Ctrl+F3) stands for
 workbook; a sheet with its own range of the same name uses that one. Kept in ODS and XLSX.
 
 Names in an Excel file that stand for a constant or a calculation (`TaxRate` for 0.07, or a range that sizes itself with
-`OFFSET` and `COUNTA`) work in formulas, move with inserted and deleted rows, and are saved back to `.xlsx`; they cannot be
-made or edited here, and `.ods` does not keep them. One that reads cells relative to the cell using it is only carried.
+`OFFSET` and `COUNTA`) work in formulas and move with inserted and deleted rows. Make your own in the same window by
+writing `=` and a constant or formula under *Refers to*. Saved in ODS and XLSX. One from a file that reads cells relative
+to the cell using it is only carried.
 
 ## Conditional formatting
 

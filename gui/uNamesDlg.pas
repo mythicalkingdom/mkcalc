@@ -1,14 +1,15 @@
 unit uNamesDlg;
 {$mode objfpc}{$H+}
-{ The Names window: the range names of the sheet.  A name stands for a block of cells in formulas (=SUM(Sales)). }
+{ The Names window.  A name stands in formulas for a block of cells of the sheet (=SUM(Sales)), or, written with a
+  leading =, for a constant or a calculation anywhere in the workbook (=100*TaxRate). }
 
 interface
 
 uses
-  Classes, SysUtils, Forms, Controls, StdCtrls, LCLType, uTheme, uFlat, uSheet;
+  Classes, SysUtils, Forms, Controls, StdCtrls, LCLType, uTheme, uFlat, uSheet, uWorkbook;
 
 { Changed: names were added, changed or deleted; Jump: the block to go to (JumpTo.R1 = 0 when none) }
-function NamesDialog(Owner: TComponent; sh: TSheet; const Sel: TRange; out Changed: Boolean; out JumpTo: TRange): Boolean;
+function NamesDialog(Owner: TComponent; book: TWorkbook; sh: TSheet; const Sel: TRange; out Changed: Boolean; out JumpTo: TRange): Boolean;
 { one of a list of hidden sheets; the index of the chosen one, or -1 }
 function PickSheetDialog(Owner: TComponent; names: TStrings): Integer;
 
@@ -20,6 +21,7 @@ type
   TNamesForm = class(TForm)
   public
     Sh: TSheet;
+    Book: TWorkbook;
     List: TFlatListView;
     EName, ERange, EMsg: TEdit;
     Dirty: Boolean;
@@ -54,6 +56,13 @@ begin
   Sh.NameList(Keys);
   for i := 0 to Keys.Count - 1 do
     if Sh.FindName(Keys[i], g) then List.Add(Keys[i] + '   =   ' + RangeText(g));
+  { then those that stand for formulas }
+  for i := 0 to High(Book.KeptNames) do
+    if Book.KeptNames[i].F <> nil then
+    begin
+      Keys.Add(Book.KeptNames[i].Name);
+      List.Add(Book.KeptNames[i].Name + '   ' + Book.KeptNames[i].F.Text);
+    end;
 end;
 
 procedure TNamesForm.Picked(Sender: TObject);
@@ -62,7 +71,9 @@ var
 begin
   if (List.ItemIndex < 0) or (List.ItemIndex >= Keys.Count) then Exit;
   EName.Text := Keys[List.ItemIndex];
-  if Sh.FindName(Keys[List.ItemIndex], g) then ERange.Text := RangeText(g);
+  if Sh.FindName(Keys[List.ItemIndex], g) then ERange.Text := RangeText(g)
+  else if Book.NamedFormula(Sh.SheetId, Keys[List.ItemIndex]) <> nil then
+    ERange.Text := Book.NamedFormula(Sh.SheetId, Keys[List.ItemIndex]).Text;
 end;
 
 procedure TNamesForm.DoSet(Sender: TObject);
@@ -71,6 +82,15 @@ var
   g: TRange;
 begin
   nm := Trim(EName.Text);
+  if Copy(Trim(ERange.Text), 1, 1) = '=' then
+  begin
+    Say(Book.SetNamedFormula(nm, Trim(ERange.Text), Sh));
+    if EMsg.Text <> '' then Exit;
+    Dirty := True;
+    Fill;
+    Say(UpperCase(nm) + ' is set');
+    Exit;
+  end;
   if not IsValidName(nm) then
   begin
     Say('A name has up to 64 letters, digits and underscores, starts with a letter, and is not a cell address');
@@ -81,6 +101,7 @@ begin
     Say('The cells must be written like A1 or A1:C5');
     Exit;
   end;
+  Book.DeleteNamedFormula(nm);
   Sh.SetName(nm, g);
   Dirty := True;
   Fill;
@@ -90,7 +111,7 @@ end;
 procedure TNamesForm.DoDelete(Sender: TObject);
 begin
   if (List.ItemIndex < 0) or (List.ItemIndex >= Keys.Count) then begin Say('Pick a name in the list'); Exit; end;
-  Sh.DeleteName(Keys[List.ItemIndex]);
+  if not Book.DeleteNamedFormula(Keys[List.ItemIndex]) then Sh.DeleteName(Keys[List.ItemIndex]);
   Dirty := True;
   Fill;
   Say('Deleted');
@@ -108,13 +129,14 @@ begin
   end;
 end;
 
-function NamesDialog(Owner: TComponent; sh: TSheet; const Sel: TRange; out Changed: Boolean; out JumpTo: TRange): Boolean;
+function NamesDialog(Owner: TComponent; book: TWorkbook; sh: TSheet; const Sel: TRange; out Changed: Boolean; out JumpTo: TRange): Boolean;
 var
   f: TNamesForm;
 begin
   f := TNamesForm.CreateNew(Owner);
   try
     f.Sh := sh;
+    f.Book := book;
     f.Keys := TStringList.Create;
     f.Scaled := False;
     f.Caption := 'Names';
@@ -123,19 +145,20 @@ begin
     f.ClientWidth := S_(520);
     f.ClientHeight := S_(440);
     ThemeDialog(f);
-    FlatLabel(f, 'Names of this sheet', S_(20), S_(14));
+    FlatLabel(f, 'Names', S_(20), S_(14));
     f.List := TFlatListView.Create(f);
     f.List.Parent := f;
     f.List.SetBounds(S_(20), S_(40), S_(480), S_(190));
     f.List.OnSelect := @f.Picked;
     FlatLabel(f, 'Name', S_(20), S_(248));
     f.EName := FlatField(f, S_(100), S_(242), S_(180));
-    FlatLabel(f, 'Cells', S_(20), S_(288));
+    FlatLabel(f, 'Refers to', S_(20), S_(288));
     f.ERange := FlatField(f, S_(100), S_(282), S_(180));
     f.ERange.Text := RangeText(Sel);
     f.EMsg := FlatField(f, S_(20), S_(332), S_(480));
     f.EMsg.ReadOnly := True;
     f.EMsg.TabStop := False;
+    FlatLabel(f, 'Cells, such as A1:C5, or with = a constant or formula', S_(20), S_(366)).Font.Color := Theme.Muted;
     FlatButton(f, 'Set', S_(300), S_(242), S_(90), True).OnClick := @f.DoSet;
     FlatButton(f, 'Delete', S_(400), S_(242), S_(100), False).OnClick := @f.DoDelete;
     FlatButton(f, 'Go To', S_(300), S_(282), S_(90), False).OnClick := @f.DoGo;

@@ -488,6 +488,15 @@ begin
   Check(Shown(5) = '40', 'and Undo brings it back');
   while MainForm.Workbook.Count > k do MainForm.Run(cmUndo);
 
+  { a name for a calculation, made and taken back }
+  k := MainForm.Workbook.Count;
+  MainForm.Run(cmInsertSheet);
+  Check(MainForm.Workbook.SetNamedFormula('TaxRate', '=0.07', TSheetModel(MainForm.Grid.Model).Sheet) = '', 'a named constant is made');
+  Put(0, 0, '=100*TaxRate');
+  Check(Abs(TSheetModel(MainForm.Grid.Model).Sheet.Find(1, 1).Val.Num - 7) < 1e-9, 'and used in a formula');
+  MainForm.Workbook.ClearKeptNames;
+  while MainForm.Workbook.Count > k do MainForm.Run(cmUndo);
+
   { scenarios: named sets of values }
   k := MainForm.Workbook.Count;
   MainForm.Run(cmInsertSheet);
