@@ -16,6 +16,14 @@ buttons; while you type a formula, the functions), the one under it is always th
 number formats). Then the name box and the formula bar, the grid, the sheet tabs and a status line (count, sum and average of the
 selection).
 
+## Right-click menus, selecting and sizing
+
+Right-clicking a cell, a column or row heading, or a sheet tab brings up the usual commands there; the menu key and Shift+F10 do
+the same for the active cell. Clicking a heading selects the whole column or row (Shift extends it, dragging takes several), and
+the corner above the row numbers selects everything. Format > Column Width and Row Height (also on the heading menus) take a
+figure as Excel does: characters for a column (8.43 is a plain one), points for a row; 0 hides. Fit Column Width and Fit Row
+Height apply to everything selected.
+
 ## Build
 
     git clone --recurse-submodules <this repo>

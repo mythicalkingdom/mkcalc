@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, uTable, uTableDlg, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, BGRABitmap, BGRABitmapTypes;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFlat, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, BGRABitmap, BGRABitmapTypes;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -788,6 +788,55 @@ begin
 end;
 
 { a cut to another sheet or workbook: formulas follow, as with a move on one sheet }
+procedure MenuChecks;
+var
+  sh: TSheet;
+  i: Integer;
+  all: string;
+
+  procedure Open_(area: TGridArea);
+  var
+    k: Integer;
+  begin
+    MainForm.GridContext(MainForm.Grid, area, MainForm.ClientToScreen(Point(200, 200)));
+    all := '';
+    for k := 0 to MainForm.ContextMenu.Count - 1 do all := all + MainForm.ContextMenu.Caption(k) + '|';
+  end;
+
+begin
+  MainForm.Run(cmNew);
+  sh := MainForm.Workbook[MainForm.CurrentSheet];
+  Put(0, 0, 'a'); Put(1, 0, 'b'); Put(0, 1, 'a much longer piece of text than the column takes');
+  MainForm.Grid.SelectCell(0, 0);
+  Open_(gaCell);
+  Check(MainForm.ContextMenu.Visible and (Pos('Delete...', all) > 0) and (Pos('Paste Special', all) > 0), 'a cell has a right-click menu');
+  Check(FlatPopupOpen, 'the menu is a pop-up');
+  CloseFlatPopups;
+  Check(not MainForm.ContextMenu.Visible, 'the menu closes');
+  Open_(gaColTitle);
+  Check((Pos('Column Width', all) > 0) and (Pos('Delete Rows', all) = 0), 'a column heading has its own menu');
+  CloseFlatPopups;
+  Open_(gaRowTitle);
+  Check((Pos('Row Height', all) > 0) and (Pos('Delete Columns', all) = 0), 'a row heading has its own menu');
+  CloseFlatPopups;
+  MainForm.Grid.SelectCols(1, 2);
+  Check((MainForm.Grid.Selection.Left = 1) and (MainForm.Grid.Selection.Right = 2) and (MainForm.Grid.Selection.Top = 0) and
+        (MainForm.Grid.Row = 0), 'selecting columns keeps the active cell at the top');
+  MainForm.SetSizes(True, 20);
+  Check((Abs(sh.Layout.ColWidth(2) - (20 * 7 + 5) * 0.75) < 0.5) and (Abs(sh.Layout.ColWidth(3) - sh.Layout.ColWidth(2)) < 0.01), 'a width goes to every selected column');
+  MainForm.Grid.SelectCell(0, 1);
+  MainForm.Run(cmFitCols);
+  Check(sh.Layout.ColWidth(2) > (20 * 7 + 5) * 0.75, 'Fit Column Width fits the text');
+  MainForm.Run(cmUndo);
+  Check(Abs(sh.Layout.ColWidth(2) - (20 * 7 + 5) * 0.75) < 0.5, 'and can be undone');
+  MainForm.Grid.SelectRows(1, 1);
+  MainForm.SetSizes(False, 30);
+  Check(Abs(sh.Layout.RowHeight(2) - 30) < 0.5, 'a row height in points');
+  MainForm.SetSizes(False, 0);
+  Check(sh.Layout.RowHidden(2), 'a height of 0 hides the row');
+  MainForm.Run(cmNew);
+end;
+
 procedure CutChecks;
 var
   one, two: TSheet;
@@ -2372,6 +2421,7 @@ begin
     CarryChecks;
     ChooseChecks;
     CutChecks;
+    MenuChecks;
     if Shot <> '' then Snap(Shot);
     WriteLn(Total - Fails, '/', Total, ' checks passed');
     MainForm.Free;

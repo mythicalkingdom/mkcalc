@@ -18,7 +18,9 @@ type
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
           cmFmtGeneral, cmFmtNumber, cmFmtThousands, cmFmtPercent, cmFmtDate, cmFmtTime, cmFmtMoney,
           cmZoomIn, cmZoomOut, cmZoom50, cmZoom75, cmZoom100, cmZoom125, cmZoom150, cmZoom200, cmZoomCustom, cmFreeze, cmUnfreeze, cmDark, cmAbout,
-          cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmBorderMenu, cmWrap, cmFunction, cmRunMacro);
+          cmFontColor, cmFillColor, cmBorderBox, cmBorderNone, cmBorderMenu, cmWrap, cmFunction, cmRunMacro,
+          cmColWidth, cmRowHeight, cmFitCols, cmFitRows, cmContextKey,
+          cmInsertAsk, cmDeleteAsk);
 
   { a file that was read for its values only, because a formula names it and it is not open }
   TSourceBook = class
@@ -64,6 +66,7 @@ type
     FMenu: TFlatMenuBar;
     FBar, FFormulaBar: TPanel;
     FName, FFx: TEdit;
+    FContext: TFlatContextMenu;
     FGrid: TFlatGrid;
     FTabs: TFlatTabs;
     FStatus: TFlatStatus;
@@ -267,6 +270,11 @@ type
     procedure ClearBlock(sh: TSheet; const g: TRange);
     procedure TabClosed(Sender: TObject; Index: Integer);
     procedure SizeBegin(Sender: TObject);
+    procedure TabContext(Sender: TObject; Index: Integer);
+    procedure ContextAtCell;
+    procedure AskShift(deleting: Boolean);
+    procedure AskSize(columns: Boolean);
+    procedure FitSizes(columns: Boolean);
     procedure ButtonClick(Sender: TObject);
     procedure FormKey(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure MenuCommand(Cmd: Integer);
@@ -365,6 +373,8 @@ type
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     procedure Run(Cmd: TCmd);
+    procedure SetSizes(columns: Boolean; size: Double);
+    procedure GridContext(Sender: TObject; Area: TGridArea; const AtScreen: TPoint);
     procedure SelectSheet(i: Integer);
     { a hidden sheet the user is going to is shown again }
     procedure ShowSheet(i: Integer);
@@ -395,6 +405,7 @@ type
     function Recover(answer: TModalResult = mrNone): Integer;
     function CurrentSheet: Integer;
     property Grid: TFlatGrid read FGrid;
+    property ContextMenu: TFlatContextMenu read FContext;
     property ContextGroup: Integer read FCtxGroup;       { 0..5 the menus, 6 the functions while a formula is typed }
     procedure ShowMenuGroup(i: Integer);
     property Workbook: TWorkbook read FBook;
@@ -461,6 +472,7 @@ begin
   FTabs.Height := S_(34);
   FTabs.OnSelect := @TabSelected;
   FTabs.OnClose := @TabClosed;
+  FTabs.OnContext := @TabContext;
   FStatus.Top := 10000;
   FTabs.Top := 9000;
   FGrid := TFlatGrid.Create(Self);
@@ -471,6 +483,9 @@ begin
   FGrid.OnClear := @GridClear;
   FGrid.OnEditState := @EditState;
   FGrid.OnSizeBegin := @SizeBegin;
+  FGrid.OnContext := @GridContext;
+  FContext := TFlatContextMenu.Create(Self);
+  FContext.OnCommand := @MenuCommand;
   FGrid.FillHandle := True;
   FGrid.Zoom := StrToIntDef(GetSetting('zoom', '100'), 100);
   FGrid.OnZoom := @GridZoom;
@@ -747,6 +762,11 @@ begin
   Item('Hide Sheet', cmHideSheet);
   Item('Unhide Sheet...', cmUnhideSheet);
   FMenu.AddSep;
+  Item('Column Width...', cmColWidth);
+  Item('Fit Column Width', cmFitCols);
+  Item('Row Height...', cmRowHeight);
+  Item('Fit Row Height', cmFitRows);
+  FMenu.AddSep;
   Item('Conditional Formatting...', cmCondFormat);
   FMenu.AddMenu('View', 'V');
   Item('Zoom In', cmZoomIn, VK_OEM_PLUS, [ssCtrl]);
@@ -805,6 +825,14 @@ var
   cmd: Integer;
 begin
   if (Key = VK_ESCAPE) and FlatPopupOpen then begin CloseFlatPopups; Key := 0; Exit; end;
+  if FContext.Visible and FContext.HandleKey(Key) then begin Key := 0; Exit; end;
+  { the menu key, or Shift+F10: the right-click menu of the cell }
+  if (ActiveControl = FGrid) and ((Key = VK_APPS) or ((Key = VK_F10) and (ssShift in Shift))) then
+  begin
+    Key := 0;
+    Run(cmContextKey);
+    Exit;
+  end;
   if FMenu.HandleKey(Key, Shift) then begin Key := 0; Exit; end;
   { in the formula bar, in the name box and in the cell editor the keys are the field's }
   if ((ActiveControl is TCustomEdit) or FGrid.Editing) and ((not (ssCtrl in Shift)) or (Key in [VK_C, VK_X, VK_V, VK_Z, VK_Y, VK_A])) then Exit;
@@ -2723,6 +2751,212 @@ begin
   if FBook.Count <= 1 then Exit;
   if FFxSheet >= 0 then EndForeign(False);
   DeleteSheetAt(Index);
+end;
+
+{ ---------------------------------------------------------------- right-click menus }
+
+procedure TMainForm.GridContext(Sender: TObject; Area: TGridArea; const AtScreen: TPoint);
+
+  procedure Item(const cap: string; cmd: TCmd; const key: string = '');
+  begin
+    FContext.AddItem(cap, Ord(cmd), key);
+  end;
+
+begin
+  FContext.Clear;
+  Item('Cut', cmCut, 'Ctrl+X');
+  Item('Copy', cmCopy, 'Ctrl+C');
+  Item('Paste', cmPaste, 'Ctrl+V');
+  Item('Paste Special...', cmPasteSpecial, 'Ctrl+Shift+V');
+  FContext.AddSep;
+  case Area of
+    gaCell:
+      begin
+        Item('Insert...', cmInsertAsk);
+        Item('Delete...', cmDeleteAsk);
+        Item('Clear Contents', cmClear, 'Del');
+        Item('Note...', cmNote, 'Shift+F2');
+        Item('Conditional Formatting...', cmCondFormat);
+        FContext.AddSep;
+        Item('Sort A to Z', cmSortAsc);
+        Item('Sort Z to A', cmSortDesc);
+        Item('AutoFilter', cmAutoFilter);
+      end;
+    gaColTitle:
+      begin
+        Item('Insert Columns Left', cmInsertCol);
+        Item('Delete Columns', cmDeleteCol);
+        Item('Clear Contents', cmClear, 'Del');
+        FContext.AddSep;
+        Item('Column Width...', cmColWidth);
+        Item('Fit Column Width', cmFitCols);
+        Item('Hide Columns', cmHideCols);
+        Item('Unhide Columns', cmUnhide);
+        FContext.AddSep;
+        Item('Sort A to Z', cmSortAsc);
+        Item('Sort Z to A', cmSortDesc);
+        Item('AutoFilter', cmAutoFilter);
+      end;
+    gaRowTitle:
+      begin
+        Item('Insert Rows Above', cmInsertRow);
+        Item('Delete Rows', cmDeleteRow);
+        Item('Clear Contents', cmClear, 'Del');
+        FContext.AddSep;
+        Item('Row Height...', cmRowHeight);
+        Item('Fit Row Height', cmFitRows);
+        Item('Hide Rows', cmHideRows);
+        Item('Unhide Rows', cmUnhide);
+      end;
+  end;
+  FContext.Popup(Self, AtScreen);
+end;
+
+procedure TMainForm.TabContext(Sender: TObject; Index: Integer);
+var
+  p: TPoint;
+
+  procedure Item(const cap: string; cmd: TCmd);
+  begin
+    FContext.AddItem(cap, Ord(cmd));
+  end;
+
+begin
+  FContext.Clear;
+  Item('Insert Sheet', cmInsertSheet);
+  Item('Delete Sheet', cmDeleteSheet);
+  Item('Rename...', cmRenameSheet);
+  Item('Move or Copy...', cmMoveSheet);
+  FContext.AddSep;
+  Item('Hide Sheet', cmHideSheet);
+  Item('Unhide...', cmUnhideSheet);
+  p := Mouse.CursorPos;
+  FContext.Popup(Self, p);
+end;
+
+{ "Insert..." and "Delete..." of the cell menu: a second menu in the same place asks what moves }
+procedure TMainForm.AskShift(deleting: Boolean);
+
+  procedure Item(const cap: string; cmd: TCmd);
+  begin
+    FContext.AddItem(cap, Ord(cmd));
+  end;
+
+var
+  p: TPoint;
+begin
+  p := FContext.ClientToScreen(Point(0, 0));
+  FContext.Clear;
+  if deleting then
+  begin
+    Item('Shift Cells Up', cmDeleteUp);
+    Item('Shift Cells Left', cmDeleteLeft);
+    Item('Entire Rows', cmDeleteRow);
+    Item('Entire Columns', cmDeleteCol);
+  end
+  else
+  begin
+    Item('Shift Cells Down', cmInsertDown);
+    Item('Shift Cells Right', cmInsertRight);
+    Item('Entire Rows', cmInsertRow);
+    Item('Entire Columns', cmInsertCol);
+  end;
+  FContext.Popup(Self, p);
+end;
+
+{ the menu key: the menu of the selection, under the active cell }
+procedure TMainForm.ContextAtCell;
+var
+  rc: TRect;
+begin
+  if FGrid.Editing then Exit;
+  if not FGrid.CellRect(FGrid.Row, FGrid.Col, rc) then rc := Rect(0, 0, 0, 0);
+  GridContext(FGrid, gaCell, FGrid.ClientToScreen(Point(rc.Left + 8, rc.Bottom)));
+end;
+
+{ column widths are shown and typed as Excel does: in characters, 8.43 for a plain column; row heights in points }
+procedure TMainForm.SetSizes(columns: Boolean; size: Double);
+var
+  sel: TRect;
+  lay: TSheetLayout;
+  i, last, lr, lc: Integer;
+begin
+  sel := FGrid.Selection;
+  Model.UsedExtent(lr, lc);
+  lay := ActiveSheet.Layout;
+  if FUndo <> nil then FUndo.RememberSizes('Column width or row height', ActiveSheet);
+  if columns then
+    for i := sel.Left to sel.Right do
+    begin
+      { a width of 0 hides, as in Excel }
+      if size <= 0 then lay.SetColHidden(i + 1, True)
+      else begin lay.SetColHidden(i + 1, False); lay.SetColWidth(i + 1, Round(size * 7 + 5) * 0.75); end;
+    end
+  else
+  begin
+    last := sel.Bottom;
+    { a whole column selected: not every row there could be, only those in use }
+    if last - sel.Top > 10000 then last := Max(sel.Top, lr);
+    for i := sel.Top to last do
+      if size <= 0 then lay.SetRowHidden(i + 1, True)
+      else begin lay.SetRowHidden(i + 1, False); lay.SetRowHeight(i + 1, size); end;
+  end;
+  Model.Changed;
+  Touch;
+  UpdateStatus;
+end;
+
+procedure TMainForm.AskSize(columns: Boolean);
+var
+  s, what: string;
+  v: Double;
+  fs: TFormatSettings;
+begin
+  if columns then
+  begin
+    what := 'Column width';
+    s := FormatFloat('0.##', (ActiveSheet.Layout.ColWidth(FGrid.Col + 1) / 0.75 - 5) / 7);
+  end
+  else
+  begin
+    what := 'Row height';
+    s := FormatFloat('0.##', ActiveSheet.Layout.RowHeight(FGrid.Row + 1));
+  end;
+  if not InputQuery(what, what + ':', s) then Exit;
+  fs := DefaultFormatSettings;
+  if not TryStrToFloat(Trim(s), v, fs) then
+  begin
+    fs.DecimalSeparator := '.';
+    if not TryStrToFloat(Trim(s), v, fs) then begin FStatus.RightText := 'That is not a number'; Exit; end;
+  end;
+  if (v < 0) or (columns and (v > 255)) or ((not columns) and (v > 409)) then
+  begin
+    FStatus.RightText := 'Out of range: up to 255 for a column, 409 for a row';
+    Exit;
+  end;
+  SetSizes(columns, v);
+end;
+
+procedure TMainForm.FitSizes(columns: Boolean);
+var
+  sel: TRect;
+  i, last, lr, lc: Integer;
+begin
+  sel := FGrid.Selection;
+  Model.UsedExtent(lr, lc);
+  if FUndo <> nil then FUndo.RememberSizes('Fit to the contents', ActiveSheet);
+  if columns then
+  begin
+    last := Min(sel.Right, Max(sel.Left, lc));
+    for i := sel.Left to last do FGrid.AutoFitColumn(i);
+  end
+  else
+  begin
+    last := Min(sel.Bottom, Max(sel.Top, lr));
+    for i := sel.Top to last do FGrid.AutoFitRow(i);
+  end;
+  Model.Changed;
+  Touch;
 end;
 
 procedure TMainForm.SizeBegin(Sender: TObject);
@@ -5889,6 +6123,13 @@ begin
     cmRunMacro: DoRunMacro;
     cmFunction2: DoFunctionWizard;
     cmFilter, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide: DoFilter(TCmd(Cmd));
+    cmColWidth: AskSize(True);
+    cmRowHeight: AskSize(False);
+    cmFitCols: FitSizes(True);
+    cmFitRows: FitSizes(False);
+    cmContextKey: ContextAtCell;
+    cmInsertAsk: AskShift(False);
+    cmDeleteAsk: AskShift(True);
     cmFillDown, cmFillRight, cmFillSeries: DoFill(TCmd(Cmd));
     cmInsertDate: InsertNow(True);
     cmInsertTime: InsertNow(False);
