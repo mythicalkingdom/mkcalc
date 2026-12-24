@@ -35,6 +35,12 @@ Merge and Centre (the Merge button, the Format and right-click menus) joins the 
 asks first when there are several. Used on merged cells it takes them apart. The .0+ and .0- buttons show one decimal place more
 or fewer. Formats on a whole column or row go to the rows in use, and at least the first 1,000.
 
+## While a formula is typed
+
+The functions whose names start as the word being typed are listed below the cell: the arrows choose, Tab (or a click) writes it
+in with its bracket, Escape closes the list. Inside a function its arguments show, with the number of the one being typed. F4
+changes a reference between A1, $A$1, A$1 and $A1.
+
 ## Build
 
     git clone --recurse-submodules <this repo>

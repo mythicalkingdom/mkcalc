@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, uTable, uTableDlg, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFlat, uNumFmt, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, BGRABitmap, BGRABitmapTypes;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFlat, uNumFmt, uComplete, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, BGRABitmap, BGRABitmapTypes;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -839,6 +839,49 @@ begin
   Check((ChangeDecimals('$#,##0.00;[Red]-$#,##0.00', -1) = '$#,##0.0;[Red]-$#,##0.0') and (ChangeDecimals('0%', 1) = '0.0%') and
         (ChangeDecimals('0.0E+00', -1) = '0E+00') and (ChangeDecimals('yyyy-mm-dd', 1) = 'yyyy-mm-dd') and
         (ChangeDecimals('"v.0" 0', 1) = '"v.0" 0.0'), 'decimals of format codes');
+  MainForm.Run(cmNew);
+end;
+
+procedure CompleteChecks;
+var
+  c: TCompleter;
+  caret: Integer;
+  s: string;
+
+  procedure Look(const text: string);
+  begin
+    c.Look(MainForm, Point(300, 300), text, Length(text));
+  end;
+
+begin
+  c := MainForm.Completer;
+  Look('=su');
+  Check(c.Listing and (c.Name_(0) = 'SUBSTITUTE') and (c.Count >= 6), 'the functions that start as typed are listed');
+  Look('=1+vlo');
+  s := c.Accepted('=1+vlo', caret);
+  Check((s = '=1+VLOOKUP(') and (caret = Length(s)), 'the chosen one is written in');
+  Check(c.HandleKey(VK_ESCAPE) and not c.Visible, 'Escape closes the list');
+  Look('=SUM(A1;');
+  Check((not c.Listing) and c.Visible and (Pos('SUM(number1', c.HintText) = 1), 'inside a function its arguments show');
+  Look('=ROUND(SUM(A1:A2)*(1+2);');
+  Check(Pos('ROUND(', c.HintText) = 1, 'the outer function after an inner one is closed');
+  Look('=A1');
+  Check(not c.Visible, 'an address brings nothing up');
+  Look('="su');
+  Check(not c.Visible, 'nor does a text');
+  Look('su');
+  Check(not c.Visible, 'nor anything that is no formula');
+  c.Close;
+  MainForm.Run(cmNew);
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Grid.BeginEdit('', True);
+  MainForm.Grid.Editor.Text := '=SU';
+  MainForm.Grid.Editor.SelStart := 3;
+  Application.ProcessMessages;
+  Check(c.Listing, 'the list comes up as a cell is typed');
+  MainForm.Grid.CancelEdit;
+  MainForm.Grid.SelectCell(1, 0);
+  Check(not c.Visible, 'and goes with the editing');
   MainForm.Run(cmNew);
 end;
 
@@ -2477,6 +2520,7 @@ begin
     ChooseChecks;
     CutChecks;
     MenuChecks;
+    CompleteChecks;
     if Shot <> '' then Snap(Shot);
     WriteLn(Total - Fails, '/', Total, ' checks passed');
     MainForm.Free;

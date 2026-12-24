@@ -6,7 +6,7 @@ interface
 
 uses
   Classes, SysUtils, Graphics, Controls, Forms, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uComplete, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -68,6 +68,8 @@ type
     FBar, FFormulaBar: TPanel;
     FName, FFx: TEdit;
     FContext: TFlatContextMenu;
+    FComplete: TCompleter;
+    FCompleteFor: TCustomEdit;
     FFontBox, FSizeBox: TFlatCombo;
     FGrid: TFlatGrid;
     FTabs: TFlatTabs;
@@ -281,6 +283,8 @@ type
     procedure SizePicked(Sender: TObject);
     procedure AskFormat;
     procedure ToggleStrike;
+    procedure LookComplete(data: PtrInt);
+    procedure CompleteAccepted(Sender: TObject);
     procedure ShiftDecimals(delta: Integer);
     procedure AskSize(columns: Boolean);
     procedure FitSizes(columns: Boolean);
@@ -420,6 +424,7 @@ type
     function CurrentSheet: Integer;
     property Grid: TFlatGrid read FGrid;
     property ContextMenu: TFlatContextMenu read FContext;
+    property Completer: TCompleter read FComplete;
     property ContextGroup: Integer read FCtxGroup;       { 0..5 the menus, 6 the functions while a formula is typed }
     procedure ShowMenuGroup(i: Integer);
     property Workbook: TWorkbook read FBook;
@@ -517,6 +522,8 @@ begin
   FGrid.OnEditorKey := @EditorKey;
   FGrid.OnEditChange := @FormulaChanged;
   FFx.OnChange := @FormulaChanged;
+  FComplete := TCompleter.Create(Self);
+  FComplete.OnAccept := @CompleteAccepted;
   FPtLen := -1;
   FFxSheet := -1;
   FMenu.OnMenuOpen := @MenuOpened;
@@ -3346,6 +3353,7 @@ var
   a: TArrayPlace;
 begin
   if (Model = nil) or (FFxSheet >= 0) then Exit;
+  if not FGrid.Editing and (FComplete <> nil) then FComplete.Close;
   sel := FGrid.Selection;
   if (sel.Left = sel.Right) and (sel.Top = sel.Bottom) then s := CellAddress(FGrid.Row, FGrid.Col)
   else s := CellAddress(sel.Top, sel.Left) + ':' + CellAddress(sel.Bottom, sel.Right);
@@ -3435,6 +3443,8 @@ end;
 
 procedure TMainForm.FxKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
 begin
+  if (Shift = []) and FComplete.HandleKey(Key) then begin Key := 0; Exit; end;
+  if (Key = VK_RETURN) or (Key = VK_ESCAPE) then FComplete.Close;
   PointKeys(FFx, Key);
   if (FFxSheet >= 0) and ((Key = VK_RETURN) or (Key = VK_ESCAPE)) then
   begin
@@ -4186,6 +4196,31 @@ begin
   UpdateHighlights(ed);
 end;
 
+procedure TMainForm.LookComplete(data: PtrInt);
+var
+  ed: TCustomEdit;
+begin
+  ed := FCompleteFor;
+  if (ed = nil) or (FGrid = nil) or ((ed = FGrid.Editor) and not FGrid.Editing) or ((ed = FFx) and not FFx.Focused) then
+  begin
+    FComplete.Close;
+    Exit;
+  end;
+  FComplete.Look(Self, ed.ClientToScreen(Point(0, ed.Height + 2)), ed.Text, ed.SelStart);
+end;
+
+procedure TMainForm.CompleteAccepted(Sender: TObject);
+var
+  s: string;
+  caret: Integer;
+begin
+  if FCompleteFor = nil then Exit;
+  s := FComplete.Accepted(FCompleteFor.Text, caret);
+  FComplete.Close;
+  FCompleteFor.Text := s;
+  FCompleteFor.SelStart := caret;
+end;
+
 procedure TMainForm.FormulaChanged(Sender: TObject);
 var
   ed: TCustomEdit;
@@ -4208,6 +4243,10 @@ begin
     FGrid.EndPoint;
   end;
   UpdateHighlights(ed);
+  { the caret is moved after the change is told: look once that is done }
+  FCompleteFor := ed;
+  Application.RemoveAsyncCalls(Self);
+  Application.QueueAsyncCall(@LookComplete, 0);
 end;
 
 const
@@ -4268,6 +4307,8 @@ end;
 
 procedure TMainForm.EditorKey(Sender: TObject; var Key: Word; Shift: TShiftState);
 begin
+  if (Shift = []) and FComplete.HandleKey(Key) then begin Key := 0; Exit; end;
+  if Key = VK_RETURN then FComplete.Close;
   PointKeys(FGrid.Editor, Key);
   if Key = VK_RETURN then
   begin
