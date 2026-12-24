@@ -57,7 +57,8 @@ formulas instead of results, Ctrl+Shift+L switches the AutoFilter, and Ctrl+Shif
 
 Numbers and dates may be typed as they are written: `1,234.50`, `$1,200`, `15%`, `(25)` for -25, `3/4/2026` (month, day,
 year), `4-Mar`, `March 4, 2026`, with the format to match. A code with leading zeros (`007`) and a fraction such as `1/2` stay
-text; so does anything in a cell formatted `@`, or typed after an apostrophe.
+text; so does anything in a cell formatted `@`, or typed after an apostrophe. `15` typed into a percent cell means 15%,
+and a formula that only lacks its closing brackets gets them.
 
 ## Protected sheets, groups and tab colours
 

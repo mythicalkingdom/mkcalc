@@ -700,6 +700,7 @@ end;
 
 function TSheetModel.SetCellText(r, c: Integer; const text: string): Boolean;
 var
+  num: Double;
   raw, fmt, msg: string;
   st: TCellStyle;
   vi: Integer;
@@ -731,6 +732,10 @@ begin
   end;
   if Assigned(FOnBefore) then FOnBefore(Self);
   raw := EntryToRaw(TypedEntry(text), True, True, fmt);
+  { a number typed into a percent cell is that many percent }
+  if (fmt = '') and (Pos('%', FSheet.Layout.StyleOf(r + 1, c + 1).NumFmt) > 0) and (Copy(raw, 1, 1) <> '''') and
+     IsNumberLiteral(raw, num) and (Abs(num) >= 1) then
+    raw := NumToRaw(num / 100);
   { a cell formatted as text takes what is typed as it is }
   if (FSheet.Layout.StyleOf(r + 1, c + 1).NumFmt = '@') and (text <> '') and (text[1] <> '''') then
   begin

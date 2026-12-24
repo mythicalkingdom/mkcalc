@@ -532,6 +532,20 @@ begin
   end;
   while MainForm.Workbook.Count > k do MainForm.Run(cmUndo);
 
+  { entry as Excel takes it }
+  k := MainForm.Workbook.Count;
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, '5'); Put(1, 0, '7');
+  Put(0, 2, '=ROUND(SUM(A1:A2)/3,2');
+  Put(1, 2, '50%'); Put(1, 2, '15'); Put(2, 2, '$1,200');
+  with TSheetModel(MainForm.Grid.Model).Sheet do
+  begin
+    Check((Find(1, 3).Formula <> nil) and (Find(1, 3).Val.Num = 4), 'missing brackets are added');
+    Check(Find(2, 3).Raw = '0.15', 'a number typed into a percent cell is a percent: ' + Find(2, 3).Raw);
+    Check((Find(3, 3).Raw = '1200') and (Layout.StyleOf(3, 3).NumFmt = '$#,##0'), 'money typed is a number');
+  end;
+  while MainForm.Workbook.Count > k do MainForm.Run(cmUndo);
+
   { scenarios: named sets of values }
   k := MainForm.Workbook.Count;
   MainForm.Run(cmInsertSheet);
