@@ -63,6 +63,8 @@ type
     function ObjectClick(i: Integer): Boolean; override;
     { the button that object i is, or -1 }
     function ButtonOf(i: Integer): Integer;
+    { the parts of a text that was formatted in parts }
+    procedure RichInto(r, c: Integer; var st: TGridCellStyle);
     procedure SparkInto(const d: TSparkline; var st: TGridCellStyle);
     procedure BeginPaint; override;
     function CellIsEmpty(r, c: Integer): Boolean; override;
@@ -421,6 +423,39 @@ begin
   FCondCache.Clear;
 end;
 
+procedure TSheetModel.RichInto(r, c: Integer; var st: TGridCellStyle);
+var
+  cell: TCell;
+  parts: TRichPartArray;
+  cs: TCellStyle;
+  i: Integer;
+begin
+  cell := FSheet.Find(r, c);
+  if (cell = nil) or (cell.Formula <> nil) or (cell.Raw = '') then exit;
+  if not FSheet.Layout.RichAt(r, c, Copy(cell.Raw, 2, MaxInt), parts) then exit;
+  cs := FSheet.Layout.StyleOf(r, c);
+  SetLength(st.Parts, Length(parts));
+  for i := 0 to High(parts) do
+  begin
+    st.Parts[i].Text := parts[i].Text;
+    if parts[i].Own then
+    begin
+      st.Parts[i].Bold := parts[i].Bold;
+      st.Parts[i].Italic := parts[i].Italic;
+      st.Parts[i].Underline := parts[i].Underline;
+      st.Parts[i].Strike := parts[i].Strike;
+    end
+    else
+    begin
+      st.Parts[i].Bold := cs.Bold;
+      st.Parts[i].Italic := cs.Italic;
+      st.Parts[i].Underline := cs.Underline;
+      st.Parts[i].Strike := cs.Strike;
+    end;
+    st.Parts[i].Color := parts[i].Color;
+  end;
+end;
+
 procedure TSheetModel.SparkInto(const d: TSparkline; var st: TGridCellStyle);
 var
   owner_: TWorkbook;
@@ -498,6 +533,7 @@ begin
       if strong then s.Bold := True;
     end;
   end;
+  RichInto(r + 1, c + 1, st);
   if FSheet.Layout.SparkCount > 0 then
   begin
     i := FSheet.Layout.SparkAt(r + 1, c + 1);

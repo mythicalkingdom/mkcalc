@@ -244,8 +244,8 @@ only; check what it filled, and Undo takes it back.
 
 ## Text formatted in parts
 
-A cell of an Excel file with one word in bold, or in another colour, is shown in one style, and saved back to `.xlsx` with
-its parts as long as the text is not changed. It cannot be made in mkcalc.
+A cell of an Excel file with one word in bold, or in another colour, is shown that way (on one line: a wrapped cell is
+shown plain), and saved back to `.xlsx` with its parts as long as the text is not changed. It cannot be made in mkcalc.
 
 ## Sparklines
 
