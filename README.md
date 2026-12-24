@@ -55,6 +55,13 @@ A double click on a sheet tab renames it and the + after the last tab adds a she
 entries above and below when only one begins that way. Ctrl+G goes to the name box (an address, a range or a name), Ctrl+` shows
 formulas instead of results, Ctrl+Shift+L switches the AutoFilter, and Ctrl+Shift+1, 4 and 5 give thousands, currency and percent.
 
+## Keys for entering data
+
+Enter after tabbing along a row goes back under the cell where you began. Backspace starts a cell afresh, F2 edits it.
+Ctrl+' repeats what the cell above holds, Ctrl+Shift+' its value. With whole rows or columns selected, Ctrl+Plus inserts
+and Ctrl+Minus deletes them (otherwise those zoom); Ctrl+Shift+Plus asks what to insert. Ctrl+9 hides rows and
+Ctrl+Shift+9 shows them again, Shift+F11 adds a sheet and F12 is Save As.
+
 ## Moving and repeating looks
 
 Drag the selection by its edge to move it (formulas that use the cells follow), or with Ctrl to copy it. The Paint button is the

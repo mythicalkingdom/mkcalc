@@ -830,6 +830,51 @@ begin
   Check((At(12, 0) = 'pear') and (At(13, 1) = 'pear') and (At(14, 0) = ''), 'one value from elsewhere fills the selection');
 end;
 
+{ keys used all the time in Excel }
+procedure HabitChecks;
+
+  procedure Press(k: Word; sh: TShiftState);
+  begin
+    MainForm.Grid.PressKey(k, sh);
+  end;
+
+  function Here: string;
+  begin
+    Result := Format('%d,%d', [MainForm.Grid.Row, MainForm.Grid.Col]);
+  end;
+
+begin
+  MainForm.Run(cmNew);
+  MainForm.Grid.SelectCell(2, 1);
+  Press(VK_TAB, []);
+  Press(VK_TAB, []);
+  Check(Here = '2,3', 'Tab moves along the row');
+  Press(VK_RETURN, []);
+  Check(Here = '3,1', 'and Enter goes back under where it began');
+  Press(VK_RETURN, []);
+  Check(Here = '4,1', 'then straight down');
+  Press(VK_TAB, []);
+  MainForm.Grid.SelectCell(8, 5);
+  Press(VK_RETURN, []);
+  Check(Here = '9,5', 'moving elsewhere forgets the column');
+  Put(0, 0, 'one');
+  Put(1, 0, 'two');
+  MainForm.Grid.SelectCell(1, 0);
+  Press(VK_BACK, []);
+  Check(MainForm.Grid.Editing and (MainForm.Grid.Editor.Text = ''), 'Backspace starts the cell afresh');
+  MainForm.Grid.CancelEdit;
+  Check(MainForm.SheetKeys(VK_OEM_7, [ssCtrl]) and (MainForm.Grid.Editor.Text = 'one'), 'Ctrl+'' repeats the cell above');
+  MainForm.Grid.CancelEdit;
+  MainForm.Grid.SelectRows(0, 0);
+  MainForm.SheetKeys(VK_OEM_PLUS, [ssCtrl, ssShift]);
+  Check(MainForm.Grid.Model.CellText(1, 0) = 'one', 'Ctrl+Plus inserts the selected row');
+  MainForm.Grid.SelectRows(0, 0);
+  MainForm.SheetKeys(VK_OEM_MINUS, [ssCtrl]);
+  Check(MainForm.Grid.Model.CellText(0, 0) = 'one', 'Ctrl+Minus deletes it');
+  MainForm.Grid.SelectCell(0, 0);
+  Check(not MainForm.SheetKeys(VK_OEM_MINUS, [ssCtrl]), 'with only a cell selected Ctrl+Minus still zooms');
+end;
+
 procedure FormatChecks;
 var
   sh: TSheet;
@@ -1117,6 +1162,7 @@ begin
   MainForm.Run(cmNew);
   FormatChecks;
   TileChecks;
+  HabitChecks;
 end;
 
 procedure CutChecks;

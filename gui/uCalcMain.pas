@@ -413,6 +413,8 @@ type
     procedure SelectSheet(i: Integer);
     { a hidden sheet the user is going to is shown again }
     procedure ShowSheet(i: Integer);
+    function WholeSelection: Integer;
+    procedure CopyFromAbove(value: Boolean);
     function SheetKeys(Key: Word; Shift: TShiftState): Boolean;
     property SheetIndex: Integer read FCurrent;
     procedure HideSheet;
@@ -929,6 +931,34 @@ begin
   end;
 end;
 
+{ 1 when whole rows are selected, 2 when whole columns, else 0 }
+function TMainForm.WholeSelection: Integer;
+var
+  sel: TRect;
+  all: Boolean;
+begin
+  sel := FGrid.Selection;
+  Result := 0;
+  all := (sel.Left = 0) and (sel.Right >= Model.ColCount - 1);
+  if (sel.Top = 0) and (sel.Bottom >= Model.RowCount - 1) then
+  begin
+    if not all then Result := 2;
+  end
+  else if all then Result := 1;
+end;
+
+{ Ctrl+' opens the cell with what the one above holds, Ctrl+Shift+' with the value it shows }
+procedure TMainForm.CopyFromAbove(value: Boolean);
+var
+  r, c: Integer;
+begin
+  r := FGrid.Row;
+  c := FGrid.Col;
+  if r <= 0 then Exit;
+  if value then FGrid.BeginEdit(Model.CellText(r - 1, c), True)
+  else FGrid.BeginEdit(Model.EditText(r - 1, c), True);
+end;
+
 { Ctrl+PgUp and Ctrl+PgDn go to the sheet before and after; Ctrl+Space takes whole columns, Shift+Space whole rows }
 function TMainForm.SheetKeys(Key: Word; Shift: TShiftState): Boolean;
 var
@@ -956,6 +986,27 @@ begin
   else if (Shift = [ssCtrl, ssShift]) and (Key = VK_1) then ApplyNumberFormat('#,##0.00')
   else if (Shift = [ssCtrl, ssShift]) and (Key = VK_4) then ApplyNumberFormat('$#,##0.00')
   else if (Shift = [ssCtrl, ssShift]) and (Key = VK_5) then ApplyNumberFormat('0%')
+  else if (Shift = []) and (Key = VK_F12) then Run(cmSaveAs)
+  else if (Shift = [ssShift]) and (Key = VK_F11) then Run(cmInsertSheet)
+  else if (Shift = [ssCtrl]) and (Key = VK_9) then Run(cmHideRows)
+  else if (Shift = [ssCtrl, ssShift]) and (Key = VK_9) then Run(cmUnhide)
+  { as in Excel: whole rows or columns selected are inserted or deleted; Ctrl+Shift+Plus asks about a block }
+  else if ((Shift = [ssCtrl, ssShift]) and ((Key = VK_OEM_PLUS) or (Key = VK_ADD))) or
+          ((Shift = [ssCtrl]) and (Key in [VK_ADD, VK_OEM_PLUS]) and (WholeSelection <> 0)) then
+  begin
+    case WholeSelection of
+      1: Run(cmInsertRow);
+      2: Run(cmInsertCol);
+    else
+      if Shift = [ssCtrl, ssShift] then Run(cmInsertAsk) else Result := False;
+    end;
+  end
+  else if (Shift = [ssCtrl]) and ((Key = VK_OEM_MINUS) or (Key = VK_SUBTRACT)) and (WholeSelection <> 0) then
+  begin
+    if WholeSelection = 1 then Run(cmDeleteRow) else Run(cmDeleteCol);
+  end
+  else if (Shift = [ssCtrl]) and (Key = VK_OEM_7) then CopyFromAbove(False)
+  else if (Shift = [ssCtrl, ssShift]) and (Key = VK_OEM_7) then CopyFromAbove(True)
   else
     Result := False;
 end;
