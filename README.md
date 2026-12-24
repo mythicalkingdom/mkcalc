@@ -77,6 +77,10 @@ the selected cells. **Ctrl+click** a link to follow it, or right-click for *Open
 same way. A link to another spreadsheet opens it; links to other kinds of file are shown but not run. Only `.xlsx` files
 keep links.
 
+**Several areas**: **Ctrl+click** or Ctrl+drag (on cells or on row and column headings) adds to the selection. Formatting,
+Clear, deleting or inserting rows and columns, and the sum in the status bar work on all of them. Cut and copy need a
+single area.
+
 ## Keys for entering data
 
 Enter after tabbing along a row goes back under the cell where you began. Backspace starts a cell afresh, F2 edits it.

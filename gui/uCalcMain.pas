@@ -12,6 +12,8 @@ const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
 
 type
+  TAreaList = array of TRect;
+
   TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmQuit,
           cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmTableSettings, cmValidation, cmNote, cmChart, cmTable, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
@@ -226,6 +228,9 @@ type
   private
     procedure Remember(const what: string; r1, c1, r2, c2: Integer);
     procedure RememberSel(const what: string);
+    function SelAreas(least: Integer = 1): TAreaList;
+    function AreasTooBig(const areas: TAreaList; most: Int64): Boolean;
+    function OneAreaOnly(const what: string): Boolean;
     function Trimmed(const sel: TRect; least: Integer = 0): TRect;
     procedure RememberAll(const what: string);
     procedure DoRunMacro;
@@ -1445,6 +1450,7 @@ end;
 procedure TMainForm.ApplyColor(Cmd: TCmd; rgb: Integer);
 var
   sel: TRect;
+  areas: TAreaList;
   r, c: Integer;
   st: TCellStyle;
 begin
@@ -1458,16 +1464,17 @@ begin
     Touch;
     Exit;
   end;
-  sel := Trimmed(FGrid.Selection, 1000);
-  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then Exit;
+  areas := SelAreas(1000);
+  if AreasTooBig(areas, 200000) then Exit;
   RememberSel('Colour');
-  for r := sel.Top to sel.Bottom do
-    for c := sel.Left to sel.Right do
-    begin
-      st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
-      if Cmd = cmFontColor then st.FontColor := rgb else st.BackColor := rgb;
-      ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
-    end;
+  for sel in areas do
+    for r := sel.Top to sel.Bottom do
+      for c := sel.Left to sel.Right do
+      begin
+        st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
+        if Cmd = cmFontColor then st.FontColor := rgb else st.BackColor := rgb;
+        ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
+      end;
   if Cmd = cmFontColor then begin if rgb >= 0 then FBtnFont.Bar := rgb else FBtnFont.Bar := $333333; end
   else begin if rgb >= 0 then FBtnFill.Bar := rgb else FBtnFill.Bar := $FFFFFF; end;
   Model.Changed;
@@ -1485,6 +1492,7 @@ end;
 procedure TMainForm.ApplyBorders(opt: Integer);
 var
   sel: TRect;
+  areas: TAreaList;
   r, c, k: Integer;
   st: TCellStyle;
 
@@ -1495,36 +1503,37 @@ var
   end;
 
 begin
-  sel := Trimmed(FGrid.Selection, 1000);
-  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then Exit;
+  areas := SelAreas(1000);
+  if AreasTooBig(areas, 200000) then Exit;
   RememberSel('Borders');
-  for r := sel.Top to sel.Bottom do
-    for c := sel.Left to sel.Right do
-    begin
-      st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
-      case opt of
-        0: if r = sel.Bottom then Edge(3, bkThin);
-        1: if r = sel.Top then Edge(2, bkThin);
-        2: if c = sel.Left then Edge(0, bkThin);
-        3: if c = sel.Right then Edge(1, bkThin);
-        4: for k := 0 to 3 do st.Borders[k].Kind := bkNone;
-        5: for k := 0 to 3 do Edge(k, bkThin);
-        6, 7:
-          begin
-            if c = sel.Left then Edge(0, TBorderKind(IfThen(opt = 7, Ord(bkThick), Ord(bkThin))));
-            if c = sel.Right then Edge(1, TBorderKind(IfThen(opt = 7, Ord(bkThick), Ord(bkThin))));
-            if r = sel.Top then Edge(2, TBorderKind(IfThen(opt = 7, Ord(bkThick), Ord(bkThin))));
-            if r = sel.Bottom then Edge(3, TBorderKind(IfThen(opt = 7, Ord(bkThick), Ord(bkThin))));
-          end;
-        8:
-          begin
-            if r = sel.Top then Edge(2, bkThin);
-            if r = sel.Bottom then Edge(3, bkThin);
-          end;
-        9: if r = sel.Bottom then Edge(3, bkDouble);
+  for sel in areas do
+    for r := sel.Top to sel.Bottom do
+      for c := sel.Left to sel.Right do
+      begin
+        st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
+        case opt of
+          0: if r = sel.Bottom then Edge(3, bkThin);
+          1: if r = sel.Top then Edge(2, bkThin);
+          2: if c = sel.Left then Edge(0, bkThin);
+          3: if c = sel.Right then Edge(1, bkThin);
+          4: for k := 0 to 3 do st.Borders[k].Kind := bkNone;
+          5: for k := 0 to 3 do Edge(k, bkThin);
+          6, 7:
+            begin
+              if c = sel.Left then Edge(0, TBorderKind(IfThen(opt = 7, Ord(bkThick), Ord(bkThin))));
+              if c = sel.Right then Edge(1, TBorderKind(IfThen(opt = 7, Ord(bkThick), Ord(bkThin))));
+              if r = sel.Top then Edge(2, TBorderKind(IfThen(opt = 7, Ord(bkThick), Ord(bkThin))));
+              if r = sel.Bottom then Edge(3, TBorderKind(IfThen(opt = 7, Ord(bkThick), Ord(bkThin))));
+            end;
+          8:
+            begin
+              if r = sel.Top then Edge(2, bkThin);
+              if r = sel.Bottom then Edge(3, bkThin);
+            end;
+          9: if r = sel.Bottom then Edge(3, bkDouble);
+        end;
+        ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
       end;
-      ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
-    end;
   Model.Changed;
   Touch;
 end;
@@ -1532,21 +1541,23 @@ end;
 procedure TMainForm.ToggleWrap;
 var
   sel: TRect;
+  areas: TAreaList;
   r, c: Integer;
   st: TCellStyle;
   want: Boolean;
 begin
-  sel := Trimmed(FGrid.Selection, 1000);
-  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then Exit;
+  areas := SelAreas(1000);
+  if AreasTooBig(areas, 200000) then Exit;
   RememberSel('Wrap');
   want := not ActiveSheet.Layout.StyleOf(FGrid.Row + 1, FGrid.Col + 1).Wrap;
-  for r := sel.Top to sel.Bottom do
-    for c := sel.Left to sel.Right do
-    begin
-      st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
-      st.Wrap := want;
-      ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
-    end;
+  for sel in areas do
+    for r := sel.Top to sel.Bottom do
+      for c := sel.Left to sel.Right do
+      begin
+        st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
+        st.Wrap := want;
+        ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
+      end;
   Model.Changed;
   Touch;
 end;
@@ -3397,35 +3408,37 @@ end;
 procedure TMainForm.ApplyChanged(const was, now: TCellStyle);
 var
   sel: TRect;
+  areas: TAreaList;
   r, c: Integer;
   st: TCellStyle;
 begin
-  sel := Trimmed(FGrid.Selection, 1000);
-  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then
+  areas := SelAreas(1000);
+  if AreasTooBig(areas, 200000) then
   begin
     MessageDlg('Format', 'That is too many cells to format in one go.', mtInformation, [mbOK], 0);
     Exit;
   end;
   RememberSel('Format');
-  for r := sel.Top to sel.Bottom do
-    for c := sel.Left to sel.Right do
-    begin
-      st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
-      if now.FontName <> was.FontName then st.FontName := now.FontName;
-      if now.FontSize <> was.FontSize then st.FontSize := now.FontSize;
-      if now.Bold <> was.Bold then st.Bold := now.Bold;
-      if now.Italic <> was.Italic then st.Italic := now.Italic;
-      if now.Underline <> was.Underline then st.Underline := now.Underline;
-      if now.Strike <> was.Strike then st.Strike := now.Strike;
-      if now.HAlign <> was.HAlign then st.HAlign := now.HAlign;
-      if now.VAlign <> was.VAlign then st.VAlign := now.VAlign;
-      if now.Indent <> was.Indent then st.Indent := now.Indent;
-      if now.Wrap <> was.Wrap then st.Wrap := now.Wrap;
-      if now.NumFmt <> was.NumFmt then st.NumFmt := now.NumFmt;
-      if now.Unlocked <> was.Unlocked then st.Unlocked := now.Unlocked;
-      if now.HideFormula <> was.HideFormula then st.HideFormula := now.HideFormula;
-      ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
-    end;
+  for sel in areas do
+    for r := sel.Top to sel.Bottom do
+      for c := sel.Left to sel.Right do
+      begin
+        st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
+        if now.FontName <> was.FontName then st.FontName := now.FontName;
+        if now.FontSize <> was.FontSize then st.FontSize := now.FontSize;
+        if now.Bold <> was.Bold then st.Bold := now.Bold;
+        if now.Italic <> was.Italic then st.Italic := now.Italic;
+        if now.Underline <> was.Underline then st.Underline := now.Underline;
+        if now.Strike <> was.Strike then st.Strike := now.Strike;
+        if now.HAlign <> was.HAlign then st.HAlign := now.HAlign;
+        if now.VAlign <> was.VAlign then st.VAlign := now.VAlign;
+        if now.Indent <> was.Indent then st.Indent := now.Indent;
+        if now.Wrap <> was.Wrap then st.Wrap := now.Wrap;
+        if now.NumFmt <> was.NumFmt then st.NumFmt := now.NumFmt;
+        if now.Unlocked <> was.Unlocked then st.Unlocked := now.Unlocked;
+        if now.HideFormula <> was.HideFormula then st.HideFormula := now.HideFormula;
+        ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
+      end;
   { rows grow to hold bigger or wrapped letters, unless a height was set for them }
   Model.Changed;
   Touch;
@@ -4201,14 +4214,20 @@ var
   sel: TRect;
   ctx: TSumCtx;
   s: string;
+  i: Integer;
 begin
   if Model = nil then Exit;
   sel := FGrid.Selection;
   ctx.R1 := sel.Top + 1; ctx.C1 := sel.Left + 1; ctx.R2 := sel.Bottom + 1; ctx.C2 := sel.Right + 1;
   ctx.Count := 0; ctx.Nums := 0; ctx.Sum := 0;
-  if (sel.Right > sel.Left) or (sel.Bottom > sel.Top) then
+  if (sel.Right > sel.Left) or (sel.Bottom > sel.Top) or (FGrid.AreaCount > 1) then
   begin
-    ActiveSheet.EachCell(@SumVisit, @ctx);
+    for i := 0 to FGrid.AreaCount - 1 do
+    begin
+      sel := FGrid.AreaAt(i);
+      ctx.R1 := sel.Top + 1; ctx.C1 := sel.Left + 1; ctx.R2 := sel.Bottom + 1; ctx.C2 := sel.Right + 1;
+      ActiveSheet.EachCell(@SumVisit, @ctx);
+    end;
     s := 'Count ' + IntToStr(ctx.Count);
     if ctx.Nums > 0 then s := s + '    Sum ' + GeneralText(ctx.Sum) + '    Average ' + FormatFloat('0.######', ctx.Sum / ctx.Nums);
   end
@@ -4348,6 +4367,8 @@ begin
     Exit;
   end;
   FHasChartClip := False;
+  if cut and not OneAreaOnly('Cut') then Exit;
+  if not cut and not OneAreaOnly('Copy') then Exit;
   sel := FGrid.Selection;
   FClipRows := (sel.Left = 0) and (sel.Right >= Model.ColCount - 1);
   FClipCols := (sel.Top = 0) and (sel.Bottom >= Model.RowCount - 1) and not FClipRows;
@@ -4898,10 +4919,14 @@ var
 begin
   sel := FGrid.Selection;
   RememberSel('Clear');
-  ctx.R1 := sel.Top + 1; ctx.C1 := sel.Left + 1; ctx.R2 := sel.Bottom + 1; ctx.C2 := sel.Right + 1;
   ctx.List := TList.Create;
   try
-    ActiveSheet.EachCell(@ClearVisit, @ctx);
+    for i := 0 to FGrid.AreaCount - 1 do
+    begin
+      sel := FGrid.AreaAt(i);
+      ctx.R1 := sel.Top + 1; ctx.C1 := sel.Left + 1; ctx.R2 := sel.Bottom + 1; ctx.C2 := sel.Right + 1;
+      ActiveSheet.EachCell(@ClearVisit, @ctx);
+    end;
     SetLength(r, ctx.List.Count);
     SetLength(c, ctx.List.Count);
     for i := 0 to ctx.List.Count - 1 do
@@ -5013,21 +5038,23 @@ end;
 procedure TMainForm.ClearFormats;
 var
   sel: TRect;
+  areas: TAreaList;
   r, c: Integer;
   st, plain: TCellStyle;
 begin
-  sel := Trimmed(FGrid.Selection, 1000);
-  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then Exit;
+  areas := SelAreas(1000);
+  if AreasTooBig(areas, 200000) then Exit;
   RememberSel('Clear Formats');
-  for r := sel.Top to sel.Bottom do
-    for c := sel.Left to sel.Right do
-    begin
-      st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
-      plain := DefaultCellStyle;
-      plain.Unlocked := st.Unlocked;
-      plain.HideFormula := st.HideFormula;
-      ActiveSheet.Layout.SetStyle(r + 1, c + 1, plain);
-    end;
+  for sel in areas do
+    for r := sel.Top to sel.Bottom do
+      for c := sel.Left to sel.Right do
+      begin
+        st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
+        plain := DefaultCellStyle;
+        plain.Unlocked := st.Unlocked;
+        plain.HideFormula := st.HideFormula;
+        ActiveSheet.Layout.SetStyle(r + 1, c + 1, plain);
+      end;
   Model.Changed;
   Touch;
   UpdateBar;
@@ -5069,12 +5096,43 @@ begin
   if (sel.Left = 0) and (sel.Right >= Model.ColCount - 1) then Result.Right := Min(sel.Right, Max(lc, Min(least, 26) - 1));
 end;
 
+{ every selected area (Ctrl+click picks more than one), each cut down to what is in use }
+function TMainForm.SelAreas(least: Integer): TAreaList;
+var
+  i: Integer;
+begin
+  Result := nil;
+  SetLength(Result, FGrid.AreaCount);
+  for i := 0 to High(Result) do Result[i] := Trimmed(FGrid.AreaAt(i), least);
+end;
+
+function TMainForm.AreasTooBig(const areas: TAreaList; most: Int64): Boolean;
+var
+  i: Integer;
+  n: Int64;
+begin
+  n := 0;
+  for i := 0 to High(areas) do Inc(n, Int64(areas[i].Bottom - areas[i].Top + 1) * (areas[i].Right - areas[i].Left + 1));
+  Result := n > most;
+end;
+
+{ for what works on one block only: says so when several areas are selected }
+function TMainForm.OneAreaOnly(const what: string): Boolean;
+begin
+  Result := FGrid.AreaCount = 1;
+  if not Result then FStatus.RightText := what + ' works on one area at a time';
+end;
+
 procedure TMainForm.RememberSel(const what: string);
 var
-  sel: TRect;
+  areas: TAreaList;
+  i: Integer;
+  mark: Pointer;
 begin
-  sel := Trimmed(FGrid.Selection, 1000);
-  Remember(what, sel.Top, sel.Left, sel.Bottom, sel.Right);
+  areas := SelAreas(1000);
+  if FUndo <> nil then mark := FUndo.Mark else mark := nil;
+  for i := 0 to High(areas) do Remember(what, areas[i].Top, areas[i].Left, areas[i].Bottom, areas[i].Right);
+  if (FUndo <> nil) and (Length(areas) > 1) then FUndo.JoinAfter(mark);
 end;
 
 procedure TMainForm.RememberAll(const what: string);
@@ -7106,13 +7164,14 @@ end;
 procedure TMainForm.ApplyStyle(Cmd: TCmd);
 var
   sel: TRect;
+  areas: TAreaList;
   r, c: Integer;
   st: TCellStyle;
   want: Boolean;
   first: TCellStyle;
 begin
-  sel := Trimmed(FGrid.Selection, 1000);
-  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then
+  areas := SelAreas(1000);
+  if AreasTooBig(areas, 200000) then
   begin
     MessageDlg('Format', 'That is too many cells to format in one go.', mtInformation, [mbOK], 0);
     Exit;
@@ -7126,20 +7185,21 @@ begin
   else
     want := True;
   end;
-  for r := sel.Top to sel.Bottom do
-    for c := sel.Left to sel.Right do
-    begin
-      st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
-      case Cmd of
-        cmBold: st.Bold := want;
-        cmItalic: st.Italic := want;
-        cmUnderline: st.Underline := want;
-        cmAlignLeft: st.HAlign := haLeft;
-        cmAlignCenter: st.HAlign := haCenter;
-        cmAlignRight: st.HAlign := haRight;
+  for sel in areas do
+    for r := sel.Top to sel.Bottom do
+      for c := sel.Left to sel.Right do
+      begin
+        st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
+        case Cmd of
+          cmBold: st.Bold := want;
+          cmItalic: st.Italic := want;
+          cmUnderline: st.Underline := want;
+          cmAlignLeft: st.HAlign := haLeft;
+          cmAlignCenter: st.HAlign := haCenter;
+          cmAlignRight: st.HAlign := haRight;
+        end;
+        ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
       end;
-      ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
-    end;
   Model.Changed;
   Touch;
   UpdateBar;
@@ -7148,23 +7208,25 @@ end;
 procedure TMainForm.ApplyNumberFormat(const code: string);
 var
   sel: TRect;
+  areas: TAreaList;
   r, c: Integer;
   st: TCellStyle;
 begin
-  sel := Trimmed(FGrid.Selection, 1000);
-  if Int64(sel.Bottom - sel.Top + 1) * (sel.Right - sel.Left + 1) > 200000 then
+  areas := SelAreas(1000);
+  if AreasTooBig(areas, 200000) then
   begin
     MessageDlg('Format', 'That is too many cells to format in one go.', mtInformation, [mbOK], 0);
     Exit;
   end;
   RememberSel('Number format');
-  for r := sel.Top to sel.Bottom do
-    for c := sel.Left to sel.Right do
-    begin
-      st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
-      st.NumFmt := code;
-      ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
-    end;
+  for sel in areas do
+    for r := sel.Top to sel.Bottom do
+      for c := sel.Left to sel.Right do
+      begin
+        st := ActiveSheet.Layout.StyleOf(r + 1, c + 1);
+        st.NumFmt := code;
+        ActiveSheet.Layout.SetStyle(r + 1, c + 1, st);
+      end;
   Model.Changed;
   Touch;
 end;
@@ -7199,10 +7261,60 @@ procedure TMainForm.InsertDelete(Cmd: TCmd);
 var
   sel: TRect;
   msg: string;
+  at: array of Integer;
+  i, j, v, n: Integer;
+  rows: Boolean;
 begin
   sel := FGrid.Selection;
   RememberAll('Insert or delete');
   RememberReferring('Insert or delete', ActiveSheet);
+  if (FGrid.AreaCount > 1) and (Cmd in [cmInsertRow, cmInsertCol, cmDeleteRow, cmDeleteCol]) then
+  begin
+    { the rows (columns) of all the areas, from the far end back so the ones still to do stay where they are }
+    rows := Cmd in [cmInsertRow, cmDeleteRow];
+    at := nil;
+    n := 0;
+    for i := 0 to FGrid.AreaCount - 1 do
+    begin
+      sel := Trimmed(FGrid.AreaAt(i));
+      if rows then v := sel.Top else v := sel.Left;
+      if rows then j := sel.Bottom else j := sel.Right;
+      for v := v to j do
+      begin
+        if n >= Length(at) then SetLength(at, n * 2 + 16);
+        at[n] := v;
+        Inc(n);
+      end;
+      if n > 100000 then begin n := 0; Break; end;
+    end;
+    for i := 1 to n - 1 do
+    begin
+      v := at[i];
+      j := i - 1;
+      while (j >= 0) and (at[j] < v) do begin at[j + 1] := at[j]; Dec(j); end;
+      at[j + 1] := v;
+    end;
+    msg := '';
+    for i := 0 to n - 1 do
+    begin
+      if (i > 0) and (at[i] = at[i - 1]) then Continue;
+      case Cmd of
+        cmInsertRow: msg := InsertRows(ActiveSheet, at[i] + 1, 1);
+        cmInsertCol: msg := InsertCols(ActiveSheet, at[i] + 1, 1);
+        cmDeleteRow: msg := DeleteRows(ActiveSheet, at[i] + 1, at[i] + 1);
+      else
+        msg := DeleteCols(ActiveSheet, at[i] + 1, at[i] + 1);
+      end;
+      if msg <> '' then Break;
+    end;
+    FGrid.SelectCell(FGrid.Row, FGrid.Col);
+  end
+  else if (FGrid.AreaCount > 1) and not OneAreaOnly('Inserting or deleting cells') then
+  begin
+    DoUndo(False);
+    Exit;
+  end
+  else
   case Cmd of
     cmInsertRow: msg := InsertRows(ActiveSheet, sel.Top + 1, sel.Bottom - sel.Top + 1);
     cmInsertCol: msg := InsertCols(ActiveSheet, sel.Left + 1, sel.Right - sel.Left + 1);

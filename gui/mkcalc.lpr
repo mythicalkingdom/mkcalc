@@ -977,6 +977,32 @@ begin
   Check((At(0, 0) = 'two') and (At(1, 0) = 'three') and (At(2, 0) = 'one') and (At(3, 0) = 'one'), 'a row moved down: ' + At(0, 0) + At(1, 0) + At(2, 0) + At(3, 0));
   MainForm.Run(cmUndo);
 
+  { several areas }
+  MainForm.Run(cmInsertSheet);
+  Put(0, 0, '1'); Put(1, 0, '2'); Put(2, 0, '3'); Put(3, 0, '4'); Put(0, 2, '10');
+  MainForm.Grid.SelectCell(0, 0);
+  MainForm.Grid.AddArea;
+  MainForm.Grid.SelectCell(2, 0);
+  MainForm.Grid.AddArea;
+  MainForm.Grid.SelectCell(0, 2);
+  Check(MainForm.Grid.AreaCount = 3, 'three areas');
+  MainForm.Run(cmBold);
+  Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.StyleOf(1, 1).Bold and MainForm.Workbook[MainForm.CurrentSheet].Layout.StyleOf(3, 1).Bold
+    and MainForm.Workbook[MainForm.CurrentSheet].Layout.StyleOf(1, 3).Bold and not MainForm.Workbook[MainForm.CurrentSheet].Layout.StyleOf(2, 1).Bold,
+    'bold in every area and only there');
+  MainForm.Run(cmClear);
+  Check((At(0, 0) = '') and (At(2, 0) = '') and (At(0, 2) = '') and (At(1, 0) = '2'), 'clear empties every area');
+  MainForm.Run(cmUndo);
+  Check((At(0, 0) = '1') and (At(2, 0) = '3') and (At(0, 2) = '10'), 'one undo brings them all back');
+  MainForm.Grid.SelectCell(0, 0);
+  Check(MainForm.Grid.AreaCount = 1, 'picking a cell drops the other areas');
+  MainForm.Grid.AddArea;
+  MainForm.Grid.SelectCell(2, 0);
+  MainForm.Run(cmDeleteRow);
+  Check((At(0, 0) = '2') and (At(1, 0) = '4'), 'the rows of both areas go: ' + At(0, 0) + ' ' + At(1, 0));
+  MainForm.Run(cmUndo);
+  Check((At(0, 0) = '1') and (At(3, 0) = '4'), 'and come back in one step');
+
   { links }
   MainForm.Run(cmInsertSheet);
   Put(0, 0, 'go');
