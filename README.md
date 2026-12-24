@@ -334,8 +334,8 @@ runs on has a Stop button. This is a first version of a VBA interpreter, so expe
 which line stopped it and why.
 
 * The language: variables and arrays, `If`, `Select Case`, the loops, `With`, `Sub` and `Function`, `On Error`, the usual
-  text, number and date functions, `Collection` and `Scripting.Dictionary`, `MsgBox` and `InputBox`, user types, `Enum`
-  and class modules with properties.
+  text, number and date functions, `Collection`, `Scripting.Dictionary` and `VBScript.RegExp`, `MsgBox` and `InputBox`,
+  user types, `Enum` and class modules with properties.
 * The workbook: `Range`, `Cells`, `Rows`, `Columns`, `Selection`, `ActiveCell`, values and formulas (also R1C1), `Offset`,
   `Resize`, `End`, inserting and deleting rows, columns and blocks of cells, copy, paste, fill, sort, filter, remove duplicates, text to columns, find and replace, number
   formats, fonts, fills, borders, alignment, widths, merged and hidden cells, sheets (add, copy, move, delete),
