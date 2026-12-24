@@ -345,7 +345,9 @@ which line stopped it and why.
   `Application.Run`.
 * A macro is given no files, no other programs and no network. It cannot save the workbook. It can read the workbook's
   own path and your user name (`ThisWorkbook.Path`, `Application.UserName`).
-* Not yet: forms and controls, events (nothing runs by itself), formulas that read another workbook. Page settings other than the
+* A button on a sheet of an `.xlsm` file is shown, and a click runs its macro. Right-click selects it, to move or delete
+  it. Buttons are kept in `.xlsx` and `.xlsm` files, not in `.ods`.
+* Not yet: user forms, other controls (check boxes, lists), events (nothing runs by itself), formulas that read another workbook. Page settings other than the
   print area and titles are left to the Print window.
 
 ## Pictures

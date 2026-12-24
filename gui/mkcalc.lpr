@@ -400,6 +400,7 @@ const
   Src: AnsiString = 'Sub Report()'#10'Range("A1") = "Total"'#10'Range("B1").Formula = "=2*21"'#10'ActiveSheet.Name = "Done"'#10 +
     'Worksheets.Add'#10'MsgBox "ok"'#10'End Sub'#10;
 var
+  fb: TFormButton;
   book: TWorkbook;
   host: TGuiMacroHost;
   runner: TVbaRunner;
@@ -456,6 +457,26 @@ begin
   Application.ProcessMessages;
   Check((book.Count = count + 1) and (book.Find('Done') <> nil) and (book.Find('Done').Find(1, 1) <> nil), 'and Redo does it again');
   MainForm.Run(cmUndo);
+
+  { a button of the sheet runs its macro when clicked }
+  MainForm.Run(cmInsertSheet);
+  book := MainForm.Workbook;
+  book.Macros := Fixture(Src);
+  fb := Default(TFormButton);
+  fb.R1 := 2; fb.C1 := 3; fb.R2 := 4; fb.C2 := 4; fb.Caption := 'Report'; fb.Macro := '[0]!Report';
+  for i := 0 to book.Count - 1 do
+    if TSheetModel(MainForm.Grid.Model).Sheet = book[i] then book[i].Layout.AddButton(fb);
+  count := book.Count;
+  TSheetModel(MainForm.Grid.Model).Changed;
+  MainForm.FQuietMacros := True;
+  Check(TSheetModel(MainForm.Grid.Model).ObjectCount = 1, 'the button is on the sheet');
+  Check(TSheetModel(MainForm.Grid.Model).ObjectClick(0), 'and takes a click');
+  Application.ProcessMessages;
+  book := MainForm.Workbook;
+  Check((book.Count = count + 1) and (book.Find('Done') <> nil), 'its macro ran: ' + MainForm.MacroError);
+  MainForm.Run(cmUndo);
+  MainForm.Run(cmUndo);              { (and the sheet inserted for it) }
+  MainForm.FQuietMacros := False;
 
   { sheets added, copied, moved, renamed and deleted by a macro all go back }
   book := MainForm.Workbook;

@@ -246,6 +246,8 @@ type
     function Trimmed(const sel: TRect; least: Integer = 0): TRect;
     procedure RememberAll(const what: string);
     procedure DoRunMacro;
+    procedure ButtonPressed(Sender: TObject; index: Integer);
+    procedure RunButton(index: PtrInt);
     procedure ShowMacroSheet(Sender: TObject);
   public
     procedure RunMacroNamed(host: TGuiMacroHost; runner: TVbaRunner; const full, title: string);
@@ -462,6 +464,8 @@ type
   public
     { set by tests in place of the window }
     OnAskSpelling: TAskSpelling;
+    { set by tests: a button's macro runs without windows }
+    FQuietMacros: Boolean;
   public
     function CheckSpelling: string;
     function AddSparklines(const data, at: string; kind: Integer; ends, negative: Boolean): string;
@@ -2425,6 +2429,7 @@ begin
     m.OnArrayPart := @ArrayPartRefused;
     m.Book := FBook;
     m.OnBeforeObject := @BeforeChartMove;
+    m.OnButton := @ButtonPressed;
     FModels.Add(m);
   end;
   FillTabs;
@@ -4979,6 +4984,7 @@ var
 begin
   if FGrid.SelectedObject >= 0 then
   begin
+    if Model.ButtonOf(FGrid.SelectedObject) >= 0 then begin FStatus.RightText := 'A button cannot be copied here'; exit; end;
     CopyOneChart(FGrid.SelectedObject, cut);
     Exit;
   end;
@@ -5810,6 +5816,56 @@ begin
     end;
     k := MacroDialog(Self, macros, modules);
     if k >= 0 then RunMacroNamed(host, runner, macros[k].Module + '.' + macros[k].Name, macros[k].Name);
+  finally
+    runner.Free;
+    host.Free;
+    FGrid.SetFocus;
+  end;
+end;
+
+{ a button of the sheet was clicked: its macro runs.  The run waits until the mouse is done with. }
+procedure TMainForm.ButtonPressed(Sender: TObject; index: Integer);
+begin
+  Application.QueueAsyncCall(@RunButton, index);
+end;
+
+procedure TMainForm.RunButton(index: PtrInt);
+var
+  list: TFormButtonArray;
+  modules: TVbaModules;
+  host: TGuiMacroHost;
+  runner: TVbaRunner;
+  macro: string;
+  i: Integer;
+begin
+  list := ActiveSheet.Layout.ButtonList;
+  if (index < 0) or (index > High(list)) then exit;
+  { as the file says it: [0]!Name, or a sheet or module before the macro }
+  macro := list[index].Macro;
+  while Pos('!', macro) > 0 do Delete(macro, 1, Pos('!', macro));
+  if macro = '' then begin FStatus.RightText := 'This button has no macro'; exit; end;
+  if FBook.Macros = '' then
+  begin
+    MessageForm(Self, 'Button', 'This button runs the macro ' + macro + ', and the workbook holds no macros.', ['OK']);
+    exit;
+  end;
+  if FGrid.Editing then FGrid.CommitEdit;
+  if FFxSheet >= 0 then EndForeign(True);
+  host := nil;
+  runner := nil;
+  try
+    try
+      modules := ReadVbaProject(FBook.Macros);
+      host := TGuiMacroHost.CreateGui(Self, FBook, FCalc, ActiveSheet);
+      runner := TVbaRunner.Create(host);
+      host.Pool := runner.Pool;
+      for i := 0 to High(modules) do runner.AddModule(modules[i].Name, modules[i].Source);
+      host.Quiet := FQuietMacros;
+      RunMacroNamed(host, runner, macro, macro);
+    except
+      on e: Exception do
+        MessageForm(Self, 'Button', 'The macro ' + macro + ' cannot be run: ' + e.Message, ['OK']);
+    end;
   finally
     runner.Free;
     host.Free;
@@ -7554,7 +7610,7 @@ procedure TMainForm.EditChart(Sender: TObject; Index: Integer);
 var
   d: TChartDef;
 begin
-  if Index >= ActiveSheet.Layout.ChartCount then exit;       { a picture has nothing to set }
+  if Index >= ActiveSheet.Layout.ChartCount then exit;       { a picture or a button has nothing to set }
   d := ActiveSheet.Layout.Chart(Index);
   if ChartDialog(Self, FBook, ActiveSheet, d, False) then
   begin
@@ -7570,7 +7626,19 @@ end;
 procedure TMainForm.DeleteChart(Sender: TObject; Index: Integer);
 var
   i: Integer;
+  list: TFormButtonArray;
 begin
+  if Model.ButtonOf(Index) >= 0 then
+  begin
+    RememberAll('Delete button');
+    list := ActiveSheet.Layout.ButtonList;
+    Delete(list, Model.ButtonOf(Index), 1);
+    FGrid.SelectedObject := -1;
+    ActiveSheet.Layout.SetButtonList(list);
+    Model.Changed;
+    Touch;
+    exit;
+  end;
   if Index < ActiveSheet.Layout.ChartCount then FUndo.RememberCharts('Delete chart', ActiveSheet)
   else FUndo.RememberCharts('Delete picture', ActiveSheet);
   FGrid.SelectedObject := -1;

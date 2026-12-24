@@ -5,13 +5,15 @@ unit uSheetModel;
 interface
 
 uses
-  Classes, SysUtils, Types, BGRABitmap, uGrid, uSheet, uWorkbook, uCalc, uStyles, uCondFmt;
+  Classes, SysUtils, Types, Graphics, Forms, BGRABitmap, BGRABitmapTypes, uGrid, uSheet, uWorkbook, uCalc, uStyles, uCondFmt;
 
 type
   { an entry that breaks a validation rule: True lets it through (a warning the user goes on from) }
   TValidateEvent = function(const Rule: TValRule; const Msg: string): Boolean of object;
 
   TSheetCellNotify = procedure(r, c: Integer) of object;
+
+  TButtonClick = procedure(Sender: TObject; index: Integer) of object;
 
   TSheetModel = class(TGridModel)
   private
@@ -24,6 +26,7 @@ type
     FOnValidate: TValidateEvent;
     FOnArrayPart: TNotifyEvent;
     FOnBeforeObject: TNotifyEvent;
+    FOnButton: TButtonClick;
     FOnRefused: TNotifyEvent;
     FOnFolded: TNotifyEvent;
   public
@@ -43,6 +46,7 @@ type
     property OnFolded: TNotifyEvent read FOnFolded write FOnFolded;         { a group was folded or opened in the headings }
     property OnRefused: TNotifyEvent read FOnRefused write FOnRefused;      { a locked cell of a protected sheet }
     property OnBeforeObject: TNotifyEvent read FOnBeforeObject write FOnBeforeObject;   { before a chart is moved or sized }
+    property OnButton: TButtonClick read FOnButton write FOnButton;
     { the last row and column (from 0) that a chart covers; False when there is no chart }
     function ChartExtent(out lastRow, lastCol: Integer): Boolean;
     function ObjectCount: Integer; override;
@@ -56,6 +60,9 @@ type
     function CellShorter(r, c, step: Integer): string; override;
     procedure CellStyle(r, c: Integer; var st: TGridCellStyle); override;
     { the values and look of a sparkline }
+    function ObjectClick(i: Integer): Boolean; override;
+    { the button that object i is, or -1 }
+    function ButtonOf(i: Integer): Integer;
     procedure SparkInto(const d: TSparkline; var st: TGridCellStyle);
     procedure BeginPaint; override;
     function CellIsEmpty(r, c: Integer): Boolean; override;
@@ -142,8 +149,20 @@ end;
 { charts: the sheet keeps points, the grid pixels at 96 dpi }
 function TSheetModel.ObjectCount: Integer;
 begin
-  { the charts, then the pictures }
-  Result := FSheet.Layout.ChartCount + PictureCount(FSheet.Layout);
+  { the charts, then the pictures, then the buttons }
+  Result := FSheet.Layout.ChartCount + PictureCount(FSheet.Layout) + Length(FSheet.Layout.ButtonList);
+end;
+
+function TSheetModel.ButtonOf(i: Integer): Integer;
+begin
+  Result := i - FSheet.Layout.ChartCount - PictureCount(FSheet.Layout);
+  if (Result < 0) or (Result >= Length(FSheet.Layout.ButtonList)) then Result := -1;
+end;
+
+function TSheetModel.ObjectClick(i: Integer): Boolean;
+begin
+  Result := (ButtonOf(i) >= 0) and Assigned(FOnButton);
+  if Result then FOnButton(Self, ButtonOf(i));
 end;
 
 procedure TSheetModel.ObjectPlace(i: Integer; out r, c, dx, dy, w, h: Integer);
@@ -151,7 +170,22 @@ var
   d: TChartDef;
   row, col: Integer;
   px, py, pw, ph: Double;
+  b: TFormButton;
+  k: Integer;
 begin
+  if ButtonOf(i) >= 0 then
+  begin
+    b := FSheet.Layout.ButtonList[ButtonOf(i)];
+    r := b.R1 - 1;
+    c := b.C1 - 1;
+    dx := b.DX1;
+    dy := b.DY1;
+    w := b.DX2 - b.DX1;
+    for k := b.C1 to b.C2 - 1 do Inc(w, ColWidth(k - 1));
+    h := b.DY2 - b.DY1;
+    for k := b.R1 to b.R2 - 1 do Inc(h, RowHeight(k - 1));
+    exit;
+  end;
   if i >= FSheet.Layout.ChartCount then
   begin
     PicturePlace(FSheet.Layout, FSheet.Layout.Kept[PictureIndex(FSheet.Layout, i - FSheet.Layout.ChartCount)], row, col, px, py, pw, ph);
@@ -173,8 +207,31 @@ end;
 procedure TSheetModel.SetObjectPlace(i, r, c, dx, dy, w, h: Integer);
 var
   d: TChartDef;
+  list: TFormButtonArray;
+  b: TFormButton;
+  k, left: Integer;
 begin
   if Assigned(FOnBeforeObject) then FOnBeforeObject(Self);
+  k := ButtonOf(i);
+  if k >= 0 then
+  begin
+    list := FSheet.Layout.ButtonList;
+    b := list[k];
+    b.R1 := r + 1; b.C1 := c + 1; b.DX1 := dx; b.DY1 := dy;
+    b.C2 := b.C1;
+    left := dx + w;
+    while (b.C2 < MaxCol) and (left >= ColWidth(b.C2 - 1)) do begin Dec(left, ColWidth(b.C2 - 1)); Inc(b.C2); end;
+    b.DX2 := left;
+    b.R2 := b.R1;
+    left := dy + h;
+    while (b.R2 < MaxRow) and (left >= RowHeight(b.R2 - 1)) do begin Dec(left, RowHeight(b.R2 - 1)); Inc(b.R2); end;
+    b.DY2 := left;
+    list[k] := b;
+    FSheet.Layout.SetButtonList(list);
+    Changed;
+    if Assigned(FOnEdited) then FOnEdited(Self);
+    exit;
+  end;
   if i >= FSheet.Layout.ChartCount then
   begin
     SetPicturePlace(FSheet.Layout.Kept[PictureIndex(FSheet.Layout, i - FSheet.Layout.ChartCount)], r + 1, c + 1,
@@ -196,7 +253,24 @@ begin
 end;
 
 procedure TSheetModel.DrawObject(i: Integer; B: TBGRABitmap; const rc: TRect; scale: Double);
+var
+  ts: TTextStyle;
 begin
+  if ButtonOf(i) >= 0 then
+  begin
+    B.FillRect(rc.Left, rc.Top, rc.Right, rc.Bottom, BGRA(228, 228, 228), dmSet);
+    B.Rectangle(rc.Left, rc.Top, rc.Right, rc.Bottom, BGRA(150, 150, 150), dmSet);
+    B.FontName := Screen.SystemFont.Name;
+    if (B.FontName = '') or (B.FontName = 'default') then B.FontName := 'Sans';
+    B.FontHeight := Round(13 * scale);
+    ts := Default(TTextStyle);
+    ts.Alignment := taCenter;
+    ts.Layout := tlCenter;
+    ts.Wordbreak := True;
+    ts.Clipping := False;
+    B.TextRect(rc, rc.Left, rc.Top, FSheet.Layout.ButtonList[ButtonOf(i)].Caption, ts, BGRA(34, 34, 34));
+    exit;
+  end;
   if i >= FSheet.Layout.ChartCount then
     PaintPicture(B, rc, PictureData(FSheet.Layout.Kept[PictureIndex(FSheet.Layout, i - FSheet.Layout.ChartCount)]))
   else
