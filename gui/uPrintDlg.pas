@@ -13,7 +13,7 @@ type
   TPrintCountEvent = function(const Ps: TSheetPageSetup; Selection: Boolean): Integer of object;
   TPrintPreviewEvent = procedure(const Ps: TSheetPageSetup; Selection: Boolean) of object;
 
-{ Ps comes in as the setup of last time and goes out as chosen; Printer and Copies are for the Print button;
+{ Ps comes in as the setup of last time and goes out as chosen (on Cancel too); Printer and Copies are for the Print button;
   HasSelection says that there is more than one cell selected }
 function PrintDialog(Owner: TComponent; var Ps: TSheetPageSetup; var Selection: Boolean; HasSelection: Boolean;
   out Printer: string; out Copies: Integer; Counter: TPrintCountEvent; Preview: TPrintPreviewEvent): TPrintAction;
@@ -249,7 +249,13 @@ begin
       Copies := Max(1, StrToIntDef(Trim(f.Copies.Text), 1));
       Result := f.Chosen;
     end
-    else begin CloseFlatPopups; Result := paCancel; end;
+    else
+    begin
+      { what was chosen is remembered even when nothing is printed }
+      CloseFlatPopups;
+      Ps := f.Current;
+      Result := paCancel;
+    end;
   finally
     names.Free;
     f.Free;

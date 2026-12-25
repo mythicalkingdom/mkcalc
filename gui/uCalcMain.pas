@@ -7535,6 +7535,14 @@ begin
   Result.Footer := p.Footer;
 end;
 
+{ whether the Print window came back with the choices it was opened with }
+function SameChoices(const a, b: TSheetPageSetup): Boolean;
+begin
+  Result := (a.Paper = b.Paper) and (a.Landscape = b.Landscape) and (a.LeftMm = b.LeftMm) and (a.RightMm = b.RightMm) and
+    (a.TopMm = b.TopMm) and (a.BottomMm = b.BottomMm) and (a.ScalePct = b.ScalePct) and (a.FitWide = b.FitWide) and
+    (a.FitTall = b.FitTall) and (a.Gridlines = b.Gridlines) and (a.Header = b.Header) and (a.Footer = b.Footer);
+end;
+
 { what was chosen in the Print window becomes the sheet's; what was not touched stays as the file had it }
 procedure TMainForm.KeepPage(const chosen: TSheetPageSetup);
 const
@@ -7683,7 +7691,13 @@ begin
   sel := multi;
   chosen := CurrentPage;
   act := PrintDialog(Self, chosen, sel, multi, printer, copies, @PrintCount, @PreviewSetup);
-  if act = paCancel then begin FGrid.SetFocus; Exit; end;
+  { closed without printing: the choices are kept all the same, but a sheet is only touched when something was changed }
+  if act = paCancel then
+  begin
+    if not SameChoices(chosen, CurrentPage) then KeepPage(chosen);
+    FGrid.SetFocus;
+    Exit;
+  end;
   KeepPage(chosen);
   title := PrintTitle;
   try
