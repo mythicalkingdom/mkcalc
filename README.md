@@ -227,6 +227,13 @@ apart. Drag a divider to move it; double-click it, or drag it to the headings, t
 the mouse and the scroll bars move the pane last clicked in. A sheet is either split or has frozen rows and columns, not both.
 The split is saved in .xlsx and .ods.
 
+## LAMBDA, spilled blocks and forecasting
+
+LAMBDA makes a function of your own, typed in a formula or given a name with Insert > Names, and MAP, REDUCE, SCAN, BYROW,
+BYCOL and MAKEARRAY apply one over a block. `A1#` is the whole block spilled from A1, and a range can run from one INDEX to
+another. FORECAST.ETS and its companions forecast a series with a trend and a season. Excel does not publish how it fits
+that model, so these forecasts are close to Excel's (typically within a few percent) but not the same.
+
 ## Inserting and deleting
 
 Insert and Delete work on whole rows and columns, on sheets, and on a block of cells: *Cells, Shifting Down/Right* and
