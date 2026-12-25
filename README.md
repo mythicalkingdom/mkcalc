@@ -234,6 +234,13 @@ BYCOL and MAKEARRAY apply one over a block. `A1#` is the whole block spilled fro
 another. FORECAST.ETS and its companions forecast a series with a trend and a season. Excel does not publish how it fits
 that model, so these forecasts are close to Excel's (typically within a few percent) but not the same.
 
+## Export JSON
+
+File > Export JSON writes the sheet, or the selected cells, as an array with one object for each row, holding values and not
+formulas. The properties are named from the column headings, or by the column letters when there are none. Numbers and
+TRUE/FALSE stay as such, dates and times are written as `2026-12-25` and `13:30:00`, and empty cells and errors are `null`.
+Empty rows and rows hidden by a filter are left out.
+
 ## Inserting and deleting
 
 Insert and Delete work on whole rows and columns, on sheets, and on a block of cells: *Cells, Shifting Down/Right* and

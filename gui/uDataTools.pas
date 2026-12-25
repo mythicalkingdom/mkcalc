@@ -20,6 +20,9 @@ function SplitWouldCover(sh: TSheet; const g: TRange; const seps: string; togeth
 
 function DuplicatesDialog(Owner: TComponent; names: TStrings; var header: Boolean; chosen: TStrings): Boolean;
 function SplitDialog(Owner: TComponent; const sample: string; out seps: string; out together: Boolean): Boolean;
+{ File > Export JSON: headings and onlySelection come in as suggested and go out as chosen; hasSelection: more than one
+  cell is selected }
+function JsonDialog(Owner: TComponent; var headings, onlySelection: Boolean; hasSelection: Boolean): Boolean;
 
 implementation
 
@@ -306,6 +309,31 @@ begin
     seps := f.Chosen;
     together := f.Together.Checked;
     Result := seps <> '';
+  finally
+    f.Free;
+  end;
+end;
+
+function JsonDialog(Owner: TComponent; var headings, onlySelection: Boolean; hasSelection: Boolean): Boolean;
+var
+  f: TToolWindow;
+  cHead, cSel: TCheckBox;
+begin
+  Result := False;
+  f := NewWindow(Owner, 'Export JSON', S_(420), S_(200));
+  try
+    FlatLabel(f, 'Each row becomes an object, with the values shown here.', S_(20), S_(14));
+    cHead := Tick(f, 'First row is column headings', S_(20), S_(48), headings);
+    cHead.Width := S_(380);
+    cSel := Tick(f, 'Only the selected cells', S_(20), S_(84), onlySelection and hasSelection);
+    cSel.Width := S_(380);
+    cSel.Enabled := hasSelection;
+    FlatButton(f, 'Export...', S_(204), S_(146), S_(90), True, mrOk);
+    FlatButton(f, 'Cancel', S_(310), S_(146), S_(90), False, mrCancel);
+    if f.ShowModal <> mrOk then Exit;
+    headings := cHead.Checked;
+    onlySelection := cSel.Checked;
+    Result := True;
   finally
     f.Free;
   end;

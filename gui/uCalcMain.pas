@@ -7,7 +7,7 @@ interface
 uses
   uSpell, uSpellDlg, uConsolidate,
   Classes, SysUtils, Graphics, Controls, Forms, Menus, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uProtect, uComplete, uDataTools, uLinkDlg, LCLIntf, uWhatIf, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, uControls, uControlDlg, uSlicer, uSlicerDlg, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uProtect, uComplete, uDataTools, uLinkDlg, LCLIntf, uWhatIf, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uJsonExport, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, uControls, uControlDlg, uSlicer, uSlicerDlg, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -15,7 +15,7 @@ const
 type
   TAreaList = array of TRect;
 
-  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmPassword, cmQuit, cmSlicer, cmControls, cmCtlButton, cmCtlCheck, cmCtlOption, cmCtlDrop, cmCtlList, cmCtlSpin, cmCtlScroll, cmCtlGroup, cmCtlLabel,
+  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmExportJson, cmPassword, cmQuit, cmSlicer, cmControls, cmCtlButton, cmCtlCheck, cmCtlOption, cmCtlDrop, cmCtlList, cmCtlSpin, cmCtlScroll, cmCtlGroup, cmCtlLabel,
           cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmTableSettings, cmValidation, cmNote, cmChart, cmTable, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
@@ -316,6 +316,7 @@ type
     function PrintTitle: string;
     procedure PreviewSetup(const Ps: TSheetPageSetup; Selection: Boolean);
     procedure DoPreview;
+    procedure DoExportJson;
     function PrintCount(const Ps: TSheetPageSetup; Selection: Boolean): Integer;
     procedure RecentMenu;
     procedure DoFunctionWizard;
@@ -482,6 +483,9 @@ type
     { what to answer to "Save changes first?" without asking; mrNone asks }
     property CloseAnswer: TModalResult read FCloseAnswer write FCloseAnswer;
     function PrintToPdf(const fn: string; const Ps: TSheetPageSetup; Selection: Boolean): Integer;
+    { the sheet (or the selected cells) as JSON; the number of objects written }
+    function ExportJsonTo(const fn: string; headings, onlySelection: Boolean): Integer;
+    function JsonRange(onlySelection: Boolean; out r1, c1, r2, c2: Integer): Boolean;
     procedure KeepPage(const chosen: TSheetPageSetup);
     function PageNow: TSheetPageSetup;
     procedure RecentAdd(const fn: string);
@@ -894,6 +898,7 @@ begin
   Item('Open in New Window...', cmOpenWindow, VK_O, [ssCtrl, ssShift]);
   Item('Save', cmSave, VK_S, [ssCtrl]);
   Item('Save As...', cmSaveAs, VK_S, [ssCtrl, ssShift]);
+  Item('Export JSON...', cmExportJson);
   Item('Password...', cmPassword);
   FMenu.AddSep;
   Item('Print Preview...', cmPreview);
@@ -7655,6 +7660,83 @@ begin
   end;
 end;
 
+{ the cells an export takes: all that are filled, or those of them that are selected (from 1) }
+function TMainForm.JsonRange(onlySelection: Boolean; out r1, c1, r2, c2: Integer): Boolean;
+var
+  sel: TRect;
+begin
+  Result := FilledRange(ActiveSheet, r1, c1, r2, c2);
+  if not Result or not onlySelection then exit;
+  sel := FGrid.Selection;
+  r1 := Max(r1, sel.Top + 1); c1 := Max(c1, sel.Left + 1);
+  r2 := Min(r2, sel.Bottom + 1); c2 := Min(c2, sel.Right + 1);
+  Result := (r1 <= r2) and (c1 <= c2);
+end;
+
+function TMainForm.ExportJsonTo(const fn: string; headings, onlySelection: Boolean): Integer;
+var
+  r1, c1, r2, c2: Integer;
+  json, path, temp: string;
+  f: TFileStream;
+begin
+  Result := 0;
+  json := '[]'#10;
+  FCalc.Recalc;
+  if JsonRange(onlySelection, r1, c1, r2, c2) then json := RangeToJson(ActiveSheet, r1, c1, r2, c2, headings, Result);
+  path := SaveTarget(fn);
+  temp := TempBeside(path);
+  try
+    f := TFileStream.Create(temp, fmCreate);
+    try
+      f.WriteBuffer(json[1], Length(json));
+    finally
+      f.Free;
+    end;
+    PutInPlace(temp, path);
+  except
+    DeleteFile(temp);
+    raise;
+  end;
+end;
+
+procedure TMainForm.DoExportJson;
+var
+  r1, c1, r2, c2, n: Integer;
+  multi, only, headings: Boolean;
+  d: TSaveDialog;
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  multi := (FGrid.Selection.Right > FGrid.Selection.Left) or (FGrid.Selection.Bottom > FGrid.Selection.Top);
+  only := multi;
+  FCalc.Recalc;
+  if not JsonRange(only, r1, c1, r2, c2) then
+  begin
+    MessageDlg('Export JSON', 'There is nothing to export: the cells are empty.', mtInformation, [mbOK], 0);
+    Exit;
+  end;
+  headings := HasHeadings(ActiveSheet, r1, c1, r2, c2);
+  if not JsonDialog(Self, headings, only, multi) then begin FGrid.SetFocus; Exit; end;
+  d := TSaveDialog.Create(Self);
+  try
+    d.Title := 'Export JSON';
+    d.Filter := 'JSON (*.json)|*.json|All files|*';
+    d.DefaultExt := 'json';
+    d.Options := d.Options + [ofOverwritePrompt];
+    d.FileName := PrintTitle;
+    d.InitialDir := GetSetting('dir', GetUserDir);
+    if d.Execute then
+    try
+      n := ExportJsonTo(d.FileName, headings, only);
+      FStatus.RightText := 'Exported ' + IntToStr(n) + ' rows as ' + ExtractFileName(d.FileName);
+    except
+      on E: Exception do MessageDlg('Export JSON', E.Message, mtError, [mbOK], 0);
+    end;
+  finally
+    d.Free;
+  end;
+  FGrid.SetFocus;
+end;
+
 { File > Print Preview: with the paper and scale of last time }
 procedure TMainForm.DoPreview;
 var
@@ -9653,6 +9735,7 @@ begin
     cmRecent1..cmRecent8: RecentOpen(Ord(Cmd) - Ord(cmRecent1));
     cmSave: SaveDoc(False);
     cmSaveAs: SaveDoc(True);
+    cmExportJson: DoExportJson;
     cmPassword: DoPassword;
     cmQuit: Close;
     cmAutoSum: DoAutoSum;
