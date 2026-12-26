@@ -7,6 +7,10 @@ A query fills a block of cells from a database, with a header row. PostgreSQL an
 1. Data > Database Connections...: give the connection a name (for example `sales`) and its type. For a server fill in the
    server (empty for the local socket; with MariaDB `localhost` is the socket too), port (empty for the usual one), database and user; for SQLite choose the file.
    Test tries it.
+
+   The list is one for mkcalc and mkdata: a database set up in either shows in both (`~/.config/mk/connections.ini`; a list
+   made before is brought into it). A workbook's query finds its connection by name, so renaming or removing one, in either
+   program, leaves queries that used the name without it.
 2. Put the cursor where the result is to start, Data > Database Query..., write the SQL, Preview, OK.
 
 Data > Refresh Query runs it again; Refresh All Queries runs every query of the workbook; Edit Query changes it; Remove
@@ -15,7 +19,7 @@ Query forgets it and leaves the cells. A refresh is one Undo step.
 ## Passwords
 
 A server's password is asked for when the server wants one. It is kept in the desktop's keyring, or only until mkcalc
-is closed ("Ask each time"), and belongs to that user, server and database, so it is not offered to any other. It is
+is closed ("Ask each time"), and belongs to that user, server and database, so it is not offered to any other. mkdata uses the same one. It is
 never written to the workbook or to mkcalc's settings. A password in `~/.pgpass` is used too (PostgreSQL). Without a keyring (as on
 Windows for now) it is kept only until mkcalc is closed.
 

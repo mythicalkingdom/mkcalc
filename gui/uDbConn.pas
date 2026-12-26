@@ -1,8 +1,8 @@
 unit uDbConn;
 {$mode objfpc}{$H+}
-{ The user's database connections, and which queries from files the user has agreed to run.  Both live in
-  the settings folder, never in a workbook.  (Passwords, when there are databases that need them, go to
-  the desktop's keyring and not here.) }
+{ The user's database connections, and which queries from files the user has agreed to run.  Neither is ever in a
+  workbook.  The list of connections is mkdb's, one for the MK programs (mkdata shows the same); what has been agreed
+  to is mkcalc's own.  Passwords are in the desktop's keyring. }
 
 interface
 
@@ -21,8 +21,17 @@ type
   end;
   TDbConnArray = array of TDbConn;
 
+{ dir: mkcalc's settings folder.  In its usual place the shared list is used }
 function LoadConnections(const dir: string): TDbConnArray;
+{ the list as a whole }
 procedure SaveConnections(const dir: string; const list: TDbConnArray);
+{ only what was changed from was to now, so that what another program has added meanwhile stays }
+procedure SaveChanged(const dir: string; const was, now: TDbConnArray);
+
+{ the password kept in the keyring, '' none }
+function PasswordOf(const conn: TDbConn): string;
+function KeepPassword(const conn: TDbConn; const labelText, password: string; out why: string): Boolean;
+procedure DropPassword(const conn: TDbConn);
 function FindConnection(const list: TDbConnArray; const name: string): Integer;
 
 { a query is trusted as long as its SQL and the database it goes to stay the same }
@@ -42,79 +51,126 @@ function RunOnConnection(const conn: TDbConn; const sql: string; const values: T
 
 implementation
 
-uses IniFiles, md5, uQuerySqlite, uQueryPg, uQueryMy;
-
-function ConnFile(const dir: string): string;
-begin
-  Result := IncludeTrailingPathDelimiter(dir) + 'connections.ini';
-end;
+uses IniFiles, md5, uDbSession, uDbConnList, uQuerySqlite, uQueryPg, uQueryMy;
 
 function TrustFile(const dir: string): string;
 begin
   Result := IncludeTrailingPathDelimiter(dir) + 'trusted-queries.txt';
 end;
 
+{ the record mkdb keeps: the file of SQLite is its database, and a file has no server }
+function ToShared(const c: uDbConn.TDbConn): TDbSaved;
+begin
+  Result := Default(TDbSaved);
+  Result.Name := c.Name;
+  if c.Kind = 'sqlite' then
+  begin
+    Result.Conn.Kind := skSqlite;
+    Result.Conn.Database := c.Path;
+    exit;
+  end;
+  if c.Kind = 'mysql' then Result.Conn.Kind := skMysql else Result.Conn.Kind := skPostgres;
+  Result.Conn.Host := c.Host;
+  Result.Conn.Port := c.Port;
+  Result.Conn.Database := c.Database;
+  Result.Conn.User := c.User;
+  Result.Conn.SslMode := c.SslMode;
+  Result.AskPassword := c.AskPassword;
+end;
+
+function FromShared(const s: TDbSaved): uDbConn.TDbConn;
+begin
+  Result := Default(uDbConn.TDbConn);
+  Result.Name := s.Name;
+  case s.Conn.Kind of
+    skSqlite:
+      begin
+        Result.Kind := 'sqlite';
+        Result.Path := s.Conn.Database;
+        exit;
+      end;
+    skMysql: Result.Kind := 'mysql';
+  else
+    Result.Kind := 'postgresql';
+  end;
+  Result.Host := s.Conn.Host;
+  Result.Port := s.Conn.Port;
+  Result.Database := s.Conn.Database;
+  Result.User := s.Conn.User;
+  Result.SslMode := s.Conn.SslMode;
+  Result.AskPassword := s.AskPassword;
+end;
+
 function LoadConnections(const dir: string): TDbConnArray;
 var
-  ini: TMemIniFile;
-  names: TStringList;
-  i, n: Integer;
+  list: TDbSavedList;
+  i: Integer;
 begin
+  list := uDbConnList.LoadConnections(ConnectionsFileFor(dir));
   Result := nil;
-  if not FileExists(ConnFile(dir)) then exit;
-  ini := TMemIniFile.Create(ConnFile(dir));
-  names := TStringList.Create;
-  try
-    ini.ReadSections(names);
-    n := 0;
-    SetLength(Result, names.Count);
-    for i := 0 to names.Count - 1 do
-    begin
-      Result[n].Name := names[i];
-      Result[n].Kind := ini.ReadString(names[i], 'kind', 'sqlite');
-      Result[n].Path := ini.ReadString(names[i], 'path', '');
-      Result[n].Host := ini.ReadString(names[i], 'host', '');
-      Result[n].Port := ini.ReadInteger(names[i], 'port', 0);
-      Result[n].Database := ini.ReadString(names[i], 'database', '');
-      Result[n].User := ini.ReadString(names[i], 'user', '');
-      Result[n].SslMode := ini.ReadString(names[i], 'sslmode', '');
-      Result[n].AskPassword := ini.ReadString(names[i], 'password', 'keyring') = 'ask';
-      Inc(n);
-    end;
-  finally
-    names.Free;
-    ini.Free;
-  end;
+  SetLength(Result, Length(list));
+  for i := 0 to High(list) do Result[i] := FromShared(list[i]);
 end;
 
 procedure SaveConnections(const dir: string; const list: TDbConnArray);
 var
-  ini: TMemIniFile;
+  out_: TDbSavedList;
   i: Integer;
 begin
-  ForceDirectories(dir);
-  ini := TMemIniFile.Create(ConnFile(dir));
-  try
-    ini.Clear;
-    for i := 0 to High(list) do
+  out_ := nil;
+  SetLength(out_, Length(list));
+  for i := 0 to High(list) do out_[i] := ToShared(list[i]);
+  uDbConnList.SaveConnections(ConnectionsFileFor(dir), out_);
+end;
+
+function Same(const a, b: uDbConn.TDbConn): Boolean;
+var
+  x, y: TDbSaved;
+begin
+  x := ToShared(a);
+  y := ToShared(b);
+  Result := (x.Name = y.Name) and (x.Conn.Kind = y.Conn.Kind) and (x.Conn.Host = y.Conn.Host) and
+    (x.Conn.Port = y.Conn.Port) and (x.Conn.Database = y.Conn.Database) and (x.Conn.User = y.Conn.User) and
+    (x.Conn.SslMode = y.Conn.SslMode) and (x.AskPassword = y.AskPassword);
+end;
+
+procedure SaveChanged(const dir: string; const was, now: TDbConnArray);
+var
+  file_: string;
+  list: TDbSavedList;
+  i, k: Integer;
+begin
+  file_ := ConnectionsFileFor(dir);
+  list := uDbConnList.LoadConnections(file_);
+  for i := 0 to High(was) do
+    if FindConnection(now, was[i].Name) < 0 then
     begin
-      ini.WriteString(list[i].Name, 'kind', list[i].Kind);
-      if list[i].Kind = 'sqlite' then ini.WriteString(list[i].Name, 'path', list[i].Path)
-      else
-      begin
-        ini.WriteString(list[i].Name, 'host', list[i].Host);
-        ini.WriteInteger(list[i].Name, 'port', list[i].Port);
-        ini.WriteString(list[i].Name, 'database', list[i].Database);
-        ini.WriteString(list[i].Name, 'user', list[i].User);
-        ini.WriteString(list[i].Name, 'sslmode', list[i].SslMode);
-        if list[i].AskPassword then ini.WriteString(list[i].Name, 'password', 'ask')
-        else ini.WriteString(list[i].Name, 'password', 'keyring');
-      end;
+      k := ConnectionIndex(list, was[i].Name);
+      if k >= 0 then Delete(list, k, 1);
     end;
-    ini.UpdateFile;
-  finally
-    ini.Free;
+  for i := 0 to High(now) do
+  begin
+    k := FindConnection(was, now[i].Name);
+    if (k >= 0) and Same(was[k], now[i]) then continue;
+    k := ConnectionIndex(list, now[i].Name);
+    if k < 0 then Insert(ToShared(now[i]), list, Length(list)) else list[k] := ToShared(now[i]);
   end;
+  uDbConnList.SaveConnections(file_, list);
+end;
+
+function PasswordOf(const conn: TDbConn): string;
+begin
+  Result := SavedPassword(ToShared(conn).Conn);
+end;
+
+function KeepPassword(const conn: TDbConn; const labelText, password: string; out why: string): Boolean;
+begin
+  Result := StorePassword(ToShared(conn).Conn, labelText, password, why);
+end;
+
+procedure DropPassword(const conn: TDbConn);
+begin
+  ForgetPassword(ToShared(conn).Conn);
 end;
 
 function FindConnection(const list: TDbConnArray; const name: string): Integer;

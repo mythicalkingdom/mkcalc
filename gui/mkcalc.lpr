@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, uOfficeCrypt, uControls, uSlicer, uTable, uTableDlg, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFlat, uNumFmt, uComplete, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, uSpellDlg, uConsolidate, uKeyring, BGRABitmap, BGRABitmapTypes;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFlat, uNumFmt, uComplete, uFilter, uValidate, uSheetModel, Process, uQuery, uDbSession, uDbConnList, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, uSpellDlg, uConsolidate, BGRABitmap, BGRABitmapTypes;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -2328,6 +2328,54 @@ begin
   MainForm.CloseAnswer := mrNone;
 end;
 
+{ the list of connections is mkdb's, one with mkdata: what the other writes stays as it is }
+procedure SharedList;
+var
+  dir, file_: string;
+  c: TDbSaved;
+  was, now: TDbConnArray;
+  l: TDbSavedList;
+  i: Integer;
+begin
+  dir := IncludeTrailingPathDelimiter(SettingsDir) + 'shared';
+  file_ := ConnectionsFileFor(dir);
+  DeleteFile(file_);
+  c := Default(TDbSaved);
+  c.Name := 'far';
+  c.Conn.Kind := skMysql;
+  c.Conn.Host := 'far.invalid';
+  c.Conn.Database := 'd';
+  c.Conn.SslMode := 'verify-ca';
+  PutConnection(file_, '', c);
+  was := LoadConnections(dir);
+  Check((Length(was) = 1) and (was[0].Kind = 'mysql') and (was[0].SslMode = 'verify-ca'), 'a connection mkdata wrote is here');
+  { a dialog is open: one is changed in it while the other program adds one and changes the first }
+  now := Copy(was);
+  SetLength(now, 2);
+  now[1] := Default(TDbConn);
+  now[1].Name := 'file';
+  now[1].Kind := 'sqlite';
+  now[1].Path := '/x.db';
+  c.Name := 'meanwhile';
+  PutConnection(file_, '', c);
+  c.Name := 'far';
+  c.Conn.Database := 'changed';
+  PutConnection(file_, 'far', c);
+  SaveChanged(dir, was, now);
+  l := uDbConnList.LoadConnections(file_);
+  i := ConnectionIndex(l, 'far');
+  Check((Length(l) = 3) and (i >= 0) and (l[i].Conn.Database = 'changed') and (l[i].Conn.SslMode = 'verify-ca'),
+    'saving keeps what the other program added or changed');
+  i := ConnectionIndex(l, 'file');
+  Check((i >= 0) and (l[i].Conn.Database = '/x.db'), 'an SQLite file is written as the other reads it');
+  now := Copy(was);
+  SetLength(now, 0);
+  SaveChanged(dir, was, now);
+  Check(ConnectionIndex(uDbConnList.LoadConnections(file_), 'far') < 0, 'and a removed one goes');
+  DeleteFile(file_);
+  RemoveDir(dir);
+end;
+
 procedure SelfTest;
 var
   rc: TRect;
@@ -2770,7 +2818,7 @@ begin
     MainForm.QueryNoAsk := False;
   end;
 
-  Check(KeyringSchema = 'org.mythicalkingdom.mkcalc.Database', 'saved passwords are looked for where mkcalc put them');
+  SharedList;
 
   { database queries on PostgreSQL: MKSHEET_PGTEST=host|database|user|password, with tools/sample-db.sql loaded }
   if GetEnvironmentVariable('MKSHEET_PGTEST') <> '' then

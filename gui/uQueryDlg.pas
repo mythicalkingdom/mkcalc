@@ -44,8 +44,8 @@ type
   TConnForm = class(TForm)
   public
     Dir: string;
-    List: TDbConnArray;
-    Forgotten: TStringList;      { accounts of removed connections: their passwords go when OK is pressed }
+    List, Was: TDbConnArray;     { as it is in the dialog, and as it was read }
+    Forgotten: TDbConnArray;     { removed connections: their passwords go when OK is pressed }
     Cur: Integer;
     LB: TListBox;
     EName, EPath, EHost, EPort, EDatabase, EUser: TEdit;
@@ -64,7 +64,7 @@ type
   end;
 
 const
-  SslModes: array[0..3] of string = ('', 'require', 'verify-full', 'disable');
+  SslModes: array[0..4] of string = ('', 'require', 'verify-ca', 'verify-full', 'disable');
   Kinds: array[0..2] of string = ('sqlite', 'postgresql', 'mysql');
 
 var
@@ -128,7 +128,7 @@ begin
     begin
       { the keyring can take its time, to be unlocked for one: the dialog before this must not stay painted }
       Application.ProcessMessages;
-      password := KeyringLookup(account);
+      password := PasswordOf(conn);
     end;
   end;
   typed := False;
@@ -154,7 +154,7 @@ begin
   if (account <> '') and Result.Ok and typed then
   begin
     SessionPasswords.Values[account] := password;
-    if not conn.AskPassword and not KeyringStore(account, 'mkcalc: ' + conn.Name, password, why) then
+    if not conn.AskPassword and not KeepPassword(conn, 'mkcalc: ' + conn.Name, password, why) then
       MessageDlg('Database Password', 'The password could not be put into the keyring (' + why +
         '). It is kept until mkcalc is closed.', mtInformation, [mbOK], 0);
   end;
@@ -283,7 +283,7 @@ var
   k: Integer;
 begin
   if Cur < 0 then exit;
-  if AccountOf(List[Cur]) <> '' then Forgotten.Add(AccountOf(List[Cur]));
+  if AccountOf(List[Cur]) <> '' then Insert(List[Cur], Forgotten, Length(Forgotten));
   for k := Cur to High(List) - 1 do List[k] := List[k + 1];
   SetLength(List, Length(List) - 1);
   ShowList;
@@ -307,15 +307,17 @@ procedure TConnForm.Done(Sender: TObject);
 var
   i, k: Integer;
   used: Boolean;
+  all: TDbConnArray;
 begin
   if not Store then exit;
-  SaveConnections(Dir, List);
-  for k := 0 to Forgotten.Count - 1 do
+  SaveChanged(Dir, Was, List);
+  all := LoadConnections(Dir);
+  for k := 0 to High(Forgotten) do
   begin
     used := False;
-    for i := 0 to High(List) do
-      if AccountOf(List[i]) = Forgotten[k] then used := True;
-    if not used then KeyringForget(Forgotten[k]);
+    for i := 0 to High(all) do
+      if AccountOf(all[i]) = AccountOf(Forgotten[k]) then used := True;
+    if not used then DropPassword(Forgotten[k]);
   end;
   ModalResult := mrOk;
 end;
@@ -355,7 +357,7 @@ begin
   try
     f.Dir := dir;
     f.List := LoadConnections(dir);
-    f.Forgotten := TStringList.Create;
+    f.Was := Copy(f.List);
     f.Scaled := False;
     f.Caption := 'Database Connections';
     f.BorderStyle := bsDialog;
@@ -386,8 +388,9 @@ begin
     FlatLabel(f.PServer, 'Password', 0, S_(170));
     f.CSave := Combo(f.PServer, 110, 164, 310, ['Keep it in the keyring', 'Ask each time mkcalc starts']);
     FlatLabel(f.PServer, 'Encryption', 0, S_(214));
-    f.CSsl := Combo(f.PServer, 110, 208, 310, ['When the server offers it', 'Required', 'Required and verified', 'Off']);
+    f.CSsl := Combo(f.PServer, 110, 208, 310, ['When the server offers it', 'Required', 'Required, certificate checked', 'Required and verified', 'Off']);
     f.Msg := FlatLabel(f, '', S_(220), S_(398));
+    FlatLabel(f, 'mkdata has this list too', S_(20), S_(434));
     FlatButton(f, 'Test', S_(220), S_(424), S_(90), False).OnClick := @f.Test;
     FlatButton(f, 'OK', S_(450), S_(424), S_(90), True).OnClick := @f.Done;
     FlatButton(f, 'Cancel', S_(550), S_(424), S_(90), False, mrCancel);
@@ -407,7 +410,6 @@ begin
     f.ShowModal;
     CloseFlatPopups;
   finally
-    f.Forgotten.Free;
     f.Free;
   end;
 end;
@@ -1040,7 +1042,6 @@ begin
 end;
 
 initialization
-  KeyringSchema := 'org.mythicalkingdom.mkcalc.Database';     { where passwords saved so far are }
   SessionPasswords := TStringList.Create;
 
 finalization
