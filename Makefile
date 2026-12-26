@@ -4,14 +4,17 @@
 #   make install   into PREFIX (/usr/local; DESTDIR for packaging) with menu entry and icons
 #   make deb       Debian package build/mkcalc_<version>_<arch>.deb
 #   make clean
-# mksheet (engine, no GUI) and mkgui (widgets) are git submodules (MKSHEET=../mksheet, MKGUI=../mkgui for sibling checkouts).
+# mksheet (engine, no GUI) and mkgui (widgets) are git submodules (MKSHEET=../mksheet, MKGUI=../mkgui, MKDB=../mkdb for sibling
+# checkouts).
 MKSHEET ?= mksheet
 MKGUI ?= mkgui
+# mkdb (the database connections) comes with mksheet, as its submodule
+MKDB ?= $(MKSHEET)/mkdb
 .DEFAULT_GOAL := test
 
 gui:
 	mkdir -p build
-	lazbuild --ws=gtk2 --opt="-Fu$(abspath $(MKSHEET))/src -Fu$(abspath $(MKGUI))/src -Fi$(abspath $(MKGUI))/src" gui/mkcalc.lpi
+	lazbuild --ws=gtk2 --opt="-Fu$(abspath $(MKSHEET))/src -Fu$(abspath $(MKDB))/src -Fu$(abspath $(MKGUI))/src -Fi$(abspath $(MKGUI))/src" gui/mkcalc.lpi
 
 test: gui
 	$(MAKE) -C $(MKSHEET) test

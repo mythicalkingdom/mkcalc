@@ -1040,6 +1040,7 @@ begin
 end;
 
 initialization
+  KeyringSchema := 'org.mythicalkingdom.mkcalc.Database';     { where passwords saved so far are }
   SessionPasswords := TStringList.Create;
 
 finalization

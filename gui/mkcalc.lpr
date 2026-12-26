@@ -5,7 +5,7 @@ program mkcalc;
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, uOfficeCrypt, uControls, uSlicer, uTable, uTableDlg, Forms, SysUtils, Classes, Graphics, Controls, Clipbrd, LCLType, Types,
-  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFlat, uNumFmt, uComplete, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, uSpellDlg, uConsolidate, BGRABitmap, BGRABitmapTypes;
+  uLimits, uFormula, uFuncLib, uSheet, uWorkbook, uStyles, uGrid, uCalcMain, uVersion, uPasteDlg, uTheme, uSheetPdf, uCondFmt, uFlat, uNumFmt, uComplete, uFilter, uValidate, uSheetModel, Process, uQuery, uDbConn, uQueryDlg, uChart, uChartDlg, uChartPaint, uPreviewDlg, uVbaValue, uVbaRun, uVbaExcel, uVbaProj, uMacroDlg, uSpellDlg, uConsolidate, uKeyring, BGRABitmap, BGRABitmapTypes;
 
 procedure SnapForm(f: TForm; const name: string);
 var
@@ -2769,6 +2769,8 @@ begin
     MainForm.Run(cmNew);
     MainForm.QueryNoAsk := False;
   end;
+
+  Check(KeyringSchema = 'org.mythicalkingdom.mkcalc.Database', 'saved passwords are looked for where mkcalc put them');
 
   { database queries on PostgreSQL: MKSHEET_PGTEST=host|database|user|password, with tools/sample-db.sql loaded }
   if GetEnvironmentVariable('MKSHEET_PGTEST') <> '' then

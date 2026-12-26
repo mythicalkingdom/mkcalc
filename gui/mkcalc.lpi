@@ -55,7 +55,7 @@
     </Target>
     <SearchPaths>
       <IncludeFiles Value="../mksheet/src;../mkgui/src"/>
-      <OtherUnitFiles Value="../mksheet/src;../mkgui/src"/>
+      <OtherUnitFiles Value="../mksheet/src;../mksheet/mkdb/src;../mkgui/src"/>
       <UnitOutputDirectory Value="../build/gui-units"/>
     </SearchPaths>
     <Parsing>
