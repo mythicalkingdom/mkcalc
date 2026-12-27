@@ -317,6 +317,7 @@ type
     procedure PreviewSetup(const Ps: TSheetPageSetup; Selection: Boolean);
     procedure DoPreview;
     procedure DoExportJson;
+    procedure SaveClicked(Sender: TObject);
     function PrintCount(const Ps: TSheetPageSetup; Selection: Boolean): Integer;
     procedure RecentMenu;
     procedure DoFunctionWizard;
@@ -636,6 +637,7 @@ begin
   FMenu.Align := alTop;
   FMenu.Height := S_(28);
   FMenu.OnCommand := @MenuCommand;
+  FMenu.OnSave := @SaveClicked;
   BuildBars;
   FBooks := TFlatTabs.Create(Self);
   FBooks.Parent := Self;
@@ -7697,6 +7699,14 @@ begin
     DeleteFile(temp);
     raise;
   end;
+end;
+
+{ the disk at the right end of the menu bar }
+procedure TMainForm.SaveClicked(Sender: TObject);
+begin
+  if FGrid.Editing then FGrid.CommitEdit;
+  SaveDoc(False);
+  FGrid.SetFocus;
 end;
 
 procedure TMainForm.DoExportJson;

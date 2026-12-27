@@ -3057,6 +3057,22 @@ begin
   Check(MainForm.Grid.Model.ColWidth(0) > 200, 'fit the column to the text: ' + IntToStr(MainForm.Grid.Model.ColWidth(0)));
   MainForm.WriteFile(Dir + 'fit.ods');
 
+  { a double click on a border, with all selected }
+  MainForm.Run(cmNew);
+  Put(0, 0, 'a fairly long piece of text in one cell');
+  Put(0, 2, 'another fairly long piece of text here');
+  g.SelectAll;
+  g.AutoFitSelected(True, 0);
+  Check((g.Model.ColWidth(0) > 200) and (g.Model.ColWidth(2) > 200), 'every selected column is fitted');
+  MainForm.WriteFile(Dir + 'fit.ods');
+  MainForm.Run(cmNew);
+  Put(0, 0, 'a fairly long piece of text in one cell');
+  Put(0, 2, 'another fairly long piece of text here');
+  g.SelectCell(0, 0);
+  g.AutoFitSelected(True, 2);
+  Check((g.Model.ColWidth(0) < 200) and (g.Model.ColWidth(2) > 200), 'with none selected only that column');
+  MainForm.WriteFile(Dir + 'fit.ods');
+
   { the border list }
   MainForm.WriteFile(Dir + 'bd.ods');
   MainForm.Run(cmNew);
