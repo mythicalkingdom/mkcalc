@@ -18,7 +18,7 @@ const
 type
   TAreaList = array of TRect;
 
-  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmImportText, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmRecentSep, cmSave, cmSaveAs, cmExportJson, cmPassword, cmQuit, cmSlicer, cmControls, cmCtlButton, cmCtlCheck, cmCtlOption, cmCtlDrop, cmCtlList, cmCtlSpin, cmCtlScroll, cmCtlGroup, cmCtlLabel,
+  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmImportText, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmRecentMenu, cmSave, cmSaveAs, cmExportJson, cmPassword, cmQuit, cmSlicer, cmControls, cmCtlButton, cmCtlCheck, cmCtlOption, cmCtlDrop, cmCtlList, cmCtlSpin, cmCtlScroll, cmCtlGroup, cmCtlLabel,
           cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmTableSettings, cmValidation, cmNote, cmChart, cmTable, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
@@ -574,6 +574,7 @@ type
     { what a .csv or .tsv of this workbook would not hold, in words; '' nothing }
     function TextFileDrops: string;
     function SaveSurvivesRecentMenu: Boolean;
+    function RecentShown: Integer;
     { asked: File > Import Text File, which shows its window whatever the setting }
     procedure OpenUser(const fn: string; asked: Boolean = False);
     procedure DoImportText;
@@ -920,12 +921,15 @@ begin
   Item('New Window', cmNewWindow, VK_N, [ssCtrl, ssShift]);
   Item('Open...', cmOpen, VK_O, [ssCtrl]);
   Item('Open in New Window...', cmOpenWindow, VK_O, [ssCtrl, ssShift]);
+  FMenu.AddSubMenu('Open Recent', Ord(cmRecentMenu));      { filled as the File menu opens }
+  FMenu.EndSubMenu;
   Item('Import Text File...', cmImportText);
   Item('Save', cmSave, VK_S, [ssCtrl]);
   Item('Save As...', cmSaveAs, VK_S, [ssCtrl, ssShift]);
   Item('Export JSON...', cmExportJson);
   Item('Password...', cmPassword);
   FMenu.AddSep;
+  FMenu.AddSubMenu('Print');
   Item('Print Preview...', cmPreview);
   Item('Print...', cmPrint, VK_P, [ssCtrl]);
   Item('Set Print Area', cmPrintArea);
@@ -933,6 +937,7 @@ begin
   Item('Repeat Selected Rows on Each Page', cmRepeatRows);
   Item('Repeat Selected Columns on Each Page', cmRepeatCols);
   Item('Stop Repeating', cmRepeatClear);
+  FMenu.EndSubMenu;
   FMenu.AddSep;
   Item('Close', cmClose, VK_W, [ssCtrl]);
   Item('Next Workbook', cmNextBook, VK_TAB, [ssCtrl]);
@@ -960,20 +965,27 @@ begin
   Item('Fill Right', cmFillRight, VK_R, [ssCtrl]);
   Item('Fill Series', cmFillSeries);
   FMenu.AddMenu('Insert', 'I');
-  Item('Row Above', cmInsertRow);
-  Item('Column Left', cmInsertCol);
-  Item('Cells, Shifting Down', cmInsertDown);
-  Item('Copied Cells', cmInsertCopied);
-  Item('Cells, Shifting Right', cmInsertRight);
+  FMenu.AddSubMenu('Cells');
+    Item('Row Above', cmInsertRow);
+    Item('Column Left', cmInsertCol);
+    Item('Cells, Shifting Down', cmInsertDown);
+    Item('Cells, Shifting Right', cmInsertRight);
+    Item('Copied Cells', cmInsertCopied);
+  FMenu.EndSubMenu;
   Item('Sheet', cmInsertSheet);
+  FMenu.AddSep;
   Item('Chart...', cmChart);
-  Item('Slicer...', cmSlicer);
-  Item('Form Control...', cmControls);
-  Item('Picture...', cmPicture);
-  Item('Sparklines...', cmSparklines);
-  Item('Remove Sparklines', cmRemoveSparklines);
   Item('Pivot Table...', cmPivot);
   Item('Table', cmTable, VK_T, [ssCtrl]);
+  Item('Picture...', cmPicture);
+  FMenu.AddSubMenu('Sparklines');
+    Item('Sparklines...', cmSparklines);
+    Item('Remove Sparklines', cmRemoveSparklines);
+  FMenu.EndSubMenu;
+  FMenu.AddSubMenu('Controls');
+    Item('Slicer...', cmSlicer);
+    Item('Form Control...', cmControls);
+  FMenu.EndSubMenu;
   Item('Page Break', cmPageBreak);
   Item('Remove Page Break', cmNoPageBreak);
   FMenu.AddSep;
@@ -992,14 +1004,13 @@ begin
   Item('Cells, Shifting Left', cmDeleteLeft);
   Item('Sheet', cmDeleteSheet);
   FMenu.AddMenu('Format', 'o');
+  FMenu.AddSubMenu('Text');
   Item('Bold', cmBold, VK_B, [ssCtrl]);
   Item('Italic', cmItalic, VK_I, [ssCtrl]);
   Item('Underline', cmUnderline, VK_U, [ssCtrl]);
-  FMenu.AddSep;
-  Item('Align Left', cmAlignLeft);
-  Item('Centre', cmAlignCenter);
-  Item('Align Right', cmAlignRight);
-  FMenu.AddSep;
+  Item('Strikethrough', cmStrike, VK_5, [ssCtrl]);
+  FMenu.EndSubMenu;
+  FMenu.AddSubMenu('Number Format');
   Item('General', cmFmtGeneral);
   Item('Number 0.00', cmFmtNumber);
   Item('Thousands 1,234.00', cmFmtThousands);
@@ -1008,25 +1019,45 @@ begin
   Item('Date', cmFmtDate);
   Item('Time', cmFmtTime);
   FMenu.AddSep;
+  Item('More Decimal Places', cmDecMore);
+  Item('Fewer Decimal Places', cmDecLess);
+  FMenu.EndSubMenu;
+  FMenu.AddSubMenu('Alignment');
+  Item('Align Left', cmAlignLeft);
+  Item('Centre', cmAlignCenter);
+  Item('Align Right', cmAlignRight);
+  FMenu.AddSep;
+  Item('Wrap Text', cmWrap);
+  FMenu.EndSubMenu;
+  FMenu.AddSubMenu('Merge Cells');
+  Item('Merge and Centre', cmMerge);
+  Item('Unmerge Cells', cmUnmerge);
+  FMenu.EndSubMenu;
+  FMenu.AddSep;
+  Item('Cells...', cmFormatCells, VK_1, [ssCtrl]);
+  Item('Copy Format (Painter)', cmPainter);
+  Item('Conditional Formatting...', cmCondFormat);
+  FMenu.AddSep;
+  FMenu.AddSubMenu('Rows');
+  Item('Row Height...', cmRowHeight);
+  Item('Fit Row Height', cmFitRows);
+    FMenu.AddSep;
+    Item('Hide Rows', cmHideRows);
+    Item('Unhide', cmUnhide);
+  FMenu.EndSubMenu;
+  FMenu.AddSubMenu('Columns');
+  Item('Column Width...', cmColWidth);
+  Item('Fit Column Width', cmFitCols);
+    FMenu.AddSep;
+    Item('Hide Columns', cmHideCols);
+    Item('Unhide', cmUnhide);
+  FMenu.EndSubMenu;
+  FMenu.AddSubMenu('Sheet');
   Item('Rename Sheet...', cmRenameSheet);
   Item('Move or Copy Sheet...', cmMoveSheet);
   Item('Hide Sheet', cmHideSheet);
   Item('Unhide Sheet...', cmUnhideSheet);
-  FMenu.AddSep;
-  Item('Cells...', cmFormatCells, VK_1, [ssCtrl]);
-  Item('Strikethrough', cmStrike, VK_5, [ssCtrl]);
-  Item('Copy Format (Painter)', cmPainter);
-  Item('Merge and Centre', cmMerge);
-  Item('Unmerge Cells', cmUnmerge);
-  Item('More Decimal Places', cmDecMore);
-  Item('Fewer Decimal Places', cmDecLess);
-  FMenu.AddSep;
-  Item('Column Width...', cmColWidth);
-  Item('Fit Column Width', cmFitCols);
-  Item('Row Height...', cmRowHeight);
-  Item('Fit Row Height', cmFitRows);
-  FMenu.AddSep;
-  Item('Conditional Formatting...', cmCondFormat);
+  FMenu.EndSubMenu;
   FMenu.AddMenu('View', 'V');
   Item('Zoom In', cmZoomIn, VK_OEM_PLUS, [ssCtrl]);
   Item('Zoom Out', cmZoomOut, VK_OEM_MINUS, [ssCtrl]);
@@ -1047,54 +1078,61 @@ begin
   FMenu.AddCheck('Spill Array Results', Ord(cmSpill));
   Item('Dark Mode', cmDark);
   FMenu.AddMenu('Data', 'a');
-  Item('Protect Sheet...', cmProtect);
-  Item('Unprotect Sheet...', cmUnprotect);
-  FMenu.AddSep;
-  Item('Group', cmGroup, VK_RIGHT, [ssAlt, ssShift]);
-  Item('Ungroup', cmUngroup, VK_LEFT, [ssAlt, ssShift]);
-  Item('Hide Detail', cmHideDetail);
-  Item('Show Detail', cmShowDetail);
-  FMenu.AddSep;
-  Item('Sort...', cmSort);
-  Item('Sort A to Z', cmSortAsc);
-  Item('Sort Z to A', cmSortDesc);
-  FMenu.AddSep;
-  Item('AutoFilter', cmAutoFilter, VK_L, [ssCtrl, ssShift]);
-  Item('Table Settings...', cmTableSettings);
-  Item('Filter...', cmFilter);
+  FMenu.AddSubMenu('Sort');
+    Item('Sort...', cmSort);
+    Item('Sort A to Z', cmSortAsc);
+    Item('Sort Z to A', cmSortDesc);
+  FMenu.EndSubMenu;
+  FMenu.AddSubMenu('Filter');
+    Item('AutoFilter', cmAutoFilter, VK_L, [ssCtrl, ssShift]);
+    Item('Filter...', cmFilter);
+    Item('Show All Rows', cmShowAllRows);
+  FMenu.EndSubMenu;
   Item('Validation...', cmValidation);
-  Item('Remove Duplicates...', cmRemoveDups);
-  Item('Text to Columns...', cmTextColumns);
-  Item('Flash Fill', cmFlashFill, VK_E, [ssCtrl]);
-  Item('Spelling...', cmSpelling, VK_F7);
+  FMenu.AddSubMenu('Data Tools');
+    Item('Text to Columns...', cmTextColumns);
+    Item('Flash Fill', cmFlashFill, VK_E, [ssCtrl]);
+    Item('Remove Duplicates...', cmRemoveDups);
+    Item('Spelling...', cmSpelling, VK_F7);
+  FMenu.EndSubMenu;
+  FMenu.AddSep;
+  FMenu.AddSubMenu('What-If');
+    Item('Goal Seek...', cmGoalSeek);
+    Item('Scenarios...', cmScenarios);
+    Item('Data Table...', cmDataTable);
+  FMenu.EndSubMenu;
   Item('Consolidate...', cmConsolidate);
-  Item('Data Table...', cmDataTable);
-  Item('Scenarios...', cmScenarios);
-  Item('Subtotals...', cmSubtotals);
-  Item('Goal Seek...', cmGoalSeek);
+  FMenu.AddSubMenu('Group and Outline');
+    Item('Group', cmGroup, VK_RIGHT, [ssAlt, ssShift]);
+    Item('Ungroup', cmUngroup, VK_LEFT, [ssAlt, ssShift]);
+    Item('Hide Detail', cmHideDetail);
+    Item('Show Detail', cmShowDetail);
+    Item('Subtotals...', cmSubtotals);
+  FMenu.EndSubMenu;
+  FMenu.AddSubMenu('Trace');
+    Item('Trace Precedents', cmTracePrec, VK_OEM_4, [ssCtrl]);
+    Item('Trace Dependents', cmTraceDeps, VK_OEM_6, [ssCtrl]);
+    Item('Remove Arrows', cmTraceClear);
+  FMenu.EndSubMenu;
   FMenu.AddSep;
-  Item('Trace Precedents', cmTracePrec, VK_OEM_4, [ssCtrl]);
-  Item('Trace Dependents', cmTraceDeps, VK_OEM_6, [ssCtrl]);
-  Item('Remove Arrows', cmTraceClear);
-  FMenu.AddSep;
-  Item('Show All Rows', cmShowAllRows);
-  FMenu.AddSep;
-  Item('Hide Rows', cmHideRows);
-  Item('Hide Columns', cmHideCols);
-  Item('Unhide', cmUnhide);
-  FMenu.AddSep;
+  Item('Table Settings...', cmTableSettings);
+  FMenu.AddSubMenu('Pivot Table');
+    Item('Pivot Table...', cmPivot);
+    Item('Refresh Pivot Table', cmPivotRefresh);
+    Item('Remove Pivot Table', cmPivotRemove);
+  FMenu.EndSubMenu;
+  FMenu.AddSubMenu('Database');
+    Item('Database Query...', cmQuery);
+    Item('Edit Query...', cmQueryEdit);
+    Item('Refresh Query', cmQueryRefresh);
+    Item('Refresh All Queries', cmQueryRefreshAll);
+    Item('Remove Query', cmQueryRemove);
+    Item('Database Connections...', cmDbConnections);
+  FMenu.EndSubMenu;
   Item('Update Links', cmUpdateLinks);
   FMenu.AddSep;
-  Item('Database Query...', cmQuery);
-  Item('Edit Query...', cmQueryEdit);
-  Item('Refresh Query', cmQueryRefresh);
-  Item('Refresh All Queries', cmQueryRefreshAll);
-  Item('Remove Query', cmQueryRemove);
-  Item('Database Connections...', cmDbConnections);
-  FMenu.AddSep;
-  Item('Pivot Table...', cmPivot);
-  Item('Refresh Pivot Table', cmPivotRefresh);
-  Item('Remove Pivot Table', cmPivotRemove);
+  Item('Protect Sheet...', cmProtect);
+  Item('Unprotect Sheet...', cmUnprotect);
   FMenu.AddMenu('Helpers', 'P');
   Item('Run Macro...', cmRunMacro, VK_F8, [ssAlt]);
   FMenu.AddSep;
@@ -1372,6 +1410,8 @@ begin
   MenuOpened(Self, i);
 end;
 
+const RecentKept = 8;
+
 { the list of recent files: newest first, kept in the settings, shown in the File menu as it opens }
 procedure TMainForm.RecentAdd(const fn: string);
 var
@@ -1386,7 +1426,7 @@ begin
     i := l.IndexOf(fn);
     if i >= 0 then l.Delete(i);
     l.Insert(0, fn);
-    while l.Count > 8 do l.Delete(l.Count - 1);
+    while l.Count > RecentKept do l.Delete(l.Count - 1);
     PutSetting('recent', l.DelimitedText);
   finally
     l.Free;
@@ -1397,30 +1437,26 @@ procedure TMainForm.RecentMenu;
 var
   l: TStringList;
   i: Integer;
-  prev: Integer;
 begin
-  FMenu.RemoveItems(Ord(cmRecent1), Ord(cmRecentSep));
   l := TStringList.Create;
   try
     l.Delimiter := '|';
     l.StrictDelimiter := True;
     l.DelimitedText := GetSetting('recent', '');
-    prev := Ord(cmOpen);
-    FMenu.InsertItemAfter(prev, '', Ord(cmRecentSep), True);
-    prev := Ord(cmRecentSep);
-    if l.Count = 0 then
-    begin
-      FMenu.InsertItemAfter(prev, '(no recent files yet)', Ord(cmRecent1));
-      Exit;
-    end;
-    for i := 0 to Min(l.Count, 8) - 1 do
-    begin
-      FMenu.InsertItemAfter(prev, IntToStr(i + 1) + '  ' + ExtractFileName(l[i]), Ord(cmRecent1) + i);
-      prev := Ord(cmRecent1) + i;
-    end;
+    FMenu.ClearSubMenu(Ord(cmRecentMenu));
+    if l.Count = 0 then FMenu.AddItem('(no recent files yet)', Ord(cmRecent1));
+    for i := 0 to Min(l.Count, RecentKept) - 1 do
+      FMenu.AddItem(IntToStr(i + 1) + '  ' + ExtractFileName(l[i]), Ord(cmRecent1) + i);
+    FMenu.EndSubMenu;
   finally
     l.Free;
   end;
+end;
+
+function TMainForm.RecentShown: Integer;
+begin
+  RecentMenu;
+  Result := FMenu.SubMenuCount(Ord(cmRecentMenu));
 end;
 
 { the File menu is rebuilt as it opens; Save and its Ctrl+S must still be there after }

@@ -22,7 +22,7 @@ Right-clicking a cell, a column or row heading, or a sheet tab brings up the usu
 the same for the active cell. Clicking a heading selects the whole column or row (Shift extends it, dragging takes several), and
 the corner above the row numbers selects everything. Ctrl+Space and
 Shift+Space select the columns or rows of the selection, Ctrl+PgUp and Ctrl+PgDn change sheet, and a double click on the fill
-handle fills down as far as the column beside goes. Format > Column Width and Row Height (also on the heading menus) take a
+handle fills down as far as the column beside goes. Format > Columns > Column Width and Format > Rows > Row Height (also on the heading menus) take a
 figure as Excel does: characters for a column (8.43 is a plain one), points for a row; 0 hides. Fit Column Width and Fit Row
 Height apply to everything selected.
 
@@ -45,8 +45,8 @@ changes a reference between A1, $A$1, A$1 and $A1.
 
 ## Duplicates and text in one column
 
-Data > Remove Duplicates keeps the first of the rows that are the same in the columns you tick (as they show, capitals aside).
-Data > Text to Columns cuts the text of the selected cells of one column at tabs, semicolons, commas, spaces or another character
+Data > Data Tools > Remove Duplicates keeps the first of the rows that are the same in the columns you tick (as they show, capitals aside).
+Data > Data Tools > Text to Columns cuts the text of the selected cells of one column at tabs, semicolons, commas, spaces or another character
 into the columns to the right, showing what the first cell becomes, and asks before writing over anything.
 
 ## Small things
@@ -65,7 +65,7 @@ and a formula that only lacks its closing brackets gets them.
 Data > Protect Sheet keeps locked cells from being changed, with or without a password; Format Cells says which cells
 are locked (all are unless unticked) and can hide a formula. Protected Excel sheets open protected.
 
-Data > Group puts the selected rows or columns in a group, which gets a button in the headings to fold it away
+Data > Group and Outline > Group puts the selected rows or columns in a group, which gets a button in the headings to fold it away
 (Alt+Shift+Right and Alt+Shift+Left group and ungroup). A tab's right-click menu has Tab Colour, and tabs can be dragged
 into another order. Groups, protection and tab colours are kept in .xlsx files, not yet in .ods.
 
@@ -73,7 +73,7 @@ View > Gridlines turns the lines between cells off and on, and Insert > Page Bre
 These, the zoom and usual row and column sizes of each sheet, hidden zeros and the sheet the file was saved on are
 kept in .xlsx files.
 
-**Insert > Copied Cells** (also on the right-click menu) makes room and puts what was copied there, moving the cells
+**Insert > Cells > Copied Cells** (also on the right-click menu) makes room and puts what was copied there, moving the cells
 below down, or whole rows or columns aside when those were copied. After *Cut* the cells move and the gap closes, which
 is the quick way to reorder rows.
 
@@ -116,7 +116,7 @@ docs/HELPERS.md; an example is in tools/helpers/example.py (installed as /usr/sh
 
 ## Database queries
 
-Data > Database Query... fills cells from an SQL query on PostgreSQL, MariaDB/MySQL or SQLite, with a list of the tables and columns to pick from and a query builder. See docs/DATABASE.md.
+Data > Database > Database Query... fills cells from an SQL query on PostgreSQL, MariaDB/MySQL or SQLite, with a list of the tables and columns to pick from and a query builder. See docs/DATABASE.md.
 
 ## Unsaved work
 
@@ -140,7 +140,7 @@ and a formula you type that names a closed file reads it then. A closed file is 
 workbook that reads it. Excel and LibreOffice links are read and written in `.xlsx` and `.ods`. Not yet: named ranges of
 another workbook, and `INDIRECT` across workbooks.
 
-**Format > Move or Copy Sheet** moves or copies the sheet shown, within its workbook, into another open one, or into a new
+**Format > Sheet > Move or Copy Sheet** moves or copies the sheet shown, within its workbook, into another open one, or into a new
 one. Its cells, formatting, sizes, merged cells, notes, rules, filter, print settings and charts of its own data go with it;
 macros stay. Across workbooks, what a formula read on a sheet that stayed becomes a link back (or the value, if the file
 was never saved), and after a move, formulas left behind link to where the sheet went (or show `#REF!` if that workbook
@@ -170,7 +170,7 @@ formulas are saved with the cells they mean.
 
 Insert > Table (Ctrl+T) makes a table of the selection, or of the block of data around the cursor; if the first row does not
 hold the column names, a row of them is put in above. A table is shaded by its style and has filter buttons on its header
-row (Data > AutoFilter, with the cursor in the table, takes them away and brings them back). Typing just below a table
+row (Data > Filter > AutoFilter, with the cursor in the table, takes them away and brings them back). Typing just below a table
 without a totals row adds the row to it, carrying down the formatting and any column that is a formula in every row.
 Typing just right of a table, in a column with nothing in the table's rows, adds a column.
 
@@ -206,10 +206,10 @@ itself: `{1,2;3,4}`.
 
 ## Printing and zoom
 
-File > Print... (Ctrl+P) prints through CUPS or saves a PDF. File > Print Preview..., or Preview in the Print window, shows the
+File > Print > Print... (Ctrl+P) prints through CUPS or saves a PDF. File > Print > Print Preview..., or Preview in the Print window, shows the
 pages as they will come out. View sets the zoom: fixed steps, Custom Zoom... (25 to 400%), or Ctrl and the mouse wheel.
 
-File > Set Print Area makes printing the sheet print only the selected cells, and Repeat Selected Rows (or Columns) on Each
+File > Print > Set Print Area makes printing the sheet print only the selected cells, and Repeat Selected Rows (or Columns) on Each
 Page puts headings on the following pages; Clear Print Area and Stop Repeating undo them. They are the sheet's own, the same
 ones Excel has: read from and written to Excel files, and they move with inserted or deleted rows and columns. Printing with
 *Selection* chosen prints the selection whatever the print area says.
@@ -259,7 +259,7 @@ where it would cut through a merged cell, a filtered list, a pivot table or a qu
 
 ## Hidden sheets
 
-Format > Hide Sheet takes a sheet's tab away and Format > Unhide Sheet... brings it back; the state is saved in .xlsx and .ods.
+Format > Sheet > Hide Sheet takes a sheet's tab away and Format > Sheet > Unhide Sheet... brings it back; the state is saved in .xlsx and .ods.
 Find and Replace pass hidden sheets by. A sheet that an Excel macro hid "very hidden" stays out of the Unhide list, as in Excel.
 
 ## Narrow columns
@@ -270,14 +270,14 @@ date into a column of the standard width widens it.
 
 ## Goal Seek, arrows that trace precedents and dependents and Subtotals
 
-**Data > Goal Seek...** changes one cell until a formula gives the value you want: the loan amount that makes the payment
-500, say. **Data > Subtotals...** puts a line of totals after each run of equal entries in a column (sort by it first),
+**Data > What-If > Goal Seek...** changes one cell until a formula gives the value you want: the loan amount that makes the payment
+500, say. **Data > Group and Outline > Subtotals...** puts a line of totals after each run of equal entries in a column (sort by it first),
 with a grand total at the end, grouped so that the detail folds away. *Remove All* in the same window takes them out.
 
 ## Flash Fill
 
 Type one or two examples in a column beside your data (a first name next to each full name, say) and choose
-**Data > Flash Fill** (Ctrl+E). The empty cells of the column are made the same way: from words, initials, digits or the
+**Data > Data Tools > Flash Fill** (Ctrl+E). The empty cells of the column are made the same way: from words, initials, digits or the
 first or last letters of the other columns, joined with whatever fixed text the examples have. It finds simple patterns
 only; check what it filled, and Undo takes it back.
 
@@ -288,7 +288,7 @@ shown plain), and saved back to `.xlsx` with its parts as long as the text is no
 
 ## Form controls
 
-Insert > Form Control puts check boxes, option buttons, drop-down and list boxes, spin buttons, scroll bars, group boxes, labels
+Insert > Controls > Form Control puts check boxes, option buttons, drop-down and list boxes, spin buttons, scroll bars, group boxes, labels
 and buttons on a sheet. A control writes its **linked cell** and shows what that cell holds, so formulas can use it: a check
 box writes TRUE or FALSE, a group of option buttons the number of the one chosen, a list the number of its entry. Option
 buttons inside a group box form a group of their own. A control can also run a macro. Click a control to use it;
@@ -305,13 +305,13 @@ or text drops the protection, after asking. A forgotten password cannot be recov
 
 ## Sparklines
 
-**Insert > Sparklines...** draws a tiny chart inside a cell for each row (or column) of a block of numbers: a line,
+**Insert > Sparklines > Sparklines...** draws a tiny chart inside a cell for each row (or column) of a block of numbers: a line,
 columns, or gain or loss, with the highest and lowest marked if wanted. They follow the figures, move with inserted and
 deleted rows, and are kept in `.xlsx` and `.ods` files.
 
 ## Spelling
 
-**Data > Spelling...** (F7) goes through the text of the selection, or of the whole sheet when one cell is selected, and
+**Data > Data Tools > Spelling...** (F7) goes through the text of the selection, or of the whole sheet when one cell is selected, and
 asks about each word that is not in the dictionary: change it (once or everywhere), ignore it, or add it to your own
 words. It uses the hunspell library and dictionary of the system (the packages `libhunspell-1.7-0` and
 `hunspell-en-us`, or the dictionary of your language).
@@ -319,7 +319,7 @@ words. It uses the hunspell library and dictionary of the system (the packages `
 ## Data tables
 
 A data table shows what a formula gives for many inputs at once. Put the values down the left of a block and the formulas
-along its top (or both sets of values, with one formula in the corner), select the block, and use **Data > Data
+along its top (or both sets of values, with one formula in the corner), select the block, and use **Data > What-If > Data
 Table...**: give the cell each set of values goes into. The answers follow when anything changes. To remove a table,
 select all its answers and press Delete. Tables made in Excel work, and are saved in `.xlsx` files as Excel's own; `.ods`
 keeps only the answers.
@@ -327,7 +327,7 @@ keeps only the answers.
 ## Scenarios
 
 A scenario is a named set of values for up to 32 cells, such as a best and a worst case. Select the cells, use
-**Data > Scenarios...**, type a name and press *Add*; *Show* puts a scenario's values back into its cells. They are Excel's
+**Data > What-If > Scenarios...**, type a name and press *Add*; *Show* puts a scenario's values back into its cells. They are Excel's
 own scenarios in `.xlsx` files; `.ods` does not keep them.
 
 ## Consolidate
@@ -360,7 +360,7 @@ a table that uses one is saved to `.ods` as plain cells.
 
 *Show value* turns a value into its share of the grand total, of its row's total or of its column's total.
 
-After the data changes, use **Data > Refresh Pivot Table**. Rows added directly below the data are taken in, up to the
+After the data changes, use **Data > Pivot Table > Refresh Pivot Table**. Rows added directly below the data are taken in, up to the
 first empty row or a line of totals, and you are told how many. Added columns are not (open the table again and widen
 *Data*). *Pivot Table...* with the cursor in a table edits it.
 
@@ -371,7 +371,7 @@ on opening says why; it cannot be refreshed here, but saving as `.xlsx` writes i
 
 ## Slicers
 
-With the cursor in a table or a pivot table, **Insert > Slicer...** makes a panel of the items of the columns you tick.
+With the cursor in a table or a pivot table, **Insert > Controls > Slicer...** makes a panel of the items of the columns you tick.
 Click an item to show only that one; hold Ctrl, or press the ticked-lines button at the top, to add and remove items
 one at a time; the funnel button shows everything again. Take hold of a slicer by its caption to move it (or right-click
 it to select it), and press Delete to remove it, which also shows again what it had left out. Excel files keep slicers,

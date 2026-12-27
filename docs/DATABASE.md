@@ -4,16 +4,16 @@ A query fills a block of cells from a database, with a header row. PostgreSQL an
 
 ## Set up
 
-1. Data > Database Connections...: give the connection a name (for example `sales`) and its type. For a server fill in the
+1. Data > Database > Database Connections...: give the connection a name (for example `sales`) and its type. For a server fill in the
    server (empty for the local socket; with MariaDB `localhost` is the socket too), port (empty for the usual one), database and user; for SQLite choose the file.
    Test tries it.
 
    The list is one for mkcalc and mkdata: a database set up in either shows in both (`~/.config/mk/connections.ini`; a list
    made before is brought into it). A workbook's query finds its connection by name, so renaming or removing one, in either
    program, leaves queries that used the name without it.
-2. Put the cursor where the result is to start, Data > Database Query..., write the SQL, Preview, OK.
+2. Put the cursor where the result is to start, Data > Database > Database Query..., write the SQL, Preview, OK.
 
-Data > Refresh Query runs it again; Refresh All Queries runs every query of the workbook; Edit Query changes it; Remove
+Data > Database > Refresh Query runs it again; Refresh All Queries runs every query of the workbook; Edit Query changes it; Remove
 Query forgets it and leaves the cells. A refresh is one Undo step.
 
 ## Passwords

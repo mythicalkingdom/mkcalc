@@ -3304,6 +3304,7 @@ begin
   Check(Pos('rec1.ods', GetSetting('recent', '')) < Pos('one.ods', GetSetting('recent', '')), 'and it comes to the top');
   for i := 1 to 10 do MainForm.RecentAdd(Dir + 'x' + IntToStr(i) + '.ods');
   Check(Length(GetSetting('recent', '')) - Length(StringReplace(GetSetting('recent', ''), '|', '', [rfReplaceAll])) = 7, 'at most eight');
+  Check(MainForm.RecentShown = 8, 'Open Recent has them: ' + IntToStr(MainForm.RecentShown));
 
   { zoom }
   MainForm.Run(cmZoomIn);
