@@ -234,6 +234,16 @@ BYCOL and MAKEARRAY apply one over a block. `A1#` is the whole block spilled fro
 another. FORECAST.ETS and its companions forecast a series with a trend and a season. Excel does not publish how it fits
 that model, so these forecasts are close to Excel's (typically within a few percent) but not the same.
 
+## Opening CSV and other text files
+
+A window shows the start of the file as it will come in, and lets you choose the separator, text quote, encoding, decimal
+mark and first line, and for each column whether it is General, Text (007 keeps its zeros), Number, a date in a given
+order, or left out. Its tick box turns it off for later files; File > Import Text File always shows it.
+
+Save writes the file back the way it came: its separator, quote character, decimal mark, encoding and line endings, with
+dates as dates. If lines or columns were left out on import it opens as a new workbook, so the file is not written over. Saving a text file warns, once for each file, when formulas would become their results
+or other sheets would be left out.
+
 ## Export JSON
 
 File > Export JSON writes the sheet, or the selected cells, as an array with one object for each row, holding values and not

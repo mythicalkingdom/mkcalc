@@ -7,7 +7,7 @@ interface
 uses
   uSpell, uSpellDlg, uConsolidate,
   Classes, SysUtils, Graphics, Controls, Forms, Menus, StdCtrls, ExtCtrls, Dialogs, LCLType, Clipbrd, Math,
-  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uProtect, uComplete, uDataTools, uLinkDlg, LCLIntf, uWhatIf, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uJsonExport, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, uControls, uControlDlg, uSlicer, uSlicerDlg, BGRABitmap, BGRABitmapTypes;
+  uTheme, uFlat, uStyles, uTabs, uGrid, uSheet, uWorkbook, uCalc, uUndo, uPointing, uArray, uPageSetup, uRecovery, uSheetModel, uChart, uChartDlg, uChartPaint, uAboutDlg, uVersion, uFind, uFindDlg, uAutoSum, uSort, uSortDlg, uFilter, uFilterDlg, uPasteDlg, uNamesDlg, uFmtDlg, uProtect, uComplete, uDataTools, uLinkDlg, LCLIntf, uWhatIf, uFuncDlg, uSheetPdf, uPrintDlg, uPreviewDlg, uCondDlg, uValDlg, uCellHelper, uHelperSetupDlg, uValidate, uQuery, uDbConn, uQueryDlg, uPivot, uPivotDlg, uMacroDlg, uMoveDlg, uTable, uTableDlg, uChooseDlg, uCarry, uExternal, uSafeFile, uJsonExport, uCsv, uImportDlg, uVbaValue, uVbaProj, uVbaRun, uVbaExcel, uFormula, uEditOps, uControls, uControlDlg, uSlicer, uSlicerDlg, BGRABitmap, BGRABitmapTypes;
 
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
@@ -18,7 +18,7 @@ const
 type
   TAreaList = array of TRect;
 
-  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmSave, cmSaveAs, cmExportJson, cmPassword, cmQuit, cmSlicer, cmControls, cmCtlButton, cmCtlCheck, cmCtlOption, cmCtlDrop, cmCtlList, cmCtlSpin, cmCtlScroll, cmCtlGroup, cmCtlLabel,
+  TCmd = (cmNone, cmNew, cmNewWindow, cmOpenWindow, cmClose, cmNextBook, cmUpdateLinks, cmMoveSheet, cmOpen, cmImportText, cmPrint, cmPreview, cmPrintArea, cmPrintAreaClear, cmRepeatRows, cmRepeatCols, cmRepeatClear, cmRecent1, cmRecent2, cmRecent3, cmRecent4, cmRecent5, cmRecent6, cmRecent7, cmRecent8, cmRecentSep, cmSave, cmSaveAs, cmExportJson, cmPassword, cmQuit, cmSlicer, cmControls, cmCtlButton, cmCtlCheck, cmCtlOption, cmCtlDrop, cmCtlList, cmCtlSpin, cmCtlScroll, cmCtlGroup, cmCtlLabel,
           cmUndo, cmRedo, cmNames, cmCondFormat, cmFunction2, cmSort, cmSortAsc, cmSortDesc, cmFilter, cmAutoFilter, cmTableSettings, cmValidation, cmNote, cmChart, cmTable, cmPivot, cmPivotRefresh, cmPivotRemove, cmQuery, cmQueryEdit, cmQueryRefresh, cmQueryRefreshAll, cmQueryRemove, cmDbConnections, cmHelperAgain, cmHelperInput, cmHelpers, cmHelperSep, cmShowAllRows, cmHideRows, cmHideCols, cmUnhide, cmAutoSum, cmFillDown, cmFillRight, cmFillSeries, cmInsertDate, cmInsertTime, cmFind, cmReplace, cmFindNext, cmFindPrev, cmCut, cmCopy, cmPaste, cmPasteSpecial, cmClear, cmSelectAll,
           cmInsertRow, cmInsertCol, cmInsertDown, cmInsertRight, cmDeleteUp, cmDeleteLeft, cmInsertSheet, cmDeleteRow, cmDeleteCol, cmDeleteSheet, cmRenameSheet, cmHideSheet, cmUnhideSheet,
           cmBold, cmItalic, cmUnderline, cmAlignLeft, cmAlignCenter, cmAlignRight,
@@ -85,6 +85,9 @@ type
     FPending: TFollowStep;
     FDocs: TList;               { one TDocState for each open workbook, in tab order }
     FDoc: Integer;              { the one shown: its state is in FBook, FCalc ... and not in the list }
+    FStyleNames: array of string;
+    FStyles: array of TCsvStyle;
+    FDropsAgreed: array of string;    { files, with what they lose, that saving has been agreed to for }
     FBooks: TFlatTabs;          { the workbook tabs, there when two or more are open }
     FSingle: Boolean;
     FCloseAnswer: TModalResult;
@@ -198,7 +201,7 @@ type
     procedure Unfollow(id: Integer; redo: Boolean);
     procedure RefreshDoc(i, depth: Integer);
     function Pointing: Boolean;
-    function ReadBook(const fn: string; out note: string): TWorkbook;
+    function ReadBook(const fn: string; out note: string; import: PTextImport = nil): TWorkbook;
     procedure LoadProtected(book: TWorkbook; const fn: string; skipped: TStrings);
     function LinkFile(e: TExternalSheet): string;
     function OpenDocOf(const fn: string): Integer;
@@ -568,7 +571,17 @@ type
     function ShownNear(i: Integer): Integer;
     function WriteFile(const fn0: string): Boolean;
     procedure SayLeftOut(data: PtrInt);
-    procedure OpenUser(const fn: string);
+    { what a .csv or .tsv of this workbook would not hold, in words; '' nothing }
+    function TextFileDrops: string;
+    function SaveSurvivesRecentMenu: Boolean;
+    { asked: File > Import Text File, which shows its window whatever the setting }
+    procedure OpenUser(const fn: string; asked: Boolean = False);
+    procedure DoImportText;
+    procedure WidenImported;
+    { how each text file that is open was written, to write it so again }
+    function TextStyleFor(const fn: string; out style: TCsvStyle): Boolean;
+    procedure KeepTextStyle(const fn: string; const style: TCsvStyle);
+    procedure OpenArgument(data: PtrInt);
     procedure ClickTab(i: Integer);
     { what the sheet commands do once their questions are answered }
     procedure DeleteSheetAt(i: Integer; ask: Boolean = True);
@@ -601,7 +614,7 @@ type
 
 implementation
 
-uses Process, uTrace, uPictures, uFlash, StrUtils, uFill, uLimits, uCsv, uOds, uXlsx, uNumFmt, uOfficeCrypt;
+uses Process, uTrace, uPictures, uFlash, StrUtils, uFill, uLimits, uOds, uXlsx, uNumFmt, uOfficeCrypt;
 
 const
   FontSizes: array[0..15] of Integer = (8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72);
@@ -751,7 +764,12 @@ begin
     FAutoTimer.Interval := i * 1000;
     FAutoTimer.OnTimer := @AutoTick;
   end;
-  if (ParamCount >= 1) and FileExists(ParamStr(1)) then OpenUser(ParamStr(1));
+  if (ParamCount >= 1) and FileExists(ParamStr(1)) then
+    case LowerCase(ExtractFileExt(ParamStr(1))) of
+      '.ods', '.xlsx', '.xlsm': OpenUser(ParamStr(1));
+    else
+      Application.QueueAsyncCall(@OpenArgument, 0);
+    end;
   if (ParamCount = 0) or (Copy(ParamStr(1), 1, 2) <> '--') then Application.QueueAsyncCall(@OfferRecovery, 0);
   ActiveControl := FGrid;
 end;
@@ -814,10 +832,10 @@ begin
   FBar.Height := S_(32);
   FBar.BevelOuter := bvNone;
   FBar.Color := Theme.Panel;
-  AddButton(FBar, 'Paint', 'Format painter: select what looks right, click here, then select what should look like it', cmPainter, S_(1030), S_(52));
-  AddButton(FBar, 'Merge', 'Merge and centre the selected cells, or unmerge', cmMerge, S_(874), S_(60));
-  AddButton(FBar, '.0+', 'One decimal place more', cmDecMore, S_(940), S_(40));
-  AddButton(FBar, '.0-', 'One decimal place fewer', cmDecLess, S_(984), S_(40));
+  AddButton(FBar, 'Paint', 'Format painter: select what looks right, click here, then select what should look like it', cmPainter, S_(1042), S_(52));
+  AddButton(FBar, 'Merge', 'Merge and centre the selected cells, or unmerge', cmMerge, S_(886), S_(60));
+  AddButton(FBar, '.0+', 'One decimal place more', cmDecMore, S_(952), S_(40));
+  AddButton(FBar, '.0-', 'One decimal place fewer', cmDecLess, S_(996), S_(40));
   FFontBox := TFlatCombo.Create(Self);
   FFontBox.Parent := FBar;
   FFontBox.SetBounds(S_(8), S_(2), S_(166), S_(28));
@@ -843,8 +861,8 @@ begin
   AddButton(FBar, '', 'Borders: a list of the ways to draw or remove them', cmBorderMenu, S_(602), S_(52)).Glyph := tgBorder;
   AddButton(FBar, '%', 'Percent', cmFmtPercent, S_(662), S_(32));
   AddButton(FBar, '0.00', 'Number with two decimals', cmFmtNumber, S_(698), S_(50));
-  AddButton(FBar, '1,0', 'Thousands separator', cmFmtThousands, S_(752), S_(40));
-  AddButton(FBar, 'General', 'General number format', cmFmtGeneral, S_(796), S_(70));
+  AddButton(FBar, '1,000', 'Thousands separator', cmFmtThousands, S_(752), S_(52));
+  AddButton(FBar, 'General', 'General number format', cmFmtGeneral, S_(808), S_(70));
   FCtx := TPanel.Create(Self);
   FCtx.Parent := Self;
   FCtx.Align := alTop;
@@ -902,6 +920,7 @@ begin
   Item('New Window', cmNewWindow, VK_N, [ssCtrl, ssShift]);
   Item('Open...', cmOpen, VK_O, [ssCtrl]);
   Item('Open in New Window...', cmOpenWindow, VK_O, [ssCtrl, ssShift]);
+  Item('Import Text File...', cmImportText);
   Item('Save', cmSave, VK_S, [ssCtrl]);
   Item('Save As...', cmSaveAs, VK_S, [ssCtrl, ssShift]);
   Item('Export JSON...', cmExportJson);
@@ -1380,15 +1399,15 @@ var
   i: Integer;
   prev: Integer;
 begin
-  FMenu.RemoveItems(Ord(cmRecent1), Ord(cmRecent8) + 1);
+  FMenu.RemoveItems(Ord(cmRecent1), Ord(cmRecentSep));
   l := TStringList.Create;
   try
     l.Delimiter := '|';
     l.StrictDelimiter := True;
     l.DelimitedText := GetSetting('recent', '');
     prev := Ord(cmOpen);
-    FMenu.InsertItemAfter(prev, '', Ord(cmRecent8) + 1, True);
-    prev := Ord(cmRecent8) + 1;
+    FMenu.InsertItemAfter(prev, '', Ord(cmRecentSep), True);
+    prev := Ord(cmRecentSep);
     if l.Count = 0 then
     begin
       FMenu.InsertItemAfter(prev, '(no recent files yet)', Ord(cmRecent1));
@@ -1402,6 +1421,16 @@ begin
   finally
     l.Free;
   end;
+end;
+
+{ the File menu is rebuilt as it opens; Save and its Ctrl+S must still be there after }
+function TMainForm.SaveSurvivesRecentMenu: Boolean;
+var
+  cmd: Integer;
+begin
+  RecentMenu;
+  RecentMenu;
+  Result := FMenu.FindShortcut(VK_S, [ssCtrl], cmd) and (cmd = Ord(cmSave));
 end;
 
 procedure TMainForm.RecentOpen(i: Integer);
@@ -9443,11 +9472,86 @@ begin
   for i := 0 to book.Count - 1 do Result := Result or (Length(book[i].Layout.Pivots) > 0);
 end;
 
+function FileBytes(const fn: string): string;
+var
+  f: TFileStream;
+begin
+  f := TFileStream.Create(fn, fmOpenRead or fmShareDenyNone);
+  try
+    Result := '';
+    SetLength(Result, f.Size);
+    if f.Size > 0 then f.ReadBuffer(Result[1], f.Size);
+  finally
+    f.Free;
+  end;
+end;
+
+{ written beside the file and moved over it }
+procedure WriteBytes(const fn, data: string);
+var
+  path, temp: string;
+  f: TFileStream;
+begin
+  path := SaveTarget(fn);
+  temp := TempBeside(path);
+  try
+    f := TFileStream.Create(temp, fmCreate);
+    try
+      if data <> '' then f.WriteBuffer(data[1], Length(data));
+    finally
+      f.Free;
+    end;
+    PutInPlace(temp, path);
+  except
+    DeleteFile(temp);
+    raise;
+  end;
+end;
+
+type
+  TFound = record
+    Formulas, Cells: Integer;
+  end;
+  PFound = ^TFound;
+
+procedure CountCell(cell: TCell; data: Pointer);
+begin
+  if cell.Raw = '' then exit;
+  Inc(PFound(data)^.Cells);
+  { TRUE and FALSE are held as formulas, and are written as they are }
+  if (cell.Formula <> nil) and not SameText(cell.Raw, '=TRUE()') and not SameText(cell.Raw, '=FALSE()') then
+    Inc(PFound(data)^.Formulas);
+end;
+
+function TMainForm.TextFileDrops: string;
+var
+  i, others: Integer;
+  found, here: TFound;
+begin
+  others := 0;
+  here := Default(TFound);
+  for i := 0 to FBook.Count - 1 do
+  begin
+    found := Default(TFound);
+    FBook[i].EachCell(@CountCell, @found);
+    if FBook[i] = ActiveSheet then here := found
+    else if found.Cells > 0 then Inc(others);
+  end;
+  Result := '';
+  if here.Formulas > 0 then Result := 'Formulas are saved as their results.';
+  if others > 0 then
+  begin
+    if Result <> '' then Result := Result + LineEnding;
+    Result := Result + 'Only the sheet "' + FBook.Names[FCurrent] + '" is saved, not the others.';
+  end;
+end;
+
 function TMainForm.WriteFile(const fn0: string): Boolean;
 var
   k: Integer;
-  fn, ext, path, temp: string;
-  txt: TStringList;
+  fn, ext: string;
+  style: TCsvStyle;
+  drops, agreed: string;
 begin
   Result := False;
   fn := fn0;
@@ -9467,27 +9571,35 @@ begin
   if (ext <> '.xlsx') and (ext <> '.xlsm') and (FBook.FilePassword <> '') and (not FQueryNoAsk) and
      (MessageDlg('Save', 'Only .xlsx and .xlsm files are protected by the password. This kind of file can be read by anyone.' +
        LineEnding + LineEnding + 'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes) then Exit;
+  if ((ext = '.csv') or (ext = '.tsv')) and not FQueryNoAsk then
+  begin
+    drops := TextFileDrops;
+    agreed := ExpandFileName(fn) + LineEnding + drops;
+    k := High(FDropsAgreed);
+    while (k >= 0) and (FDropsAgreed[k] <> agreed) do Dec(k);
+    { said once for a file, and again if there is more to lose }
+    if (drops <> '') and (k < 0) then
+    begin
+      if MessageDlg('Save', 'A text file holds values only.' + LineEnding + LineEnding + drops + LineEnding + LineEnding +
+         'Save anyway?', mtWarning, [mbYes, mbNo], 0) <> mrYes then Exit;
+      SetLength(FDropsAgreed, Length(FDropsAgreed) + 1);
+      FDropsAgreed[High(FDropsAgreed)] := agreed;
+    end;
+  end;
   try
     FCalc.Recalc;
     for k := 0 to FBook.Count - 1 do FBook[k].Layout.ActiveTab := k = FCurrent;
     if (ext = '.xlsx') or (ext = '.xlsm') then SaveXlsx(FBook, fn)
     else if (ext = '.csv') or (ext = '.tsv') then
     begin
-      txt := TStringList.Create;
-      try
-        if ext = '.tsv' then txt.Text := SheetToCsv(ActiveSheet, #9, False) else txt.Text := SheetToCsv(ActiveSheet, ',', False);
-        path := SaveTarget(fn);
-        temp := TempBeside(path);
-        try
-          txt.SaveToFile(temp);
-          PutInPlace(temp, path);
-        except
-          DeleteFile(temp);
-          raise;
-        end;
-      finally
-        txt.Free;
-      end;
+      { as the file it came from was written; a recovered one says so itself }
+      if not TextStyleFor(fn, style) and not ((FFile <> '') and TextStyleFor(FFile, style)) then
+        if (fn = FFile) and FileExists(fn) then
+          style := CsvStyleOf(FileBytes(fn), UsualImport(fn).Options, ceAuto);
+      if ext = '.tsv' then style.Delimiter := #9
+      else if style.Delimiter = #9 then style.Delimiter := ',';
+      WriteBytes(fn, SheetToText(ActiveSheet, style));
+      KeepTextStyle(fn, style);
     end
     else
     begin
@@ -9584,10 +9696,11 @@ begin
 end;
 
 { the workbook a file holds; note: what of an Excel file was not read }
-function TMainForm.ReadBook(const fn: string; out note: string): TWorkbook;
+function TMainForm.ReadBook(const fn: string; out note: string; import: PTextImport): TWorkbook;
 var
   ext: string;
-  txt, skipped: TStringList;
+  skipped: TStringList;
+  how: TTextImport;
   calc: TCalc;
 begin
   note := '';
@@ -9608,17 +9721,12 @@ begin
     else if ext = '.ods' then LoadOds(Result, fn)
     else
     begin
-      txt := TStringList.Create;
+      if import <> nil then how := import^ else how := UsualImport(fn);
+      calc := TCalc.CreateBook(Result);
       try
-        txt.LoadFromFile(fn);
-        calc := TCalc.CreateBook(Result);
-        try
-          LoadCsvText(Result[0], txt.Text, DefaultCsvOptions);
-        finally
-          calc.Free;
-        end;
+        LoadCsvText(Result[0], DecodeText(FileBytes(fn), how.Encoding), how.Options);
       finally
-        txt.Free;
+        calc.Free;
       end;
     end;
   except
@@ -9627,12 +9735,57 @@ begin
   end;
 end;
 
-procedure TMainForm.OpenUser(const fn: string);
+{ more lines than a sheet has rows: the rest would be lost by saving over the file }
+function TooLong(const bytes: string): Boolean;
+var
+  i, n: Integer;
+begin
+  n := 0;
+  for i := 1 to Length(bytes) do
+    if bytes[i] = #10 then Inc(n);
+  Result := n > HardMaxRow;
+end;
+
+function TMainForm.TextStyleFor(const fn: string; out style: TCsvStyle): Boolean;
+var
+  i: Integer;
+begin
+  for i := 0 to High(FStyleNames) do
+    if FStyleNames[i] = ExpandFileName(fn) then
+    begin
+      style := FStyles[i];
+      exit(True);
+    end;
+  style := DefaultCsvStyle;
+  Result := False;
+end;
+
+procedure TMainForm.KeepTextStyle(const fn: string; const style: TCsvStyle);
+var
+  i: Integer;
+begin
+  i := 0;
+  while (i <= High(FStyleNames)) and (FStyleNames[i] <> ExpandFileName(fn)) do Inc(i);
+  if i > High(FStyleNames) then
+  begin
+    SetLength(FStyleNames, i + 1);
+    SetLength(FStyles, i + 1);
+    FStyleNames[i] := ExpandFileName(fn);
+  end;
+  FStyles[i] := style;
+end;
+
+procedure TMainForm.OpenUser(const fn: string; asked: Boolean);
 var
   book: TWorkbook;
   note: string;
   i: Integer;
-  have: string;
+  have, ext, keep: string;
+  how: TTextImport;
+  chosen: PTextImport;
+  ask, textFile: Boolean;
+  bytes: string;
+  style: TCsvStyle;
 begin
   { a file that is open is gone to }
   if not FSingle then
@@ -9646,15 +9799,50 @@ begin
       end;
     end;
   if FGrid.Editing then FGrid.CommitEdit;
+  ext := LowerCase(ExtractFileExt(fn));
+  keep := fn;
+  chosen := nil;
+  if (ext <> '.xlsx') and (ext <> '.xlsm') and (ext <> '.ods') then
+  begin
+    { only a .csv or .tsv is saved back as what it was: any other text file is left as it is }
+    if (ext <> '.csv') and (ext <> '.tsv') then keep := '';
+    ask := GetSetting('csvask', '1') = '1';
+    if (asked or ask) and not FQueryNoAsk and FileExists(fn) then
+    try
+      how := UsualImport(fn);
+      if not ImportDialog(Self, fn, FileBytes(fn), how, ask) then Exit;
+      PutSetting('csvask', IntToStr(Ord(ask)));
+      chosen := @how;
+    except
+      on E: Exception do begin MessageDlg('Open', E.Message, mtError, [mbOK], 0); Exit; end;
+    end;
+  end;
+  textFile := ((ext = '.csv') or (ext = '.tsv')) and FileExists(fn);
+  if textFile then
   try
-    book := ReadBook(fn, note);
+    if chosen = nil then how := UsualImport(fn);
+    bytes := FileBytes(fn);
+    style := CsvStyleOf(bytes, how.Options, how.Encoding);
+    { with lines or columns left out it is no longer the file: saving must not write over it }
+    if (how.Options.FirstLine > 1) or TooLong(bytes) then keep := '';
+    for i := 0 to High(how.Options.Columns) do
+      if how.Options.Columns[i] = ccSkip then keep := '';
+    bytes := '';
+    chosen := @how;
+  except
+    on E: Exception do begin MessageDlg('Open', E.Message, mtError, [mbOK], 0); Exit; end;
+  end;
+  try
+    book := ReadBook(fn, note, chosen);
     if not FSingle and not Untouched then
     begin
       FBook.Activate;                 { what is half typed is put where it was typed }
       AddDocumentSlot;
     end;
     book.Activate;
-    SetDocument(book, fn);
+    SetDocument(book, keep);
+    if textFile and (keep <> '') then KeepTextStyle(keep, style);
+    if (ext <> '.xlsx') and (ext <> '.xlsm') and (ext <> '.ods') then WidenImported;
     QueueEvent(meOpen, Rect(0, 0, 0, 0));
     DropSources(fn);
     RefreshLinks;
@@ -9675,6 +9863,41 @@ begin
       if not (E is EAbort) then MessageDlg('Open', E.Message, mtError, [mbOK], 0);
     end;
   end;
+end;
+
+{ a text file holds no widths: columns too narrow for their numbers and dates (#####) are widened, going by the first
+  lines.  Nothing of the file is changed by that }
+procedure TMainForm.WidenImported;
+var
+  r, c, lr, lc: Integer;
+begin
+  Model.UsedExtent(lr, lc);
+  for r := 0 to Min(lr, 199) do
+    for c := 0 to Min(lc, 99) do FGrid.WidenForFigure(r, c);
+  FModified := False;
+  UpdateTitle;
+end;
+
+procedure TMainForm.DoImportText;
+var
+  d: TOpenDialog;
+begin
+  if FSingle and not (EventBeforeClose and Confirm) then Exit;
+  d := TOpenDialog.Create(Self);
+  try
+    d.Title := 'Import Text File';
+    d.Filter := 'Text files (*.csv;*.tsv;*.txt)|*.csv;*.tsv;*.txt|All files|*';
+    d.InitialDir := GetSetting('dir', GetUserDir);
+    if d.Execute then OpenUser(d.FileName, True);
+  finally
+    d.Free;
+  end;
+end;
+
+{ a text file named on the command line, once the window is up: it may ask how to read it }
+procedure TMainForm.OpenArgument(data: PtrInt);
+begin
+  OpenUser(ParamStr(1));
 end;
 
 procedure TMainForm.DoOpen;
@@ -9759,6 +9982,7 @@ begin
     cmMoveSheet: MoveSheetCommand;
     cmNextBook: SelectDocument((FDoc + 1) mod FDocs.Count);
     cmOpen: DoOpen;
+    cmImportText: DoImportText;
     cmNewWindow: StartWindow('');
     cmOpenWindow: DoOpenWindow;
     cmPrint: DoPrint;

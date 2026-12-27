@@ -2494,8 +2494,10 @@ begin
   Check(MainForm.Workbook.Count = 2, 'xlsx reopened with two sheets');
   f := Dir + 'three.csv';
   g.SelectCell(0, 0);
+  MainForm.QueryNoAsk := True;      { no warning of what is lost; and read with the import window's suggestions }
   Check(MainForm.WriteFile(f), 'saved as csv');
   MainForm.OpenUser(f);
+  MainForm.QueryNoAsk := False;
   Check(MainForm.Workbook.Count = 1, 'a csv has one sheet');
   Check(MainForm.FileName = f, 'file name');
   { pointing: a formula typed with the arrow keys and the mouse }
@@ -3086,6 +3088,52 @@ begin
   Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.RowHeight(2) = 40, 'undo brings the height back');
   MainForm.Run(cmUndo);
   Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.ColWidthIsSet(2), 'and the width');
+  MainForm.WriteFile(Dir + 'fit.ods');
+
+  { text files: read without asking here; one that is no .csv or .tsv is not saved over }
+  with TStringList.Create do
+  try
+    Text := 'Code,When' + LineEnding + '007,2026-12-31';
+    SaveToFile(Dir + 'imp.txt');
+  finally
+    Free;
+  end;
+  MainForm.QueryNoAsk := True;
+  MainForm.OpenUser(Dir + 'imp.txt');
+  MainForm.QueryNoAsk := False;
+  Check((g.Model.ColWidth(1) > 70) and not MainForm.Modified, 'a date column is widened, with nothing to save');
+  Check(Pos('Untitled', MainForm.Caption) = 1, 'a .txt is opened as a new workbook: ' + MainForm.Caption);
+
+  { a text file saved again is the file it was, with what was changed }
+  with TFileStream.Create(Dir + 'keep.csv', fmCreate) do
+  try
+    f := 'Code;Name;When;Ok' + #13#10 + '007;caf'#$E9';2026-12-31;TRUE' + #13#10;
+    WriteBuffer(f[1], Length(f));
+  finally
+    Free;
+  end;
+  MainForm.Run(cmNew);
+  MainForm.QueryNoAsk := True;
+  MainForm.OpenUser(Dir + 'keep.csv');
+  Put(1, 1, 'tea');
+  MainForm.WriteFile(Dir + 'keep.csv');
+  MainForm.QueryNoAsk := False;
+  with TStringStream.Create('') do
+  try
+    LoadFromFile(Dir + 'keep.csv');
+    Check(DataString = 'Code;Name;When;Ok' + #13#10 + '007;tea;2026-12-31;TRUE' + #13#10,
+      'saved with its separator, line ends, zeros and dates: ' + DataString);
+  finally
+    Free;
+  end;
+
+  { what a text file would drop }
+  MainForm.Run(cmNew);
+  Put(0, 0, '1'); Put(0, 1, 'TRUE');
+  Check(MainForm.SaveSurvivesRecentMenu, 'Save and Ctrl+S stay after the File menu lists recent files');
+  Check(MainForm.TextFileDrops = '', 'values lose nothing in a text file: ' + MainForm.TextFileDrops);
+  Put(1, 0, '=A1+1');
+  Check(Pos('Formulas', MainForm.TextFileDrops) = 1, 'formulas do: ' + MainForm.TextFileDrops);
   MainForm.WriteFile(Dir + 'fit.ods');
 
   { the border list }
