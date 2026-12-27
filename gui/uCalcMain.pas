@@ -12,6 +12,9 @@ uses
 const
   HelperCmdBase = 1000;      { menu commands of helper actions: base + helper * 100 + action }
 
+const
+  UsualSize = -1;
+
 type
   TAreaList = array of TRect;
 
@@ -499,6 +502,7 @@ type
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     procedure Run(Cmd: TCmd);
+    { size in characters for columns, points for rows; 0 hides; UsualSize takes the sheet's default again }
     procedure SetSizes(columns: Boolean; size: Double);
     { puts onto the selection what differs between the two styles; the rest of each cell's style stays }
     procedure ApplyChanged(const was, now: TCellStyle);
@@ -3507,7 +3511,24 @@ begin
   Model.UsedExtent(lr, lc);
   lay := ActiveSheet.Layout;
   if FUndo <> nil then FUndo.RememberSizes('Column width or row height', ActiveSheet);
-  if columns then
+  if size = UsualSize then
+  begin
+    { no size of their own again, however far the selection goes; as with a typed size, hidden ones show }
+    last := sel.Right;
+    if columns then
+      for i := sel.Left to last do
+      begin
+        lay.SetColHidden(i + 1, False);
+        lay.SetColWidth(i + 1, 0);
+      end
+    else
+      for i := sel.Top to sel.Bottom do
+      begin
+        if (sel.Bottom - sel.Top <= 10000) or (i <= lr) then lay.SetRowHidden(i + 1, False);
+        lay.SetRowHeight(i + 1, 0);
+      end;
+  end
+  else if columns then
     for i := sel.Left to sel.Right do
     begin
       { a width of 0 hides, as in Excel }
@@ -3530,21 +3551,27 @@ end;
 
 procedure TMainForm.AskSize(columns: Boolean);
 var
-  s, what: string;
+  s, what, usual: string;
   v: Double;
   fs: TFormatSettings;
+  answer: TModalResult;
 begin
   if columns then
   begin
     what := 'Column width';
     s := FormatFloat('0.##', (ActiveSheet.Layout.ColWidth(FGrid.Col + 1) / 0.75 - 5) / 7);
+    usual := FormatFloat('0.##', (ActiveSheet.Layout.DefaultColWidth / 0.75 - 5) / 7);
   end
   else
   begin
     what := 'Row height';
     s := FormatFloat('0.##', ActiveSheet.Layout.RowHeight(FGrid.Row + 1));
+    usual := FormatFloat('0.##', ActiveSheet.Layout.DefaultRowHeight);
   end;
-  if not InputQuery(what, what + ':', s) then Exit;
+  answer := SizeDialog(Self, what, usual, s);
+  FGrid.SetFocus;
+  if answer = mrYes then SetSizes(columns, UsualSize);
+  if answer <> mrOk then Exit;
   fs := DefaultFormatSettings;
   if not TryStrToFloat(Trim(s), v, fs) then
   begin

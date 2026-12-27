@@ -3073,6 +3073,21 @@ begin
   Check((g.Model.ColWidth(0) < 200) and (g.Model.ColWidth(2) > 200), 'with none selected only that column');
   MainForm.WriteFile(Dir + 'fit.ods');
 
+  { back to the default width and height }
+  MainForm.Run(cmNew);
+  g.SelectCell(1, 1);
+  MainForm.SetSizes(True, 30);
+  MainForm.SetSizes(False, 40);
+  MainForm.SetSizes(True, UsualSize);
+  MainForm.SetSizes(False, UsualSize);
+  with MainForm.Workbook[MainForm.CurrentSheet].Layout do
+    Check(not ColWidthIsSet(2) and not RowHeightIsSet(2), 'default width and height: no size of their own');
+  MainForm.Run(cmUndo);
+  Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.RowHeight(2) = 40, 'undo brings the height back');
+  MainForm.Run(cmUndo);
+  Check(MainForm.Workbook[MainForm.CurrentSheet].Layout.ColWidthIsSet(2), 'and the width');
+  MainForm.WriteFile(Dir + 'fit.ods');
+
   { the border list }
   MainForm.WriteFile(Dir + 'bd.ods');
   MainForm.Run(cmNew);

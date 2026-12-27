@@ -20,6 +20,9 @@ function SplitWouldCover(sh: TSheet; const g: TRange; const seps: string; togeth
 
 function DuplicatesDialog(Owner: TComponent; names: TStrings; var header: Boolean; chosen: TStrings): Boolean;
 function SplitDialog(Owner: TComponent; const sample: string; out seps: string; out together: Boolean): Boolean;
+{ the width or height to give the selected columns or rows: mrOk with value as typed, mrYes for the usual size
+  (shown as usual), else mrCancel }
+function SizeDialog(Owner: TComponent; const what, usual: string; var value: string): TModalResult;
 { File > Export JSON: headings and onlySelection come in as suggested and go out as chosen; hasSelection: more than one
   cell is selected }
 function JsonDialog(Owner: TComponent; var headings, onlySelection: Boolean; hasSelection: Boolean): Boolean;
@@ -334,6 +337,28 @@ begin
     headings := cHead.Checked;
     onlySelection := cSel.Checked;
     Result := True;
+  finally
+    f.Free;
+  end;
+end;
+
+function SizeDialog(Owner: TComponent; const what, usual: string; var value: string): TModalResult;
+var
+  f: TToolWindow;
+  e: TEdit;
+begin
+  f := NewWindow(Owner, what, S_(360), S_(150));
+  try
+    FlatLabel(f, what + ':', S_(20), S_(24));
+    e := FlatField(f, S_(150), S_(18), S_(190));
+    e.Text := value;
+    FlatButton(f, 'Default (' + usual + ')', S_(20), S_(96), S_(120), False, mrYes);
+    FlatButton(f, 'OK', S_(150), S_(96), S_(90), True, mrOk);
+    FlatButton(f, 'Cancel', S_(250), S_(96), S_(90), False, mrCancel);
+    f.ActiveControl := e;
+    e.SelectAll;
+    Result := f.ShowModal;
+    if Result = mrOk then value := e.Text;
   finally
     f.Free;
   end;
